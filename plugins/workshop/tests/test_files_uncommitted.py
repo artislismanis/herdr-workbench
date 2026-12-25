@@ -12,11 +12,11 @@ from test_plan_check import repo  # noqa: E402
 
 BEFORE = {"a.py": "def one():\n    return 1\n"}
 AFTER = "def one():\n    return 3\n"
-PIPELINE = {"name": "ticket", "steps": [{"id": "tasks"}, {"id": "implement"}, {"id": "qa"}]}
+PIPELINE = {"name": "ticket", "steps": [{"id": "tasks"}, {"id": "build"}, {"id": "qa"}]}
 
 
 class UncommittedWork(Case):
-    """Work a run left uncommitted as it left implement still holds others."""
+    """Work a run left uncommitted as it left build still holds others."""
 
     def setUp(self):
         super().setUp()

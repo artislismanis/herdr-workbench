@@ -15,7 +15,7 @@ class SameStop(unittest.TestCase):
     enter = moved.MovedStop.enter
 
     def saved(self, **fields):
-        found = run("1", "waiting", step=0, reason="Right?", pane="w1:p1", worktree="/tmp/w", **fields)
+        found = run("1", "wait", step=0, reason="Right?", pane="w1:p1", worktree="/tmp/w", **fields)
         found.pipeline = RELEASE
         self.store.save(found)
 

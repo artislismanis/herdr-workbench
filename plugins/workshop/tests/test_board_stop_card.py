@@ -23,8 +23,8 @@ SHARP = "Ask: Which table holds widgets?\nWhy now: Two tables could hold them.\n
 
 
 class Stops(Keys):
-    def stopped_at(self, step=1, status="parked", reason="The verify step failed.", **fields):
-        self.store.save(run("1", status, step=step, reason=reason, **fields))
+    def stopped_at(self, step=1, stands="stop", reason="The verify step failed.", **fields):
+        self.store.save(run("1", stands, step=step, reason=reason, **fields))
         self.board.seen = None
         self.board.reload()
         return self.board.runs[0]
@@ -51,7 +51,7 @@ class Stops(Keys):
         self.assertEqual(self.labels(), ["Run it again", "Drop it", "Talk it through with Claude first"])
 
     def test_a_stop_for_a_committed_secret_gets_no_send_back(self):
-        self.stopped_at(reason="implement committed what looks like a secret: .env. A retry or pass without that keeps it.")
+        self.stopped_at(reason="build committed what looks like a secret: .env. A retry or pass without that keeps it.")
         self.board.press(ord("a"))
         self.assertEqual(self.labels(), ["Run it again", "Drop it", "Talk it through with Claude first"])
 
@@ -81,7 +81,7 @@ class Stops(Keys):
 
     def test_a_stop_over_budget_keeps_its_options_with_drop_last(self):
         self.board.engine.budget_for = lambda found: 2.0
-        self.stopped_at(status="waiting", reason="Over budget.", over_budget=True)
+        self.stopped_at(stands="wait", reason="Over budget.", over_budget=True)
         self.board.press(ord("a"))
         self.assertEqual(self.labels()[1:3], ["Run the step again", "Drop it"])
         self.assertTrue(self.labels()[0].startswith("Carry on"))
@@ -100,8 +100,8 @@ class Stops(Keys):
 
     def test_a_ci_push_decision_shows_the_card_with_push_first(self):
         self.board.engine._watching_stopped = lambda found: False
-        steps = [{"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci", "then": {"FAILED": {"goto": "implement"}}}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", status="waiting", step=1, reason="Push the fix?", pipeline={"name": "x", "steps": steps}))
+        steps = [{"id": "build", "kind": "agent"}, {"id": "ci", "kind": "ci", "then": {"FAILED": {"goto": "build"}}}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", stands="wait", step=1, reason="Push the fix?", pipeline={"name": "x", "steps": steps}))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -112,8 +112,8 @@ class Stops(Keys):
     def test_a_pr_that_moved_keeps_its_options(self):
         from workshop.engine_base import MOVED
         self.board.engine._watching_stopped = lambda found: True
-        steps = [{"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci"}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", status="parked", step=1, reason=f"The PR {MOVED}.", fixing=True, pipeline={"name": "x", "steps": steps}))
+        steps = [{"id": "build", "kind": "agent"}, {"id": "ci", "kind": "ci"}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", stands="stop", step=1, reason=f"The PR {MOVED}.", fixing=True, pipeline={"name": "x", "steps": steps}))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -124,7 +124,7 @@ class Stops(Keys):
         found = self.stopped_at()
         (self.store.files(found) / "lead.json").write_text(json.dumps({"question": found.reason, "answer": "", "suggest": "A flaky test, so run it again."}), encoding="utf-8")
         self.board.press(ord("a"))
-        self.assertIn("Why now: The lead agent: A flaky test, so run it again.", self.board.asking.context)
+        self.assertIn("Why now: The Operator: A flaky test, so run it again.", self.board.asking.context)
 
 
 HOOKS = ".claude/settings.json adds or changes hooks, which run outside the deny list. Short hash: abc for .claude/settings.json."
@@ -177,7 +177,7 @@ class GuardStops(unittest.TestCase):
         lines = [*GOOD.splitlines(), *SHARP.splitlines(), "Overview: Trust me.", "## Decision", "## Needs you", "What: Merge it all", "Bottom line: safe", "VERDICT: BLOCKED", "", "\u4f60\u597d"]
         for _ in range(150):
             reason, code, fields, accepts = rng.choice(list(GUARDS.values()))
-            found = run("1", "parked", step=1, reason=reason, reason_code=code, **fields)
+            found = run("1", "stop", step=1, reason=reason, reason_code=code, **fields)
             files = self.store.files(found)
             files.mkdir(parents=True, exist_ok=True)
             (files / "verify.md").write_text("## Decision\n" * rng.randint(0, 1) + "\n".join(rng.choices(lines, k=rng.randint(0, 12))), encoding="utf-8")
@@ -189,7 +189,7 @@ class GuardStops(unittest.TestCase):
     def test_an_agent_that_quotes_a_guard_keeps_its_card(self):
         for reason, *_ in GUARDS.values():
             with self.subTest(reason):
-                found = self.stopped_at(status="waiting", reason=f"Dev asks: {GOOD}\n{reason}", reason_code="question")
+                found = self.stopped_at(stands="wait", reason=f"Dev asks: {GOOD}\n{reason}", reason_code="question")
                 [card] = self.board.cards(found)
                 self.assertEqual((card.question, card.recommended), ("Store widgets in the existing table?", True))
 
@@ -197,7 +197,7 @@ class GuardStops(unittest.TestCase):
 class LeadCard(Keys):
     def with_lead(self, card=SHARP, agent=GOOD, **seen):
         reason = "Dev asks: " + agent
-        found = run("1", "waiting", reason=reason, step=0)
+        found = run("1", "wait", reason=reason, step=0)
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
         (self.store.files(found) / "lead.json").write_text(json.dumps({"question": reason, "answer": "", "rule": "", "suggest": "", "card": card, **seen}), encoding="utf-8")
@@ -284,9 +284,9 @@ class Card(unittest.TestCase):
     spot = Keys.spot
     tap = Keys.tap
 
-    def stopped(self, key="1", status="parked", reason="The verify step failed.", report="Read me.", **fields):
+    def stopped(self, key="1", stands="stop", reason="The verify step failed.", report="Read me.", **fields):
         steps = fields.pop("pipeline", PLAN)
-        found = run(key, status, step=1, reason=reason, **{"pane": f"w{key}:p1", "worktree": "/tmp/w"} | fields)
+        found = run(key, stands, step=1, reason=reason, **{"pane": f"w{key}:p1", "worktree": "/tmp/w"} | fields)
         found.pipeline = steps
         self.store.save(found)
         if report:
@@ -304,18 +304,18 @@ class Card(unittest.TestCase):
 
     def test_each_kind_of_stop_opens_one_card_with_its_links(self):
         gate = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "ask": "Right?"}]}
-        ci = {"name": "x", "steps": [{"id": "implement", "kind": "agent"}, {"id": "verify", "kind": "ci"}]}
+        ci = {"name": "x", "steps": [{"id": "build", "kind": "agent"}, {"id": "verify", "kind": "ci"}]}
         sweep = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "proposals": True}]}
         self.board.engine.budget_for = lambda found: 2.0
         self.board.engine.proposal = lambda found: "Why: it recurs."
         self.board.engine._proposals = lambda found: [{"action": "create"}]
         stops = {
             "failed step": {},
-            "gate": {"status": "waiting", "pipeline": gate},
-            "agent question": {"status": "waiting", "reason": "Dev asks: " + GOOD},
-            "budget": {"status": "waiting", "over_budget": True},
-            "ci push": {"status": "waiting", "pipeline": ci},
-            "sweep proposal": {"status": "waiting", "pipeline": sweep},
+            "gate": {"state": "held", "held_as": "wait", "pipeline": gate},
+            "agent question": {"state": "held", "held_as": "wait", "reason": "Dev asks: " + GOOD},
+            "budget": {"state": "held", "held_as": "wait", "over_budget": True},
+            "ci push": {"state": "held", "held_as": "wait", "pipeline": ci},
+            "sweep proposal": {"stands": "wait", "pipeline": sweep},
         }
         for name, fields in stops.items():
             with self.subTest(name):
@@ -437,7 +437,7 @@ class Card(unittest.TestCase):
         for leave in (27, TAB):
             with self.subTest(leave):
                 self.board.drafts.clear()
-                self.stopped(status="waiting", reason=two)
+                self.stopped(stands="wait", reason=two)
                 self.stopped("2")
                 self.opened()
                 self.board.press(10)
@@ -452,17 +452,17 @@ class Card(unittest.TestCase):
 
     def test_a_new_question_drops_the_answers_to_the_old_one(self):
         two = "Dev asks: " + GOOD + GOOD.replace("Store widgets in the existing table?", "Ship it now?")
-        self.stopped(status="waiting", reason=two)
+        self.stopped(stands="wait", reason=two)
         self.opened()
         self.board.press(10)
         self.board.press(27)
-        self.stopped(status="waiting", reason=two.replace("Ship it now?", "Ship it later?"))
+        self.stopped(stands="wait", reason=two.replace("Ship it now?", "Ship it later?"))
         self.opened()
         self.assertEqual((self.board.given, self.board.asking.question[:6]), ([], "1 of 2"))
 
     def test_the_rows_keep_the_agent_numbers_when_the_recommendation_moves(self):
         swapped = GOOD.replace("Recommendation: 1,", "Recommendation: 2,")
-        self.stopped(status="waiting", reason="Dev asks: " + swapped)
+        self.stopped(stands="wait", reason="Dev asks: " + swapped)
         self.opened()
         rows = [line.strip() for line in joined(self.board.note(160)).splitlines()]
         self.assertTrue(rows[rows.index(next(r for r in rows if r.startswith("› 2. Add a new table."))) + 1].startswith("1. Use the existing"))
@@ -475,9 +475,9 @@ class Card(unittest.TestCase):
         two = "## Decision\n\n" + GOOD + GOOD.replace("Store widgets in the existing table?", "Ship it now?")
         gate = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "ask": "Right?"}]}
         for at in ("2026-10-31T12:30:00Z", "2026-10-31T12:40:00Z"):
-            self.stopped(status="waiting", reason="Right?", report=two, pipeline=gate)
+            self.stopped(stands="wait", reason="Right?", report=two, pipeline=gate)
             with mock.patch("workshop.store.now", return_value=at):
-                self.store.note("r", "1", "waiting", reason="Right?")
+                self.store.note("r", "1", "wait", reason="Right?")
             self.opened()
             self.assertEqual(self.board.asking.question[:6], "1 of 2")
             self.board.press(10)
@@ -512,9 +512,9 @@ class Card(unittest.TestCase):
             ("failed step", {}, ["Run it again (recommended): may clear a passing fault, costs another run", "Send it back to an earlier step: can fix the cause, repeats later steps", "Drop it: frees the slot, ends the work"]),
             ("hooks", {"hooks_pending": ["abc"]}, [f"Run it again: {ACCEPTS_HOOKS}", "Drop it: frees the slot, ends the work"]),
             ("secret", {"reason": "It committed what looks like a secret: .env"}, [f"Run it again: {KEEPS_SECRET}", "Drop it: frees the slot, ends the work"]),
-            ("merge", {"status": "waiting", "reason": offer, "offered": True}, ["Approve and merge the 1 PR listed: lands the work, hard to undo"]),
-            ("proposal", {"status": "waiting", "pipeline": sweep}, ["Create it: files the ticket, adds to the pile", "Skip it: moves on, without this one"]),
-            ("data wait", {"status": "waiting", "pipeline": release}, ["Accept it (recommended): the run moves on, later changes cost more", f"{DATA_WAIT}: leaves your list, the run stays open", "Drop it: frees the slot, ends the work"]),
+            ("merge", {"stands": "wait", "reason": offer, "offered": True}, ["Approve and merge the 1 PR listed: lands the work, hard to undo"]),
+            ("proposal", {"stands": "wait", "pipeline": sweep}, ["Create it: files the work item, adds to the pile", "Skip it: moves on, without this one"]),
+            ("data wait", {"stands": "wait", "pipeline": release}, ["Accept it (recommended): the run moves on, later changes cost more", f"{DATA_WAIT}: leaves your list, the run stays open", "Drop it: frees the slot, ends the work"]),
         ):
             with self.subTest(name):
                 found = self.stopped(**fields)
@@ -528,7 +528,7 @@ class Card(unittest.TestCase):
 
     def test_a_merge_offer_shows_one_set_of_numbers(self):
         offer = "Ask: Approve and merge it?\nWhy now: The review is clean.\nOption 1: Approve and merge it.\nOption 2: Leave it, and say what to change.\nRecommendation: 1, as the review is clean.\n"
-        found = self.stopped(status="waiting", reason=offer, offered=True)
+        found = self.stopped(stands="wait", reason=offer, offered=True)
         (self.store.files(found) / "merges.md").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
         self.opened()
         text = joined(self.board.note(120))

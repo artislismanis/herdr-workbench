@@ -1,4 +1,4 @@
-"""The hooks on a question box in the Lead tab: which box may open while a run is live, and what the person clicked in one. See question_guard.md, and without_me.md for what a click allows."""
+"""The hooks on a question box in the Principal: which box may open while a run is live, and what the person clicked in one. See question_guard.md, and without_me.md for what a click allows."""
 
 import hashlib
 import json
@@ -28,7 +28,7 @@ from ..workstreams import talked
 from . import Command, asks
 from .hide_tokens import MANAGED, hide
 
-GOES = "agent-settings/goes"  # under a folder the Lead is already refused writes to
+GOES = "agent-settings/goes"  # under a folder the Principal is already refused writes to
 LASTS = 24 * 3600  # seconds a click counts
 NOT_NOW = "Not now"
 MARK = re.compile(r"\s*\(recommended\)\s*$", re.I)
@@ -46,7 +46,7 @@ def unmarked(label: object) -> str:
 
 
 def file_of(kind: str, ref: str) -> str:
-    """One file for each ticket or gate, so a new click takes the place of the last."""
+    """One file for each work item or gate, so a new click takes the place of the last."""
     return f"{GOES}/{kind}-{hashlib.sha256(ref.encode()).hexdigest()[:24]}.json"
 
 
@@ -54,7 +54,7 @@ def noted(call: object) -> str:
     return f"{GOES}/asked-{call}.json" if re.fullmatch(ID, str(call)) else ""
 
 
-# What workshop says of a ticket or a gate
+# What workshop says of a work item or a gate
 
 
 def unread(failed: Exception) -> str:
@@ -66,21 +66,21 @@ def titled(cfg: dict[str, Any], name: str, key: str) -> str:
 
 
 def rated(engine: Engine, cfg: dict[str, Any], name: str, key: str, none: str = "not rated") -> str:
-    size, risk = rules.rating(engine, cfg, name, {key: rules.prepare_source(cfg, name).ticket.labels(key)})
+    size, risk = rules.rating(engine, cfg, name, {key: rules.prepare_source(cfg, name).work_item.labels(key)})
     return f"Size: {size or none}. Risk: {risk or none}."
 
 
-def ticket_facts(engine: Engine, cfg: dict[str, Any], ref: str) -> dict[str, str]:
+def work_item_facts(engine: Engine, cfg: dict[str, Any], ref: str) -> dict[str, str]:
     """The title and the rating, which a click is tied to."""
     name, _, key = ref.partition("/")
     if name not in cfg["repos"]:
-        raise ToolError(f"No repo is called {name}. Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
+        raise ToolError(f"No repo is called {name}. Name the work item as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
     return {"title": titled(cfg, name, key), "rated": rated(engine, cfg, name, key)}
 
 
 def waits_on(cfg: dict[str, Any], name: str, key: str) -> str:
     try:
-        source = rules.prepare_source(cfg, name).ticket
+        source = rules.prepare_source(cfg, name).work_item
         if isinstance(owner(source, key)[0], (CommandSource, MarkdownSource)):
             return "not known, as its source holds no blockers"
         why = source.guard(key)
@@ -104,9 +104,9 @@ def clashes(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
 def gate_facts(engine: Engine, cfg: dict[str, Any], run: Run, one: asks.Found) -> dict[str, str]:
     """The title, the rating, the stop and the card, which a click is tied to."""
     try:
-        tickets = rules.pr_tickets(engine, cfg, run.repo, run.pr)[1] if run.on_a_pr else {run.ticket: rules.prepare_source(cfg, run.repo).ticket.labels(run.ticket)}
-        risk = rules.rating(engine, cfg, run.repo, tickets, run.cell)[1] or "not rated"
-    except STOPS as failed:  # a sweep has no ticket to rate
+        work_items = rules.pr_work_items(engine, cfg, run.repo, run.pr)[1] if run.on_a_pr else {run.work_item: rules.prepare_source(cfg, run.repo).work_item.labels(run.work_item)}
+        risk = rules.rating(engine, cfg, run.repo, work_items, run.cell)[1] or "not rated"
+    except STOPS as failed:  # a sweep has no work item to rate
         risk = f"not known, as it can't be read: {flat(failed).rstrip('.')}"
     step = run.current["id"] if run.current else ""
     return {"title": f"{asks.name(run)}: {flat(engine.source_for(run).get(run.key).title)}", "rated": f"Risk: {risk}. Step: {step}.", "stop": one.ident, "card": card_hash(one)}
@@ -142,7 +142,7 @@ def labelled(one: asks.Found) -> list[tuple[str, str, str]]:
 
 
 def boxed(cfg: dict[str, Any], runs: list[Run], question: dict[str, Any]) -> tuple[str, str]:
-    """The kind and name of the ticket or gate a question is about, or two blanks for any other question. A gate is the first run the text names."""
+    """The kind and name of the work item or gate a question is about, or two blanks for any other question. A gate is the first run the text names."""
     for option in options_of(question):
         if found := QUEUE_IT.fullmatch(unmarked(option.get("label"))):
             return "ticket", found[1]
@@ -171,14 +171,14 @@ def should_say(lines: list[str], options: list[tuple[str, str, str]], more: str 
     return "\n".join(["", *lines, *([more] if more else []), "Its options:", listed, *([] if NOT_NOW in {label for _, label, _ in options} else [f"- `{NOT_NOW}`, where there is room for it"])])
 
 
-def check_ticket(engine: Engine, cfg: dict[str, Any], ref: str, questions: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+def check_work_item(engine: Engine, cfg: dict[str, Any], ref: str, questions: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """What the box should say where it doesn't, or nothing, and what to note of each question."""
     name, _, key = ref.partition("/")
-    facts = ticket_facts(engine, cfg, ref)
+    facts = work_item_facts(engine, cfg, ref)
     lines = [facts["title"], facts["rated"], f"Waits on: {waits_on(cfg, name, key)}.", f"Clashes with: {clashes(engine, cfg, name, key)}."]
     options = [(f"Queue {ref}",) * 2 + ("",), (NOT_NOW, NOT_NOW, "")]
     if len(questions) > 1 or lacks(questions[0], lines, options):
-        return should_say(lines, options, "Then a line that starts `Changes:`, on what the ticket changes."), []
+        return should_say(lines, options, "Then a line that starts `Changes:`, on what the work item changes."), []
     return "", [facts | {"kind": "ticket", "ref": ref, "question": questions[0]["question"]}]
 
 
@@ -201,7 +201,7 @@ def check_gate(engine: Engine, cfg: dict[str, Any], ref: str, questions: list[di
 
 
 def before(engine: Engine, cfg: dict[str, Any], event: dict[str, Any]) -> tuple[int, str]:
-    """The exit code and the refusal, if any. Notes the id of a call that holds a ticket or a gate and may open."""
+    """The exit code and the refusal, if any. Notes the id of a call that holds a work item or a gate and may open."""
     call = fields(event.get("tool_input"))
     given = call.get("questions")
     questions = [fields(one) for one in given] if isinstance(given, list) else []
@@ -210,7 +210,7 @@ def before(engine: Engine, cfg: dict[str, Any], event: dict[str, Any]) -> tuple[
         return 0, ""
     try:
         runs = engine.store.all()
-        live = [f"{run.repo}/{run.key}" for run in runs if run.status == "running"]
+        live = [f"{run.repo}/{run.key}" for run in runs if run.stands == "working"]
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as failed:
         print(f"workshop question-guard: the runs can't be read, so the dialog goes through: {failed}", file=sys.stderr)
         return 1, ""  # any exit but 2 lets the dialog through
@@ -224,7 +224,7 @@ def before(engine: Engine, cfg: dict[str, Any], event: dict[str, Any]) -> tuple[
     wrong, notes = [], []
     for kind, ref in dict.fromkeys(one for one in about if one[0]):
         try:
-            bad, noting = (check_ticket if kind == "ticket" else check_gate)(engine, cfg, ref, [question for question, one in zip(questions, about) if one == (kind, ref)])
+            bad, noting = (check_work_item if kind == "ticket" else check_gate)(engine, cfg, ref, [question for question, one in zip(questions, about) if one == (kind, ref)])
         except STOPS as failed:
             bad, noting = f"\nWorkshop can't read {ref}: {failed.args[0] if isinstance(failed, KeyError) and failed.args else failed}", []
         wrong += [bad] if bad else []
@@ -341,22 +341,22 @@ def after(engine: Engine, event: dict[str, Any]) -> list[str]:
     return said
 
 
-# When the Lead runs a command
+# When the Principal runs a command
 
 
 def saved(engine: Engine, kind: str, ref: str) -> dict[str, Any]:
-    """The click on this ticket or gate, or nothing where there is none, it lapsed or it can't be read."""
+    """The click on this work item or gate, or nothing where there is none, it lapsed or it can't be read."""
     click = read_state(engine.store, file_of(kind, ref))
     at = click.get("at")
     sound = asks.sound(click, CLICK) and (click["kind"], click["ref"]) == (kind, ref) and isinstance(at, (int, float))
     return click if sound and 0 <= engine.clock() - at < LASTS else {}
 
 
-def ticket_click(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> dict[str, Any]:
-    """The click that queues this ticket, where its title and rating are still what the box said."""
+def work_item_click(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> dict[str, Any]:
+    """The click that queues this work item, where its title and rating are still what the box said."""
     ref = f"{name}/{key}"
     click = saved(engine, "ticket", ref)
-    return click if click and ticket_facts(engine, cfg, ref).items() <= click.items() else {}
+    return click if click and work_item_facts(engine, cfg, ref).items() <= click.items() else {}
 
 
 @contextmanager
@@ -382,7 +382,7 @@ def using(engine: Engine, clicks: list[dict[str, Any]]) -> Iterator[None]:
 
 
 def to_the_box(ref: str) -> str:
-    """The way on from each refusal of a gate in the Lead tab."""
+    """The way on from each refusal of a gate in the Principal."""
     return f"Open a question box that names {ref} first in its text. Workshop then gives the lines and options it needs."
 
 
@@ -391,7 +391,7 @@ def needs_click(engine: Engine, run: Run) -> bool:
 
 
 def settle(engine: Engine, cfg: dict[str, Any], run: Run, command: str, words: str, act: Callable[[Run], Run]) -> Run:
-    """Settles a gate. From the Lead tab it takes a click on this very command and these words."""
+    """Settles a gate. From the Principal it takes a click on this very command and these words."""
     if not needs_click(engine, run):
         return act(run)
     ref = asks.name(run)

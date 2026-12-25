@@ -1,11 +1,156 @@
-# Work item for the unit of work, and the names of the leads. `ticket` and `brief` alone are hand edits.
+# Work item for the unit of work, and the names of the leads. `brief` alone is a hand edit, as a card and a chat have one too.
 [names]
+'TicketCi' = 'WorkItemCi'
+'FakeTickets' = 'FakeWorkItems'
+'TICKET_CLOSED' = 'WORK_ITEM_CLOSED'
+'TICKET' = 'WORK_ITEM'
+'Tickets' = 'WorkItems'
+'TICKET_PHRASES' = 'WORK_ITEM_PHRASES'
+'TICKET_KEY' = 'WORK_ITEM_KEY'
+'TicketCopilot' = 'WorkItemCopilot'
+'ClosedTickets' = 'ClosedWorkItems'
+'assert_off_the_ticket' = 'assert_off_the_work_item'
+'TICKET_KEEPS' = 'WORK_ITEM_KEEPS'
+'TICKET_LINES' = 'WORK_ITEM_LINES'
+'TICKET_FILES' = 'WORK_ITEM_FILES'
+'MIN_TICKETS' = 'MIN_WORK_ITEMS'
+'TICKETS' = 'WORK_ITEMS'
+'TICKET_ROOM' = 'WORK_ITEM_ROOM'
+'NOT_A_TICKET' = 'NOT_A_WORK_ITEM'
+'TICKET_MOVES' = 'WORK_ITEM_MOVES'
+'TicketRecord' = 'WorkItemRecord'
+'ClosedTicket' = 'ClosedWorkItem'
+'StoppedTicket' = 'StoppedWorkItem'
+'DroppedTicket' = 'DroppedWorkItem'
+'RunsWhoseKeyIsNoTicket' = 'RunsWhoseKeyIsNoWorkItem'
+'SizingATicket' = 'SizingAWorkItem'
+'TheTicketCase' = 'TheWorkItemCase'
+'PrepareTickets' = 'PrepareWorkItems'
+'TicketSizes' = 'WorkItemSizes'
+'SweepTickets' = 'SweepWorkItems'
+'TicketWrites' = 'WorkItemWrites'
+'TicketEdits' = 'WorkItemEdits'
+'CheckingTickets' = 'CheckingWorkItems'
+'WarmTickets' = 'WarmWorkItems'
+'TicketCopy' = 'WorkItemCopy'
+'ticket_run' = 'work_item_run'
 "ticket_copy" = "work_item_copy"
 "brief_changed" = "work_item_changed"
+"ticket" = "work_item"
+"tickets" = "work_items"
+"Ticket" = "WorkItem"
+"by_ticket" = "by_work_item"
+"_ticket_of" = "_work_item_of"
+"pr_tickets" = "pr_work_items"
+"ticket_rounds" = "work_item_rounds"
+"_ticket" = "_work_item"
+"_tickets" = "_work_items"
+"find_ticket" = "find_work_item"
+"check_tickets" = "check_work_items"
+"warm_tickets" = "warm_work_items"
+"ticket_pipeline" = "work_item_pipeline"
+"ticket_view" = "work_item_view"
+"ticket_facts" = "work_item_facts"
+"size_ticket" = "size_work_item"
+"ticket_row" = "work_item_row"
+"ticket_cell" = "work_item_cell"
+"ticket_context" = "work_item_context"
+"ticket_rows" = "work_item_rows"
+"_ticket_closed" = "_work_item_closed"
+"_ticket_action" = "_work_item_action"
+"_ticket_name" = "_work_item_name"
+"close_ticket" = "close_work_item"
+"_ticket_stops" = "_work_item_stops"
+"ticket_text" = "work_item_text"
+"check_ticket" = "check_work_item"
+"ticket_click" = "work_item_click"
+"open_tickets" = "open_work_items"
+"_write_brief" = "_write_work_item"
+"_brief_missing" = "_work_item_missing"
+"BRIEF_CHANGED" = "WORK_ITEM_CHANGED"
 
 [words]
+'each merged ticket' = 'each merged work item'
+'merged ticket' = 'merged work item'
+'merged tickets' = 'merged work items'
+'wakes this lead' = 'wakes this Lead'
+'opens a Lead tab' = 'opens the Principal'
+'what the lead adds to each' = 'what the Principal and the Leads add to each'
+'all spend under `lead`' = 'all spend under `principal` and `lead`'
+'questions-from-the-lead' = 'questions-from-the-principal'
+'what-waits-and-what-is-left-to-the-lead' = 'what-waits-and-what-is-left-to-the-principal'
+'Talk to the lead' = 'Talk to the Principal'
+'talk-to-the-lead' = 'talk-to-the-principal'
+'Queueing by the lead' = 'Queueing by the Principal'
+'queueing-by-the-lead' = 'queueing-by-the-principal'
+'a-question-from-the-lead' = 'a-question-from-the-principal'
+'queueing-on-your-click-in-the-lead-chat' = 'queueing-on-your-click-in-the-principal-chat'
+'a-gate-in-the-lead-chat' = 'a-gate-in-the-principal-chat'
+'the lead or a talk' = 'the Principal or a talk'
+'talks and the lead' = 'talks and the Principal'
+'talk and the lead' = 'talk and the Principal'
+'refuses the lead' = 'refuses the Principal'
+'list holds the lead' = 'list holds the Principal'
+'The lead can always start' = 'The Principal can always start'
+'counts as from the lead' = 'counts as from the Principal'
+'no pass for the lead' = 'no go for the Principal'
+"the lead can't queue" = "the Principal can't queue"
+'the lead may start' = 'the Principal may start'
+'A `parked`, `waiting` or `done` run' = 'A `held` or `finished` run'
+'its status is `running`' = 'its state is `working`'
+'The ticket needs clarifying|The AI' = 'The \S+( item)? needs clarifying|The AI'
+"weren't written|The ticket's design has a glossary" = "weren't written|The \\S+( item)?'s design has a glossary"
+'--- TICKET ---' = '--- WORK ITEM ---'
+'END OF TICKET' = 'END OF WORK ITEM'
+'the TICKET lines' = 'the WORK ITEM lines'
+'THE TICKET' = 'THE WORK ITEM'
+'OF\s+TICKET' = 'OF\s+WORK ITEM'
+'Open tickets' = 'Open work items'
+'repo/ticket' = 'repo/key'
+'<ticket>' = '<work_item>'
+'</ticket>' = '</work_item>'
+'<logged ticket' = '<logged work_item'
+'<changed ticket' = '<changed work_item'
+'a draft ticket' = 'a draft work item'
+'to a new ticket' = 'to a new work item'
+'Tickets in the spend panels' = 'Work items in the spend panels'
+'A file without it has format 1, and the next save adds the number.' = 'A file without it has format 1, with the old words. `scripts/move_state.py` moves such files to format 2.'
+"- `lead`: the Lead tab, a workstream lead or a helper agent of either." = "- `principal`: the Principal or a helper agent of it.\n- `lead`: a Lead or a helper agent of it.\n- `operator`: the Operator."
+'brief-1' = 'work-item-1'
+'brief-2' = 'work-item-2'
+'brief-10' = 'work-item-10'
+'finished tickets' = 'finished work items'
+'By ticket' = 'By work item'
+'1 ticket' = '1 work item'
+'2 tickets' = '2 work items'
+'Spend per ticket' = 'Spend per work item'
+'Middle ticket' = 'Middle work item'
+'Dearest ticket' = 'Dearest work item'
+'per merged ticket' = 'per merged work item'
+'a merged ticket' = 'a merged work item'
+'The median ticket' = 'The median work item'
+'by ticket and step' = 'by work item and step'
+'fewer than 5 tickets' = 'fewer than 5 work items'
+'AS `Tickets`' = 'AS `Work items`'
+'Tickets merged' = 'Work items merged'
+'Requests per ticket' = 'Requests per work item'
+"`workstream-lead`" = "`lead`"
+"`lead-chat` for the Principal" = "`principal`"
+"`lead-chat`" = "`principal`"
+"the step `lead`" = "the step `operator`"
+"logged as `lead`" = "logged as `operator`"
+'eq .role \"lead\" }}lead{{' = 'or (eq .role \"principal\") (eq .role \"lead\") (eq .role \"operator\") }}{{ .role }}{{'
+'\"step\", \"lead\", \"gap\", \";lead;.*\"' = '\"step\", \"$1\", \"gap\", \";(principal|lead|operator);.*\"'
+'role=\"lead\"' = 'role=~\"principal|lead\"'
 "ticket_copy" = "work_item_copy"
 "ticket_stage" = "work_item_stage"
+"check_tickets" = "check_work_items"
+"warm_tickets" = "warm_work_items"
+"ticket_pipeline" = "work_item_pipeline"
+"pr_tickets" = "pr_work_items"
+"close_ticket" = "close_work_item"
+"open_tickets" = "open_work_items"
+"check_ticket" = "check_work_item"
 "brief.md" = "work-item.md"
 "a ticket" = "a work item"
 "A ticket" = "A work item"
@@ -52,6 +197,76 @@
 "workstream leads" = "Leads"
 "the-workstream-lead" = "the-lead"
 
+[strings]
+"workstream-lead" = "lead"
+"lead-chat" = "principal"
+
+[prose]
+"ticket" = "work item"
+"tickets" = "work items"
+"Ticket" = "Work item"
+"Tickets" = "Work items"
+
+# Fields of events, and names that a prompt or an unmoved state file has too.
+[code]
+'"implement $15.00, tasks $2.00, lead $0.10"' = '"build $15.00, tasks $2.00, operator $0.10"'
+'"ticket": run.key, "step": step}])' = '"ticket": run.key, "role": "operator", "step": step}])'
+'["ai-review-1.md", "brief.md", "notes-1.json", "prompt-ai-review-2.md", "qa.md", "standards.md"]' = '["ai-review-1.md", "notes-1.json", "prompt-ai-review-2.md", "qa.md", "standards.md", "work-item.md"]'
+'["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"]' = '["prompt-build-1.md", "standards.md", "tasks.md", "work-item.md"]'
+'["brief.md", *prompts, "standards.md"]' = '[*prompts, "standards.md", "work-item.md"]'
+'["brief.md", "prompt-tasks-1.md", "tasks.md", "where.md"]' = '["prompt-tasks-1.md", "tasks.md", "where.md", "work-item.md"]'
+'["brief.md", "ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md", "where.md"]' = '["ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md", "where.md", "work-item.md"]'
+'found["diffs"], found["tickets"]' = 'found["diffs"], found["work_items"]'
+'self.store.exists(run.repo, one["ticket"])' = 'self.store.exists(run.repo, one["work_item"])'
+'ask(one["ticket"])' = 'ask(one["work_item"])'
+'ticket=one["ticket"]' = 'work_item=one["work_item"]'
+'ticket = one.get("ticket")' = 'work_item = one.get("work_item")'
+"f\"- {e['ticket']}\"" = "f\"- {e['work_item']}\""
+'e["state"], e.get("ticket")' = 'e["state"], e.get("work_item")'
+'self.logged("left_alone")[0]["ticket"]' = 'self.logged("left_alone")[0]["work_item"]'
+'({"ticket": "8"}, {"other_ticket"})' = '({"work_item": "8"}, {"other_ticket"})'
+'{"ticket": "8", "title": "secret"}' = '{"work_item": "8", "title": "secret"}'
+'"ticket": "DE-1", "step": "follow-ups"' = '"ticket": "DE-1", "role": "operator", "step": "follow-ups"'
+'"host=dev,role=lead"' = '"host=dev,role=principal"'
+'[e["step"] for e in spent], ["lead"]' = '[e["step"] for e in spent], ["operator"]'
+'self.spent("lead", 0.1)' = 'self.spent("operator", 0.1)'
+'("lead", 0.1)]' = '("operator", 0.1)]'
+'spent("lead", "lead", repo="workshop")' = 'spent("lead", "operator", repo="workshop")'
+'"Tickets": 5' = '"Work items": 5'
+'"Tickets": 4' = '"Work items": 4'
+'rows[0]["Tickets"]' = 'rows[0]["Work items"]'
+'if "tickets" in name' = 'if "work items" in name'
+'"workstream" in name' = '"Lead" in name'
+'KINDS = {"ticket": "tickets",' = 'KINDS = {"work item": "work items",'
+'or ("ticket", next(' = 'or ("work item", next('
+'{"ticket": "42"}' = '{"work_item": "42"}'
+'{"ticket": "43"}' = '{"work_item": "43"}'
+'{"ticket": "44"}' = '{"work_item": "44"}'
+'"spent", step="lead"' = '"spent", step="operator"'
+'"step": "lead"}' = '"role": "operator", "step": "operator"}'
+'"step": "lead", "usd"' = '"step": "operator", "usd"'
+'"lead", "lead-stops", "lead-chat", "workstream-lead"' = '"principal", "lead", "operator"'
+'e.get("step") in ("lead", "lead-stops")' = 'e.get("step") == "operator"'
+"def spent_today(engine: Engine, step: str = \"lead\")" = "def spent_today(engine: Engine, step: str = \"operator\")"
+'{"ticket": Field(' = '{"work_item": Field('
+'"tickets": Field(' = '"work_items": Field('
+'"ticket": Field(' = '"work_item": Field('
+'{"ticket": replace(' = '{"work_item": replace('
+'e.get("ticket") == run.key' = 'e.get("work_item") == run.key'
+'event["ticket"]' = 'event["work_item"]'
+'event.get("ticket")' = 'event.get("work_item")'
+"record.get('ticket')" = "record.get('work_item')"
+"one.get('ticket')" = "one.get('work_item')"
+'getattr(source, "ticket", None)' = 'getattr(source, "work_item", None)'
+'ticket=_cut' = 'ticket=_cut'
+'tickets=shown' = 'tickets=shown'
+'tickets="\n".join(' = 'tickets="\n".join('
+'ticket=ticket' = 'work_item=work_item'
+'state="filed", ticket=work_item' = 'state="filed", ticket=work_item'
+'state="filed", ticket=ticket' = 'state="filed", ticket=work_item'
+'name.startswith("brief")' = 'name.startswith("work-item")'
+'"context", "brief", "feedback"' = '"context", "work-item", "feedback"'
+
 [files]
 "ticket_copy" = "work_item_copy"
 "brief" = "work-item"
@@ -75,3 +290,13 @@
 "workstream-lead" = "lead"
 "lead" = "operator"
 "lead-stops" = "operator"
+
+[tests]
+'ticket' = 'work_item'
+'tickets' = 'work_items'
+'brief_changed' = 'work_item_changed'
+
+# A plain "Lead" was the Lead tab, and is also the new word for a workstream lead. So it's swapped while the old phrase is still there, and a second run leaves it.
+[once]
+while = "workstream lead"
+words = { "Lead" = "Principal" }

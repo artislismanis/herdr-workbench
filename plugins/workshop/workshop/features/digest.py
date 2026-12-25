@@ -17,11 +17,11 @@ EVERY = 7 * 24 * 3600
 MOST = 5
 MIN_COUNT = 2  # a cause or a stop kind seen fewer times than this is no pattern
 MIN_SHARE = 0.4  # the part of all spend one step must hold to be worth a finding
-OUTLIER = 2  # times the median cost of a ticket
-MIN_TICKETS = 3
+OUTLIER = 2  # times the median cost of a work item
+MIN_WORK_ITEMS = 3
 MIN_JUDGED = 5  # shadow verdicts a source needs before its agreement means anything
 AGREED = 0.8
-SENDERS = {"you": "your self-review feedback"}
+SENDERS = {"you": "your review feedback"}
 
 
 def share_of(counts: dict[str, int], name: str) -> float:
@@ -42,7 +42,7 @@ def spend(data: dict[str, Any], _: dict[str, Any]) -> list[dict[str, Any]]:
     top = max(usd, key=lambda step: usd[step], default="")
     if not top or share_of(usd, top) < MIN_SHARE:
         return []
-    return [{"source": "spend", "weight": share_of(usd, top), "finding": f"The `{top}` step holds {share_of(usd, top):.0%} of all spend, ${usd[top]:.2f}.", "action": f"Check the profile for `{top}` in `profiles.toml`. Try a cheaper model or a lower effort for it on one ticket."}]
+    return [{"source": "spend", "weight": share_of(usd, top), "finding": f"The `{top}` step holds {share_of(usd, top):.0%} of all spend, ${usd[top]:.2f}.", "action": f"Check the profile for `{top}` in `profiles.toml`. Try a cheaper model or a lower effort for it on one work item."}]
 
 
 def stops(data: dict[str, Any], _: dict[str, Any]) -> list[dict[str, Any]]:
@@ -63,13 +63,13 @@ def shadow(_: dict[str, Any], export: dict[str, Any]) -> list[dict[str, Any]]:
 
 def outliers(data: dict[str, Any], _: dict[str, Any]) -> list[dict[str, Any]]:
     cost = {name: row["usd"] for name, row in data["by_ticket"].items() if row["usd"] > 0}
-    if len(cost) < MIN_TICKETS:
+    if len(cost) < MIN_WORK_ITEMS:
         return []
     middle = median(cost.values())
     top = max(cost, key=lambda name: cost[name])
     if cost[top] <= OUTLIER * middle:
         return []
-    return [{"source": "outliers", "weight": 1 - middle / cost[top], "finding": f"`{top}` cost ${cost[top]:.2f}, over {OUTLIER} times the median of ${middle:.2f}.", "action": f"Run `workshop explain {top}` and find the round that spent most. Decide if the ticket needed a split."}]
+    return [{"source": "outliers", "weight": 1 - middle / cost[top], "finding": f"`{top}` cost ${cost[top]:.2f}, over {OUTLIER} times the median of ${middle:.2f}.", "action": f"Run `workshop explain {top}` and find the round that spent most. Decide if the work item needed a split."}]
 
 
 SHADOW_KEYS = ("source", "judged", "agreement", "false_approvals", "missed_savings")

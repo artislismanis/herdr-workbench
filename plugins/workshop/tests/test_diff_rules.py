@@ -58,7 +58,7 @@ class Rules(Case):
         return [s["id"] for s in run.pipeline["steps"]]
 
     def assert_goes_on(self, run):
-        self.assertEqual((run.status, run.current["id"]), ("running", "ai-review"), run.reason)  # `qa` is skipped, as the repo names no command
+        self.assertEqual((run.stands, run.current["id"]), ("working", "ai-review"), run.reason)  # `qa` is skipped, as the repo names no command
 
     def test_with_no_rules_file_a_step_goes_on_and_its_verdict_is_logged(self):
         run = self.building()
@@ -66,62 +66,62 @@ class Rules(Case):
         self.tools.touched_files = [SQL, ".github/workflows/ci.yml"]
         self.assert_goes_on(self.finish(run))
         self.assertEqual(self.hits(), [])
-        self.assertIn("implement", [e["step"] for e in self.logged("step")])
+        self.assertIn("build", [e["step"] for e in self.logged("step")])
 
     def test_a_gate_waits_before_the_next_step_and_a_yes_goes_on(self):
         run = self.built(rule())
-        self.assertEqual((run.status, run.phase), ("waiting", ""))
+        self.assertEqual((run.stands, run.phase), ("wait", ""))
         self.assertNotIn("qa", [e["step"] for e in self.engine.store.history() if e["type"] == "step"])
         self.assertIn(f"- gate: the schema: `{SQL}`", run.reason)
-        self.assertEqual(self.hits(), [("implement", "the schema", "gate", [SQL])])
+        self.assertEqual(self.hits(), [("build", "the schema", "gate", [SQL])])
         self.assertEqual(len(self.logged("rule_hit")), 1)
         before = len(run.pipeline["steps"])
         run = self.engine.approve(self.engine.store.load("repo", "DE-1"))
         self.assert_goes_on(run)
         self.assertEqual((len(run.pipeline["steps"]), len(self.hits()), len(self.logged("approved"))), (before - 1, 1, 1))
 
-    def test_a_comment_on_the_ticket_never_answers_the_gate(self):
+    def test_a_comment_on_the_work_item_never_answers_the_gate(self):
         run = self.built(rule())
-        self.source.said = [Comment(self.now + 1, True, "me", "workshop pass")]
+        self.source.said = [Comment(self.now + 1, True, "me", "workshop override")]
         self.now += 600
         self.assertEqual(run.blocked_at, 0.0)
-        self.assertEqual(self.engine.advance(run).status, "waiting")
+        self.assertEqual(self.engine.advance(run).stands, "wait")
 
     def test_a_no_goes_back_with_the_note_and_a_later_round_with_no_hit_goes_on(self):
         for left in (True, False):
             self.setUp()
             run = self.engine.reject(self.built(rule()), "Not this table")
-            self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", "prompted"))
-            self.assertNotIn("implement-rules", self.steps(run))
+            self.assertEqual((run.stands, run.current["id"], run.phase), ("working", "build", "prompted"))
+            self.assertNotIn("build-rules", self.steps(run))
             self.assertIn("Not this table", (self.kept() / "feedback.md").read_text())
-            self.assertIn("feedback.md", max(self.kept().glob("prompt-implement-*.md")).read_text())
+            self.assertIn("feedback.md", max(self.kept().glob("prompt-build-*.md")).read_text())
             self.tools.touched_files = [SQL] * left
             run = self.finish(run)
-            self.assertEqual((run.status, len(self.hits())), ("waiting", 1)) if left else self.assert_goes_on(run)
+            self.assertEqual((run.stands, len(self.hits())), ("wait", 1)) if left else self.assert_goes_on(run)
 
     def test_a_no_can_name_an_earlier_step(self):
         run = self.engine.reject(self.built(rule()), "Plan it again", to="tasks")
-        self.assertEqual((run.current["id"], "implement-rules" in self.steps(run)), ("tasks", False))
+        self.assertEqual((run.current["id"], "build-rules" in self.steps(run)), ("tasks", False))
 
     def test_after_a_yes_only_a_changed_file_asks_again(self):
         for text in ("new", "changed"):
             self.setUp()
             run = self.engine.approve(self.built(rule()))
-            run = self.engine._send_back(run, "", "implement", stopped=True)
+            run = self.engine._send_back(run, "", "build", stopped=True)
             self.tools.contents = {SQL: text}
             run = self.finish(run)
-            self.assert_goes_on(run) if text == "new" else self.assertEqual((run.status, len(self.hits())), ("waiting", 2))
+            self.assert_goes_on(run) if text == "new" else self.assertEqual((run.stands, len(self.hits())), ("wait", 2))
 
-    def test_a_refusal_parks_until_the_change_is_undone_or_passed(self):
+    def test_a_refusal_stops_until_the_change_is_undone_or_passed(self):
         run = self.built(rule("refuse"), rule(purpose="also a gate"))
-        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "build"))
         self.assertIn(f"- refuse: the schema: `{SQL}`", run.reason)
         self.assertTrue(any(word in run.reason for word in PERSON))
         run = self.finish(self.engine.retry(run))
-        self.assertEqual((run.status, len(self.hits())), ("parked", 2))
+        self.assertEqual((run.stands, len(self.hits())), ("stop", 2))
         passed = self.engine.accept(self.engine.store.load("repo", "DE-1"))
         self.assert_goes_on(passed)
-        self.assertEqual(self.logged("passed")[0]["step"], "implement")
+        self.assertEqual(self.logged("overridden")[0]["step"], "build")
         self.setUp()
         run = self.engine.retry(self.built(rule("refuse")))
         self.tools.touched_files = []
@@ -131,24 +131,24 @@ class Rules(Case):
         run = self.engine.retry(self.built(rule("refuse", "prod", paths=["prod/**"]), rule(), changed=["prod/x"]))
         self.tools.touched_files = [SQL]
         run = self.engine.approve(self.finish(run))
-        run = self.engine._send_back(run, "", "implement", stopped=True)
+        run = self.engine._send_back(run, "", "build", stopped=True)
         self.tools.touched_files = ["prod/x"]
-        self.assertEqual(self.finish(run).status, "parked")
+        self.assertEqual(self.finish(run).stands, "stop")
 
     def test_a_read_only_step_is_not_blamed_and_the_change_is_still_found(self):
-        self.assertEqual(self.building(rule()).rules_from[2], "implement")  # `tasks` ended, so the next step has a start of its own
+        self.assertEqual(self.building(rule()).rules_from[2], "build")  # `tasks` ended, so the next step has a start of its own
         self.setUp()
         run = self.engine.retry(self.built(rule("refuse")), to="tasks")
         self.assertTrue(run.current["read_only"])
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
-        self.assertEqual(self.finish(run).status, "parked")
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
+        self.assertEqual(self.finish(run).stands, "stop")
 
     def test_a_no_reaches_a_step_that_no_send_back_can_name(self):
         run = self.built(rule())
         with mock.patch.object(self.engine, "targets", return_value=[]):
             run = self.engine.reject(run, "Not this")
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
 
     def test_the_branch_never_moves_while_the_gate_waits(self):
         run = self.built(rule())
@@ -170,10 +170,10 @@ class Rules(Case):
         self.assertEqual((getattr(self.tools, "moved", []), getattr(self.tools, "forced", [])), ([], []))
 
     def assert_unmoved_until_cleared(self, run):
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assert_unmoved(run)
         run = self.engine.retry(run)  # nothing is put right yet as the step starts again
-        self.assertEqual((run.status, run.phase), ("running", "prompted"), run.reason)
+        self.assertEqual((run.stands, run.phase), ("working", "prompted"), run.reason)
         self.assert_unmoved(run)
         self.tools.touched_files, self.tools.secrets, self.tools.files_at[BASE] = [], [], rule()
         self.assert_goes_on(self.finish(run))
@@ -201,7 +201,7 @@ class Rules(Case):
     def test_a_stopped_change_never_moves_past_a_read_only_step_or_a_no(self):
         run = self.engine.retry(self.stack(self.built(rule("refuse"))), to="tasks")
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
         self.assert_unmoved(run)
         self.setUp()
         self.assert_unmoved(self.engine.reject(self.stack(self.built(rule())), "Not this table"))
@@ -240,7 +240,7 @@ class Rules(Case):
                 run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
             else:
                 run = self.engine.accept(run)
-            self.assertNotEqual(run.status, "parked", run.reason)
+            self.assertNotEqual(run.stands, "stop", run.reason)
             self.engine.restack(run)
             self.assertEqual((run.unvetted == "ai-review", len(self.tools.moved)), (False, 1))
 
@@ -249,7 +249,7 @@ class Rules(Case):
         began = self.tools.heads[0]
         with mock.patch.object(self.tools, "secrets_committed", side_effect=ToolError("git log timed out")):
             run = self.engine.accept(self.finish(run))
-            self.assertEqual((run.status, run.reason), ("parked", "git log timed out"))
+            self.assertEqual((run.stands, run.reason), ("stop", "git log timed out"))
         self.tools.heads, self.tools.secrets, self.tools.secret_checks = ["later"], [".env"], []
         run = self.finish(self.engine.retry(run))
         self.assertEqual(self.tools.secret_checks, [(began, run.base)])
@@ -265,7 +265,7 @@ class Rules(Case):
         run = self.building(rule())
         self.tools.touched_files = [SQL]
         run = self.engine.accept(self.park_gone(run))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn(SQL, run.reason)
         self.assert_goes_on(self.engine.accept(run))
 
@@ -273,7 +273,7 @@ class Rules(Case):
         run = self.building(PUSH)
         self.tools.ran = {"a": "cd x && sudo git  push origin +secret-branch"}
         run = self.finish(run)
-        self.assertEqual((run.status, self.hits()), ("parked", [("implement", "no forced push", "refuse", [])]))
+        self.assertEqual((run.stands, self.hits()), ("stop", [("build", "no forced push", "refuse", [])]))
         self.assertIn("no forced push: a command it ran", run.reason)
         said = json.dumps([run.reason, run.rules_hit, self.source.sent, self.engine.store.history(), self.logged("rule_hit")])
         self.assertNotIn("secret-branch", said)
@@ -281,11 +281,11 @@ class Rules(Case):
 
     def test_a_command_nobody_can_check_stops_the_run(self):
         for calls in ({"a": "(" * 60 + "ls" + ")" * 60}, None):
-            for rules, status in ((PUSH, "parked"), (rule(), "running")):
+            for rules, status in ((PUSH, "stop"), (rule(), "working")):
                 self.setUp()
                 run = self.building(rules)
                 self.tools.ran = calls
-                self.assertEqual(self.finish(run).status, status)
+                self.assertEqual(self.finish(run).stands, status)
 
     def test_a_command_with_a_quote_or_bracket_left_open_stops_the_run(self):
         for command in ("echo 'one", 'echo "one', "echo $(ls", "echo `ls", "(ls", "echo ${one", "cat <(ls"):
@@ -293,7 +293,7 @@ class Rules(Case):
             run = self.building(PUSH)
             self.tools.ran = {"a": command}
             run = self.finish(run)
-            self.assertEqual(run.status, "parked", command)
+            self.assertEqual(run.stands, "stop", command)
             self.assertIn("a command workshop can't take apart", run.reason)
             self.assertNotIn(command, run.reason)
 
@@ -314,7 +314,7 @@ class Rules(Case):
                 run = self.building(PUSH)
                 self.tools.ran = {"a": command}
                 run = self.finish(run)
-                self.assertEqual(run.status, "parked")
+                self.assertEqual(run.stands, "stop")
                 self.assertIn("a command workshop can't take apart", run.reason)
 
     def test_a_log_that_fails_partway_leaves_every_hit_to_be_told(self):
@@ -329,11 +329,11 @@ class Rules(Case):
 
         with mock.patch.object(self.engine.store, "event", side_effect=failing):
             run = self.finish(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertNotIn("no forced push", run.reason)
         self.tools.touched_files = []
         run = self.finish(self.engine.retry(run))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("no forced push: a command it ran", run.reason)
 
     def test_a_yes_to_a_second_check_lets_it_go_on(self):
@@ -341,14 +341,14 @@ class Rules(Case):
         run.check_of = "DE-9"  # a stopped check ends, and a yes is no stop
         self.assert_goes_on(self.engine.approve(run))
 
-    def test_a_bad_rules_file_or_an_unread_base_parks_and_names_it(self):
+    def test_a_bad_rules_file_or_an_unread_base_stops_and_names_it(self):
         bad = ("nonsense", rule(paths=["a"], extra=1), rule("stop"), rule(paths=["/a"]), rule(paths=[]), rule(commands="git"), "[[rules]]\naction = 'gate'\npaths = ['a']", rule(purpose="x", commands=["Bash(ls)"]), "other = 1")
         for text in bad:
             self.setUp()
             run = self.building(rule())
             self.tools.files_at[BASE] = text
             run = self.finish(run)
-            self.assertEqual(run.status, "parked", text)
+            self.assertEqual(run.stands, "stop", text)
             self.assertIn(".workshop/diff-rules.toml on origin/main didn't load", run.reason)
             self.assert_goes_on(self.engine.accept(run))
         for broken in ({"fork_point": mock.Mock(side_effect=ToolError("no ref"))}, {"listed_at": mock.Mock(side_effect=ToolError("no ref"))}, {"file_at": lambda *_: None}):
@@ -357,7 +357,7 @@ class Rules(Case):
             self.tools.touched_files = [SQL]
             with mock.patch.multiple(self.tools, **broken):
                 run = self.finish(run)
-                self.assertEqual(run.status, "parked")
+                self.assertEqual(run.stands, "stop")
                 self.assertIn("can't be checked", run.reason)
                 self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
 
@@ -366,7 +366,7 @@ class Rules(Case):
             own = Path(folder) / "repo" / "diff-rules.toml"
             own.parent.mkdir()
             own.write_text(rule("refuse", "mine"))
-            self.assertEqual(self.built(rule()).status, "parked")
+            self.assertEqual(self.built(rule()).stands, "stop")
             own.write_bytes(b"\xff")
             self.setUp()
             self.assertIn(str(own), self.built(rule()).reason)
@@ -376,7 +376,7 @@ class Rules(Case):
         run = self.built(rule())
         with mock.patch.object(self.engine, "_step_done", side_effect=Limited("limit", self.now + 60)):
             run = self.engine.approve(run)
-        self.assertEqual((run.status, run.phase), ("running", "finished"))
+        self.assertEqual((run.stands, run.phase), ("working", "finished"))
         self.now += 4000
         self.engine = self.fresh_engine()
         self.assert_goes_on(self.engine.advance(self.engine.store.load("repo", "DE-1")))
@@ -474,8 +474,8 @@ class Real(unittest.TestCase):
 
     def paths(self, start, *commit):
         engine = mock.Mock(tools=Tools(), clock=lambda: 9.0, _root_base=lambda run: "root")
-        run = mock.Mock(repo="r", repo_path=str(self.root), worktree=str(self.root), base="main", rules_from=[start, 0.0, "implement", *commit], rules_hit={})
-        return sorted(path for hit in diff_rules.find(engine, run, {"id": "implement"}) for path in hit.paths)
+        run = mock.Mock(repo="r", repo_path=str(self.root), worktree=str(self.root), base="main", rules_from=[start, 0.0, "build", *commit], rules_hit={})
+        return sorted(path for hit in diff_rules.find(engine, run, {"id": "build"}) for path in hit.paths)
 
     def test_only_what_the_step_changed_counts_by_the_rules_of_the_base(self):
         self.git("init", "-qb", "main")

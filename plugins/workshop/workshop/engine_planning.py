@@ -1,4 +1,4 @@
-"""Before delivery: talks and their sign-off, splitting a design into tickets, the queue, and a sweep's proposals and standing decisions."""
+"""Before delivery: talks and their sign-off, splitting a design into work items, the queue, and a sweep's proposals and standing decisions."""
 
 import hashlib
 import json
@@ -33,7 +33,7 @@ class Planning:
     """The part of the engine that prepares and queues work."""
 
     def _queued_at(self, repo: str, key: str, source: Source) -> float | None:
-        """When the ticket joined the queue, where its source can say. Only a measure, so a failure never stops the start."""
+        """When the work item joined the queue, where its source can say. Only a measure, so a failure never stops the start."""
         ask = getattr(source, "queued_at", None)
         try:
             queued = ask(key) if ask else None
@@ -42,7 +42,7 @@ class Planning:
             return None
         if queued is None:
             return None
-        # A label from before the ticket's last merge queued that delivery, not this one.
+        # A label from before the work item's last merge queued that delivery, not this one.
         last = max((m.at for m in merged_prs(self.store.history()) if (m.repo, m.key) == (repo, key)), default=0)
         return queued if queued > last else None
 
@@ -86,9 +86,9 @@ class Planning:
         return estimating(getattr(self.source_for(run), "estimate_choices", lambda key: [])(run.key))
 
     def _sign_off(self, run: Run, step: dict[str, Any]) -> None:
-        """Your go: only now does what you agreed reach the ticket. A failed write stops here, so nothing is lost."""
+        """Your go: only now does what you agreed reach the work item. A failed write stops here, so nothing is lost."""
         report = self._report(run, run.pipeline["steps"][run.index_of(step.get("report", step["id"]))])
-        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the ticket
+        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the work item
         text = re.sub(r"^(VERDICT|QUEUE): \w+\s*$", "", text, flags=re.MULTILINE)
         source = self.source_for(run)
         parts = [part(line) for line in re.findall(r"^PR: (.+?)\s*$", text, re.MULTILINE)]
@@ -101,10 +101,10 @@ class Planning:
         record = self._agreed_adrs(run, report) if records else {}  # before any write too
         estimate = re.findall(r"^ESTIMATE: (.+?)\s*$", text, re.MULTILINE)
         text = re.sub(r"^ESTIMATE: .*$", "", text, flags=re.MULTILINE)
-        # A field with no choices on this ticket was never asked about, so a `PR:` size there only picks the label.
+        # A field with no choices on this work item was never asked about, so a `PR:` size there only picks the label.
         offered = any(size for _, size, _ in parts) and bool(getattr(source, "estimate_choices", lambda key: [])(run.key))
         if offered and parts[0][1]:
-            estimate = [parts[0][1]]  # this ticket builds the first PR
+            estimate = [parts[0][1]]  # this work item builds the first PR
         if estimate:
             getattr(source, "set_estimate", lambda key, value: None)(run.key, estimate[-1])  # before the write, so a size Jira refuses stops it whole
         handed = re.findall(r"^HANDOFF: (.+?)\s*$", text, re.MULTILINE)
@@ -112,7 +112,7 @@ class Planning:
         if handed:
             text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
         if len(parts) > 1 and 1 in owned:
-            text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
+            text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this work item's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
         said = hashlib.sha256(f"{step['id']}{report.read_text(encoding='utf-8')}".encode()).hexdigest()
         if run.signed != said:  # a wait part way through this signs off again
@@ -128,7 +128,7 @@ class Planning:
         elif step.get("queues") and "section" in step:  # only a talk asked for `PR:` lines can replace an earlier split's lists
             try:
                 workstreams.drop_owns(self.store, run.repo, run.key.removeprefix("prep-"))  # a talk that ends in one PR replaces the lists an earlier one kept
-            except STOPS as failed:  # only a measure, and the ticket is written
+            except STOPS as failed:  # only a measure, and the work item is written
                 self.store.event(run, "check_failed", reason=f"files planned: {failed}")
         if step.get("queues") and "section" in step:
             workstreams.keep_one(self.store, run.repo, run.key.removeprefix("prep-"), [] if len(parts) > 1 else owned.get(1, []))
@@ -141,21 +141,21 @@ class Planning:
             raise Park(f"The report's glossary or ADR proposals can't be used: {wrong}. Fix it in {report}, then retry.", "report") from wrong
 
     def _keep_agreed(self, run: Run, record: dict[str, Any]) -> None:
-        """In workshop's own state, as the ticket's text can be changed by others after your yes. A later talk replaces it."""
-        ticket = f"{run.repo}/{run.key.removeprefix('prep-')}"
-        kept = {key: found for key, found in self.store.read(adr.AGREED).items() if key != ticket}
-        self.store.write(adr.AGREED, kept | {ticket: record} if record else kept)
+        """In workshop's own state, as the work item's text can be changed by others after your yes. A later talk replaces it."""
+        work_item = f"{run.repo}/{run.key.removeprefix('prep-')}"
+        kept = {key: found for key, found in self.store.read(adr.AGREED).items() if key != work_item}
+        self.store.write(adr.AGREED, kept | {work_item: record} if record else kept)
 
     def _commit_adrs(self, run: Run) -> None:
-        """What this ticket's talk agreed, committed before the builder starts. Once, as a review can then change it."""
+        """What this work item's talk agreed, committed before the builder starts. Once, as a review can then change it."""
         record = self.store.read(adr.AGREED).get(f"{run.repo}/{run.key}")
         if run.adr_note not in ("", adr.UNSAVED):
             return
         work = Path(run.worktree)
         if not record:
-            if not run.adr_note and adr.agreed_on(self._ticket(run)[0]):
+            if not run.adr_note and adr.agreed_on(self._work_item(run)[0]):
                 run.adr_note = adr.UNSAVED  # so a retry goes on, and stops here only once
-                raise Park(f"The ticket's design has a glossary or ADRs, but workshop has no saved copy of them in {adr.AGREED}, so it can't commit them. Copy the entry from the machine that had the talk and retry. Or check the design's text and retry, and the builder writes them from it.", "broken")
+                raise Park(f"The work item's design has a glossary or ADRs, but workshop has no saved copy of them in {adr.AGREED}, so it can't commit them. Copy the entry from the machine that had the talk and retry. Or check the design's text and retry, and the builder writes them from it.", "broken")
             return
         try:
             written, left = adr.write(work, record)
@@ -185,12 +185,12 @@ class Planning:
         return adr.reading(str(copy) if glossary else "", adr.index(files, changed), ref, reviewing, self._on_trial_prompt(run, step))
 
     def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
-        """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
+        """Work this work item gave away lands on the work item that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
         noted = self.store.files(run) / "handoffs.json"
         done = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else {}
         handed = []
         # Only a repo with several sources has keys with a prefix.
-        prefix = r"(?:[a-z][a-z0-9]*:)?" if isinstance(getattr(source, "ticket", None), MultiSource) else ""
+        prefix = r"(?:[a-z][a-z0-9]*:)?" if isinstance(getattr(source, "work_item", None), MultiSource) else ""
         for line in lines:
             target, *rest = [piece.strip() for piece in line.split("|")]
             words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
@@ -198,7 +198,7 @@ class Planning:
             if fresh:
                 words = AGREED_RATING.sub("", target).replace(",", " ").split()
             if not fresh and not re.fullmatch(prefix + r"(?:#?[A-Za-z][\w]*-\d+|#?\d+)", target) and not source.names_file(run.key, target):
-                raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.", "report")
+                raise Park(f"A HANDOFF line names {target!r}, which is neither a work item key nor new. Fix that line in the report, then retry.", "report")
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
                 if fresh:
@@ -211,7 +211,7 @@ class Planning:
         return handed
 
     def _file_handed_on(self, run: Run, source: Source, repo: str, title: str, what: str, agreed: dict[str, str]) -> str:
-        """Filed with the size and risk the talk agreed. Where the repo needs one it lacks, the ticket's text says so."""
+        """Filed with the size and risk the talk agreed. Where the repo needs one it lacks, the work item's text says so."""
         named, risk = agreed.get("size", ""), agreed.get("risk", "").lower()
         size = size_named(named)
         fields: dict[str, Any] = {"labels": source.rating(size, risk)}
@@ -219,15 +219,15 @@ class Planning:
             fields["size"] = named  # sets Jira's estimate field too
         missing = [f"a {kind} label ({', '.join(f'`{label}`' for choice in choices for label in source.rating(*pair(choice)))})" for kind, value, choices, pair in (("size", size, SIZES, lambda c: (c, "")), ("risk", risk, RISKS, lambda c: ("", c))) if value not in choices]
         if missing and self.needs_labels_for(run):
-            what = f"{what}\n\nBefore work can start, this ticket still needs {' and '.join(missing)}."
+            what = f"{what}\n\nBefore work can start, this work item still needs {' and '.join(missing)}."
         return source.hand_on_new(run.key, repo, title, what, **fields)
 
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
-        """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
-        ticket = run.key.removeprefix("prep-")
-        filed = self.store.parts(run.repo, ticket)
+        """One work item per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
+        work_item = run.key.removeprefix("prep-")
+        filed = self.store.parts(run.repo, work_item)
         title = source.get(run.key).title
-        keys = [ticket, *filed]
+        keys = [work_item, *filed]
 
         def noted(key: str) -> None:
             """A part is on record as soon as its issue exists, and owed its links until `add_part` returns."""
@@ -245,9 +245,9 @@ class Planning:
                 self._size_part(source, n, keys[n - 1], size, offered)
                 continue
             body = (
-                f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
+                f"### Summary\n\nPart {n} of {len(parts)} of {work_item}, {title}. Build only PR {n}, \"{name}\", from the design of {work_item}. "
                 + ("It needs none of the other parts, so it starts from the base branch. " if alone else f"It builds on {blocker}, and workshop gives it the branch to start from. ")
-                + "This ticket builds one PR, so leave out the other parts the design describes."
+                + "This work item builds one PR, so leave out the other parts the design describes."
                 + (f" It plans to change {_listed(owned[n])}, and may find it needs other files." if n in owned else "")
                 + "\n"
             )
@@ -260,11 +260,11 @@ class Planning:
         blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
         if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design, {key: owned[n] for n, key in enumerate(keys, 1) if n in owned}):
             self.store.event(run, "check_failed", reason=f"workstream record: the design holds what looks like {kind}, so the record leaves it out")
-        getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
+        getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the work item now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
         alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]
         free = f" {', '.join(alone)} {'needs' if len(alone) == 1 else 'need'} none of the others, so {'it starts' if len(alone) == 1 else 'they start'} at once." if alone else ""
-        source.signed(run.key, f"{self.mark}Split into one ticket per PR. This ticket builds PR 1 only, \"{parts[0][0]}\". {rest}. Each is blocked by the one before.{free}")
+        source.signed(run.key, f"{self.mark}Split into one work item per PR. This work item builds PR 1 only, \"{parts[0][0]}\". {rest}. Each is blocked by the one before.{free}")
         self.store.event(run, "split", parts=keys[1:])
 
     def _size_part(self, source: Source, n: int, key: str, size: str, offered: bool) -> None:
@@ -289,17 +289,17 @@ class Planning:
         keys = self.in_order(run.repo, self.source_for(run).queued())
         return "\n".join(f"{place}. {key}: {titles.get(key, '')}" for place, key in enumerate(keys, 1)) or NOTHING_QUEUED
 
-    def takes(self, source: Source, repo: str, ticket: str) -> tuple[list[str], list[str]]:
-        """The tickets a queueing takes: this one and its split parts that are open and have no run. Then those of them with no delivery label, which it labels and takes back off after a failed move."""
+    def takes(self, source: Source, repo: str, work_item: str) -> tuple[list[str], list[str]]:
+        """The work items a queueing takes: this one and its split parts that are open and have no run. Then those of them with no delivery label, which it labels and takes back off after a failed move."""
         queued = source.queued()
-        taken = [one for one in (ticket, *self.store.parts(repo, ticket)) if not source.closed(f"prep-{one}") and not self.store.exists(repo, one)]
+        taken = [one for one in (work_item, *self.store.parts(repo, work_item)) if not source.closed(f"prep-{one}") and not self.store.exists(repo, one)]
         return taken, [one for one in taken if one not in queued and not source.in_queue(f"prep-{one}")]
 
-    def queue_by(self, source: Source, repo: str, ticket: str, refused: list[str], card: str) -> str:
-        """What a person uses to queue the refused tickets. Only a designed card takes Q."""
+    def queue_by(self, source: Source, repo: str, work_item: str, refused: list[str], card: str) -> str:
+        """What a person uses to queue the refused work items. Only a designed card takes Q."""
         if all("designed" in source.stages(f"prep-{one}") for one in refused):
             return f"Q on {card} card on the Backlog"
-        return f"workshop queue {repo}/{ticket}"
+        return f"workshop queue {repo}/{work_item}"
 
     def put_in_queue(self, source: Source, taken: list[str], new: list[str]) -> None:
         tried = []
@@ -318,9 +318,9 @@ class Planning:
         found = re.findall(r"^QUEUE: (\d+|out|hold)\s*$", report, re.MULTILINE)
         if not found or found[-1] == "hold":
             return
-        ticket, source = run.key.removeprefix("prep-"), self.source_for(run)
-        others = self.in_order(run.repo, [key for key in source.queued() if key != ticket])
-        parts = self.store.parts(run.repo, ticket)  # they wait on this one, so they go with it
+        work_item, source = run.key.removeprefix("prep-"), self.source_for(run)
+        others = self.in_order(run.repo, [key for key in source.queued() if key != work_item])
+        parts = self.store.parts(run.repo, work_item)  # they wait on this one, so they go with it
         others = [key for key in others if key not in parts]
         run.unqueued = ""
         if found[-1] == "out":
@@ -328,15 +328,15 @@ class Planning:
                 source.dequeue(key)
             run.landed_as = "designed"
         else:
-            taken, new = self.takes(source, run.repo, ticket)
-            if ticket not in taken:
+            taken, new = self.takes(source, run.repo, work_item)
+            if work_item not in taken:
                 run.unqueued, run.landed_as = "It's designed, and wasn't queued, as it is closed or in delivery.", "designed"
                 return
             if new and (why := self.off_list_for(run, new)):
-                if ticket in new:
-                    run.unqueued, run.landed_as = f"It's designed, and wasn't queued: {why}. {self.queue_by(source, run.repo, ticket, [ticket], 'its')} queues it.", "designed"
+                if work_item in new:
+                    run.unqueued, run.landed_as = f"It's designed, and wasn't queued: {why}. {self.queue_by(source, run.repo, work_item, [work_item], 'its')} queues it.", "designed"
                     return
-                run.unqueued = f"It's in the queue, but {', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}. {self.queue_by(source, run.repo, ticket, new, 'a')} queues it."
+                run.unqueued = f"It's in the queue, but {', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}. {self.queue_by(source, run.repo, work_item, new, 'a')} queues it."
                 taken, new = [one for one in taken if one not in new], []
             self.put_in_queue(source, taken, new)
             place = max(int(found[-1]) - 1, 0)
@@ -373,16 +373,16 @@ class Planning:
         return f"{run.sent + 1} of {len(proposals)}: {self._what(run, found)}?"
 
     def _what(self, run: Run, found: dict[str, Any]) -> str:
-        name = self._ticket_name(run, str(found.get("key", "")))
+        name = self._work_item_name(run, str(found.get("key", "")))
         line = found.get("line", "")
         if not found.get("remove"):  # asked about and noted, so never shown
             line = learn.masked(str(line))
         decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {line}"  # in full, as it's what your yes writes
-        return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
+        return {"create": f"Create a work item: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
-    def _ticket_name(self, run: Run, key: str) -> str:
-        """A number alone means nothing to decide on, and the brief lists each ticket's title."""
-        found = re.search(rf"^- {re.escape(key)}: (.+?)(?: \(queued\))?$", (self.store.files(run) / "brief.md").read_text(encoding="utf-8"), re.MULTILINE)
+    def _work_item_name(self, run: Run, key: str) -> str:
+        """A number alone means nothing to decide on, and the brief lists each work item's title."""
+        found = re.search(rf"^- {re.escape(key)}: (.+?)(?: \(queued\))?$", (self.store.files(run) / "work-item.md").read_text(encoding="utf-8"), re.MULTILINE)
         return f"{key}, {found[1]}" if found else key
 
     def proposal(self, run: Run) -> str:
@@ -421,43 +421,43 @@ class Planning:
             self.store.event(run, "decision_kept")
             return
         run.left_alone.append(f"{self._what(run, found)}: {why}.")
-        self.store.event(run, "left_alone", ticket="", why=why)
+        self.store.event(run, "left_alone", work_item="", why=why)
 
     def _do(self, run: Run, found: dict[str, Any]) -> None:
-        """A ticket with a run that's still going, or that's out of the sweep's reach, is left alone, and the sweep says so."""
+        """A work item with a run that's still going, or that's out of the sweep's reach, is left alone, and the sweep says so."""
         source = self.source_for(run)
         key = found.get("key", "")
-        if found["action"] == "decision":  # before the checks on its ticket, as it has none
+        if found["action"] == "decision":  # before the checks on its work item, as it has none
             self._decide(run, found)
         elif found["action"] == "create":
             body, one = found["body"], learn.correction(self.store, run, found)
-            if one:  # written here, as is what it was seen in, so a learn sweep's ticket can't leave them out
+            if one:  # written here, as is what it was seen in, so a learn sweep's work item can't leave them out
                 body += (
                     f"\n\n## Done when\n\n- A test that fails on the mistake and passes once the guard is in: {found['test']}\n"
                     f"- The guard ({found['guard']}): {found['check']}\n\nCorrection: {one['key']}, seen on {len(one['prs'])} PRs"
                 )
             seen = learn.cited(self.store, run, found)
-            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
-            self.store.event(run, "created", ticket=ticket, title=found["title"])
+            work_item = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
+            self.store.event(run, "created", work_item=work_item, title=found["title"])
             if one:
                 for key in learn.asked_with(self.store, run, one["key"]):
-                    self.store.event(run, "correction", correction=key, state="approved", ticket=ticket, guard=found["guard"], asked=one["key"])
+                    self.store.event(run, "correction", correction=key, state="approved", work_item=work_item, guard=found["guard"], asked=one["key"])
         elif found["action"] == "skip":
             pass
-        elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
+        elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running work item is claimed, so it's left the backlog
             run.left_alone.append(f"{self._what(run, found)}: {why}.")
-            self.store.event(run, "left_alone", ticket=key, why=why)
+            self.store.event(run, "left_alone", work_item=key, why=why)
         elif found["action"] == "close":
-            source.close_ticket(key, self.mark + found["why"])
+            source.close_work_item(key, self.mark + found["why"])
         else:
             source.comment(key, self.mark + found["text"])
 
     def _blocked(self, repo: str, key: str) -> str:
-        """A finished run, dropped or not, is no longer working on its ticket."""
+        """A finished run, dropped or not, is no longer working on its work item."""
         if not self.store.exists(repo, key):
             return ""
         found = self.store.load(repo, key)
-        return "" if found.status == "done" else f"it has a run, {found.status}"
+        return "" if found.stands == "finished" else f"it has a run, {found.state}"
 
     def _settle(self, run: Run, step: dict[str, Any]) -> None:
         """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""
@@ -494,17 +494,17 @@ class Planning:
                     self.store.event(run, "correction", correction=key, state="proposed", guard=found["guard"], asked=one["key"])
 
     def _release_keys(self, run: Run) -> None:
-        """A ticket closed before any run took it leaves no event, so the tracker is asked, and its key released. A run's own events decide for a ticket that has one."""
+        """A work item closed before any run took it leaves no event, so the tracker is asked, and its key released. A run's own events decide for a work item that has one."""
         source = self.source_for(run)
         ask = getattr(source, "filed_closed", None)
         if ask is None:
             return
         for key, one in learn.ledger(self.store.history(), run.repo).items():
-            if one["state"] != "approved" or self.store.exists(run.repo, one["ticket"]):
+            if one["state"] != "approved" or self.store.exists(run.repo, one["work_item"]):
                 continue
             try:
-                if ask(one["ticket"]):
-                    self.store.event(run, "correction", correction=key, state="released", ticket=one["ticket"])
+                if ask(one["work_item"]):
+                    self.store.event(run, "correction", correction=key, state="released", work_item=one["work_item"])
             except STOPS as failed:  # the key stays held, and the next sweep asks again
                 self.store.event(run, "check_failed", reason=str(failed))
 
@@ -552,7 +552,7 @@ class Planning:
             run.reason = self._question(run)
             self.save(run)
             return run
-        run.status, run.reason = "running", ""
+        run.stands, run.reason = "working", ""
         self.save(run)
         return self.advance(run)
 
@@ -588,7 +588,7 @@ class Planning:
                 raise Park(f"{old.branch} holds no work, and workshop can't make it afresh: {failed}") from failed
         elif below != old.below:  # it holds the commits of the PR it sat on too
             onto = f"{base} for {below}" if below else f"{base}, with no PR below it"
-            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {onto}. Rename the branch to keep them, or delete it. Then start the ticket again.")
+            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {onto}. Rename the branch to keep them, or delete it. Then start the work item again.")
 
     def _onto_new_base(self, old: Run, base: str, below: str) -> str:
         """Where a restarted branch sits on the PR below it. A restart that brings a new PR below moves the branch onto it, but only while the branch holds no commits of its own."""
@@ -623,7 +623,7 @@ class Planning:
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
-            self._keep_earlier(self.store.files(run) / "brief.md")
+            self._keep_earlier(self.store.files(run) / "work-item.md")
             self._park_look_alikes(run)  # the branch is known now, and ahead of the save so a retry comes back here
             run.worktree = str(path)
             if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path
@@ -633,10 +633,10 @@ class Planning:
             if run.reviewed and not run.merged_by:  # back for new commits: its branch may be an old local one. After the merge it's a new branch from the base
                 self.tools.follow_pr(path, run.branch, run.base)
                 run.reviewed = run.reviewed if self.tools.contains(path, run.reviewed) else ""
-            self._write_brief(run)
+            self._write_work_item(run)
             self.store.event(run, "worktree", path=run.worktree)
-        if not (self.store.files(run) / "brief.md").exists():  # the ticket read above can be refused after the worktree is noted
-            self._write_brief(run)
+        if not (self.store.files(run) / "work-item.md").exists():  # the work item read above can be refused after the worktree is noted
+            self._write_work_item(run)
         if run.resolving and not run.start:
             self._checked_out(run, Path(run.worktree))
         elif run.on_a_pr and not run.start:  # what a drop counts this run's commits from

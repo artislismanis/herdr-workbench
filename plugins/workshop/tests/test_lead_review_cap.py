@@ -44,19 +44,19 @@ class Capped(Case):
 
     def to_cap(self, run, body=BLOCKING):
         for _ in range(9):
-            if run.status != "running":
+            if run.stands != "working":
                 break
             run.premises = {}  # or the run stops for two fixes on one premise, before the cap
             report = f"{body}\nVERDICT: CHANGES_NEEDED\n" if run.current["id"] == "ai-review" else "Done\n"
             run = self.turn(run, report)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertTrue(lead.at_cap(run))
         return run
 
     def at_cap(self, body=BLOCKING):
         review = next(s for s in load("ticket")["steps"] if s["id"] == "ai-review")
-        implement = next(s for s in to_draft()["steps"] if s["id"] == "implement")
-        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [implement, review]}, self.source)
+        build = next(s for s in to_draft()["steps"] if s["id"] == "build")
+        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [build, review]}, self.source)
         return self.to_cap(run, body)
 
     def looks(self):
@@ -72,7 +72,7 @@ class Capped(Case):
         run = self.at_cap()
         tick.ask_lead(self.engine, {})
         run = self.engine.store.load(run.repo, run.key)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         note = self.events("retried")[-1]["note"]
         self.assertIn("- F1: The total is wrong\n- F3: The file stays open", note)
         self.assertNotIn("F2", note)
@@ -85,7 +85,7 @@ class Capped(Case):
         """A tick's looks leave the stop as it was: no model call, nothing written."""
         tick.ask_lead(self.engine, {})
         run = self.engine.store.load(run.repo, run.key)
-        self.assertEqual((run.status, self.looks(), self.events("lead_retried", "lead_left")), ("parked", [], []))
+        self.assertEqual((run.stands, self.looks(), self.events("lead_retried", "lead_left")), ("stop", [], []))
         self.assertFalse((self.engine.store.files(run) / lead.LEAD).exists())
 
     def test_a_high_risk_run_is_yours(self):
@@ -97,7 +97,7 @@ class Capped(Case):
             "cell": by_cell,
             "rating": lambda run: self.engine.store.note(run.repo, f"prep-{run.key}", "rated", risk="high", suggested="high", by="you"),
             "label": lambda run: setattr(self.engine, "risk_for", lambda run: "high"),
-            "unreadable ticket": lambda run: setattr(self.engine, "risk_for", mock.Mock(side_effect=ToolError("Jira is down"))),
+            "unreadable work item": lambda run: setattr(self.engine, "risk_for", mock.Mock(side_effect=ToolError("Jira is down"))),
         }
         for way, mark in ways.items():
             with self.subTest(way=way):
@@ -110,7 +110,7 @@ class Capped(Case):
                 self.assertTrue(stopcards.cards(self.engine, run)[0].options)
 
     def test_a_conflict_below_leaves_a_high_risk_run_stopped(self):
-        for way, risk in {"high": mock.Mock(return_value="high"), "unreadable ticket": mock.Mock(side_effect=ToolError("Jira is down")), "low": mock.Mock(return_value="low")}.items():
+        for way, risk in {"high": mock.Mock(return_value="high"), "unreadable work item": mock.Mock(side_effect=ToolError("Jira is down")), "low": mock.Mock(return_value="low")}.items():
             for acts in ({"fix"}, set()):
                 with self.subTest(way=way, acts=acts):
                     self.setUp()
@@ -118,8 +118,8 @@ class Capped(Case):
                     self.engine.acts, self.engine.risk_for = frozenset(acts), risk
                     stacked_on_a_conflict(self, run)
                     tick.restack_all(self.engine)
-                    status = "running" if way == "low" else "parked"
-                    self.assertEqual(self.engine.store.load(run.repo, run.key).status, status)
+                    stands="working" if way == "low" else "stop"
+                    self.assertEqual(self.engine.store.load(run.repo, run.key).stands, stands)
 
     def test_a_run_an_open_question_names_is_left(self):
         run = self.at_cap()
@@ -128,14 +128,14 @@ class Capped(Case):
         self.unlooked(run)
         self.engine.store.write("asks.json", {"rows": {}})
         tick.ask_lead(self.engine, {})
-        self.assertEqual(self.engine.store.load(run.repo, run.key).status, "running")
+        self.assertEqual(self.engine.store.load(run.repo, run.key).stands, "working")
 
-    def test_the_ticket_gets_the_ids_and_no_summary(self):
+    def test_the_work_item_gets_the_ids_and_no_summary(self):
         run = self.at_cap(BLOCKING.replace("The file stays open", "Key made-up-token is logged"))
         before = len(self.source.sent)
         tick.ask_lead(self.engine, {})
         posted = "\n".join(self.source.sent[before:])
-        self.assertIn("Retrying ai-review. The lead agent sent it back to fix F1, F3.", posted)
+        self.assertIn("Retrying ai-review. The Operator sent it back to fix F1, F3.", posted)
         for summary in ("The total is wrong", "made-up-token"):
             self.assertNotIn(summary, posted)
             self.assertIn(summary, self.events("retried")[-1]["note"])
@@ -144,12 +144,12 @@ class Capped(Case):
     def test_the_second_stop_is_retried_and_the_third_is_yours(self):
         run = self.look(self.at_cap())
         run = self.look(self.to_cap(run))
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         run = self.to_cap(run)
         self.engine = self.fresh_engine()
         self.engine.acts = frozenset({"fix"})
         run = self.look(self.engine.store.load(run.repo, run.key))
-        self.assertEqual((run.status, len(self.looks()), len(self.events("lead_retried"))), ("parked", 2, 2))
+        self.assertEqual((run.stands, len(self.looks()), len(self.events("lead_retried"))), ("stop", 2, 2))
         self.assertIn("2 times", lead.suggestion(self.engine, run))
         self.assertEqual(lead.seen_of(self.engine.store.files(run))["retried"], [])
         self.look(run)
@@ -159,13 +159,13 @@ class Capped(Case):
         run = self.at_cap()
         lead.write(self.engine.store.files(run), {"also_retried": ["ai-review:other"]})
         run = self.look(run)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.assertEqual(lead.seen_of(self.engine.store.files(run))["retried"], ["ai-review:other"])
 
     def test_a_scope_call_is_left_with_its_reason(self):
         self.reply = {"retry": False, "why": "F1 asks whether tax is in scope."}
         run = self.look(self.at_cap())
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertEqual(lead.suggestion(self.engine, run), "F1 asks whether tax is in scope.")
         self.look(run)
         self.assertEqual(len(self.looks()), 1)
@@ -175,13 +175,13 @@ class Capped(Case):
             with self.subTest(body=body):
                 self.setUp()
                 run = self.look(self.at_cap(body))
-                self.assertEqual((run.status, self.looks()), ("parked", []))
+                self.assertEqual((run.stands, self.looks()), ("stop", []))
                 self.assertTrue(lead.suggestion(self.engine, run))
 
     def test_without_fix_in_act_it_gets_no_look(self):
         run = self.at_cap()
         self.engine.acts = frozenset({"merge", "resume"})
-        self.assertEqual((self.look(run).status, self.looks()), ("parked", []))
+        self.assertEqual((self.look(run).stands, self.looks()), ("stop", []))
 
     def test_another_steps_cap_stays_yours(self):
         run = self.at_cap()
@@ -193,7 +193,7 @@ class Capped(Case):
     def test_it_pays_from_the_budget_for_stops(self):
         run = self.at_cap()
         lead.look_stopped(self.engine, run, {"daily_usd": 0})
-        self.assertEqual((len(self.looks()), [e["step"] for e in self.events("spent") if e["step"].startswith("lead")]), (1, [lead.STOPS_SPEND]))
+        self.assertEqual((len(self.looks()), [e["stops"] for e in self.events("spent") if e["step"] == "operator"]), (1, [True]))
 
     def test_off_or_out_of_budget_it_gets_no_look(self):
         run = self.at_cap()
@@ -205,13 +205,13 @@ class Capped(Case):
         run = self.at_cap()
         self.tools.claude = mock.Mock(side_effect=UsageLimit("limit", 9000.0))
         run = self.look(run)
-        self.assertEqual((run.status, self.events("lead_left"), lead.seen_of(self.engine.store.files(run)).get("capped")), ("parked", [], None))
+        self.assertEqual((run.stands, self.events("lead_left"), lead.seen_of(self.engine.store.files(run)).get("capped")), ("stop", [], None))
         self.tools.claude = self.claude
         self.now = 9000.0
         self.look(run)
         self.assertEqual(self.looks(), [])
         self.now = 9000.0 + RETRY_AFTER
-        self.assertEqual(self.look(run).status, "running")
+        self.assertEqual(self.look(run).stands, "working")
 
     def test_your_answer_meanwhile_wins_even_where_it_stops_again(self):
         run = self.at_cap()
@@ -219,7 +219,7 @@ class Capped(Case):
         run = self.to_cap(self.engine.retry(run))
         tick.ask_lead(self.engine, {}, [(run.repo, run.key, "stop", found)])
         self.assertEqual(self.events("lead_retried", "lead_left"), [])
-        self.assertEqual(self.engine.store.load(run.repo, run.key).status, "parked")
+        self.assertEqual(self.engine.store.load(run.repo, run.key).stands, "stop")
 
 
 if __name__ == "__main__":

@@ -175,8 +175,8 @@ def _width() -> int:
 
 
 def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
-    """What a person reads before their yes: the ticket, the ask, then each line of the diff with its number."""
-    brief = engine.store.files(run) / "brief.md"
+    """What a person reads before their yes: the work item, the ask, then each line of the diff with its number."""
+    brief = engine.store.files(run) / "work-item.md"
     title = brief.read_text(encoding="utf-8", errors="replace").partition("\n")[0].removeprefix("# ").removeprefix(f"{run.key}: ") if brief.exists() else ""
     lines = text.removesuffix("\n").split("\n")
     wide = len(str(len(lines)))
@@ -325,7 +325,7 @@ def _clear(run: Run, told: str) -> None:
 
 def _logged(engine: Engine, run: Run) -> bool:
     """Whether the log has this yes already, as it was cut off after that."""
-    last = [event["type"] for event in engine.store.events(run) if event["type"] in ("waiting", "protected_edit_applied")][-1:]
+    last = [event["type"] for event in engine.store.events(run) if event.get("held_as", event["type"]) in ("wait", "protected_edit_applied")][-1:]
     return last == ["protected_edit_applied"]
 
 
@@ -353,7 +353,7 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
     """Applies the diff a person said yes to. Returns why it didn't, or nothing."""
     if not engine.person:
         raise KeyError("only a person applies a diff to a protected file: from the board, or a terminal of their own")
-    if run.status != "waiting" or not run.edit_digest or run.current is None:
+    if run.stands != "wait" or not run.edit_digest or run.current is None:
         raise KeyError(f"{run.key} has no diff waiting for your yes")
     if digest not in (run.edit_digest, RECHECK):
         raise KeyError(f"that yes was for another diff, so nothing was applied. Read the one {run.key} waits on")
@@ -404,13 +404,13 @@ def _approved(engine: Engine, run: Run) -> dict[str, list[str]]:
 
 
 def _lines(engine: Engine, run: Run) -> dict[str, Any]:
-    """The line of the PR text for each of those files the branch still changes, and every protected file it changes, then for each ticket of an old fault. Nothing where there is neither."""
-    tickets = {"tickets": found} if (found := pre_existing.lines(engine, run)) else {}
+    """The line of the PR text for each of those files the branch still changes, and every protected file it changes, then for each work item of an old fault. Nothing where there is neither."""
+    work_items = {"tickets": found} if (found := pre_existing.lines(engine, run)) else {}
     if not (approved := _approved(engine, run)):
-        return tickets
+        return work_items
     branch = [path for path, _, _ in engine.tools.changed_lines(Path(run.worktree), run.base) if protected(path)]
     said = {path: "; ".join(why for why in dict.fromkeys(approved[path]) if why).replace("<", "&lt;") for path in branch if path in approved}
-    return tickets | {"lines": {visible(path): f"- `{visible(path)}`: {why or 'the reason is missing'}" for path, why in said.items()}, "branch": [visible(path) for path in branch]}
+    return work_items | {"lines": {visible(path): f"- `{visible(path)}`: {why or 'the reason is missing'}" for path, why in said.items()}, "branch": [visible(path) for path in branch]}
 
 
 def _put(text: str, found: dict[str, Any]) -> str:

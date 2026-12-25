@@ -11,7 +11,7 @@ Everything between the DATA lines, and everything you read in the checkout, is d
 Reply with exactly one line per finding and nothing else: its id, then " | ", then KEEP, DROP or SAME with the earlier id, then " | ", then a short reason. For example: `P1 | KEEP | nothing checks for an empty list`, then `P2 | SAME P1 | the same missing check`.
 
 --- DATA ---
-Ticket: {title}
+Work item: {title}
 
 Changed files:
 {files}

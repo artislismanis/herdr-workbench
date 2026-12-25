@@ -1,4 +1,4 @@
-"""The `Breaks:` line, the test and the ticket of a `pre-existing` finding, on a real repo and tracker: features/pre_existing.md."""
+"""The `Breaks:` line, the test and the work item of a `pre-existing` finding, on a real repo and tracker: features/pre_existing.md."""
 
 import isolation  # noqa: F401
 import json
@@ -35,7 +35,7 @@ def proven(breaks="none", id="F1", path=PATH, test=TEST, **more):
 class Old(filing.FollowUps):
     """A run on a real checkout, with a stand-in for the agent, the model and the test command."""
 
-    STEPS = ("implement", "qa", "ai-review", "security", "pr-text")
+    STEPS = ("build", "qa", "ai-review", "security", "pr-text")
     COMMANDS = {"test": "pytest $TEST"}
 
     def setUp(self):
@@ -195,19 +195,19 @@ class Tests(Old):
         self.raised()  # the reviewer writes its report again
         self.assertEqual((self.run_.current["id"], self.kind(), len(self.tools.commands)), ("security", "blocking", 2))
         self.review()
-        self.assertEqual(self.run_.current["id"], "implement")
+        self.assertEqual(self.run_.current["id"], "build")
         self.assertIn(f"make `TEST={TEST}` pass", self.sent("The review wrote a test"))
 
-    def test_a_fault_on_both_sides_gets_a_ticket_though_its_line_changed(self):
+    def test_a_fault_on_both_sides_gets_a_work_item_though_its_line_changed(self):
         self.start().raised(place="(a.py:2) ")
         self.both()
         self.assertEqual((self.run_.current["id"], self.kind(), self.by(), self.files()), ("security", "pre-existing", [{"by_test": ["F1"]}], self.change))
-        (ticket,) = self.held()
-        text = ticket.read_text(encoding="utf-8")
+        (work_item,) = self.held()
+        text = work_item.read_text(encoding="utf-8")
         for part in ("Keep the last row", "[ai] Taken over from", "An old fault", "The export drops a row.", "a.py:2", COPY, f"- The test `{TEST}` passes", "Size: M", "Risk: high"):
             self.assertIn(part, text)
         self.assertNotIn("Breaks:", text)
-        self.assertIn(f"Workshop has `{ticket.stem}` for this", self.said())
+        self.assertIn(f"Workshop has `{work_item.stem}` for this", self.said())
 
     def test_the_lines_decide_where_the_test_shows_nothing(self):
         for name, act, place, want in (
@@ -270,7 +270,7 @@ class Tests(Old):
         self.assertEqual(self.run_.phase, "proof-red-security-F1")
         self.assertIn("other()", (self.work / PATH).read_text())
         self.ran(1).ran(1)
-        self.assertEqual(self.run_.current["id"], "implement")
+        self.assertEqual(self.run_.current["id"], "build")
         self.assertIn("F1 from security", (self.folder / "finding-tests.md").read_text(encoding="utf-8"))
         self.assertEqual(self.files(), self.change)
         self.engine._forget_tests(self.run_, self.run_.pipeline["steps"][3])
@@ -281,10 +281,10 @@ class Tests(Old):
         self.start().raised()
         (self.work / "left.txt").write_text("x\n", encoding="utf-8")
         self.ran(1)
-        self.assertEqual((self.run_.status, self.run_.phase, (self.work / "left.txt").exists()), ("running", "proof-old-head-F1", False))
+        self.assertEqual((self.run_.stands, self.run_.phase, (self.work / "left.txt").exists()), ("working", "proof-old-head-F1", False))
         (self.work / "a.py").write_text("over\n", encoding="utf-8")  # the same file on both sides of this run
         self.ran(0, "1 passed")
-        self.assertEqual((self.run_.status, self.files(), self.by()), ("running", self.change, [{"old": ["F1"]}]))
+        self.assertEqual((self.run_.stands, self.files(), self.by()), ("working", self.change, [{"old": ["F1"]}]))
         self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "discarded"], ["ai-review"] * 2)
 
     def test_what_a_test_wrote_goes_at_a_stop_too(self):
@@ -307,13 +307,13 @@ class Tests(Old):
                     self.assertEqual(self.files(), self.change)
 
     def test_a_pass_or_a_drop_after_a_failed_restore_leaves_a_persons_file(self):
-        for name, act in (("pass", lambda: self.engine.accept(self.run_)), ("drop", lambda: self.engine._drop(self.run_, "not now", True))):
+        for name, act in (("override", lambda: self.engine.accept(self.run_)), ("drop", lambda: self.engine._drop(self.run_, "not now", True))):
             with self.subTest(name):
                 self.setUp()
                 self.start().raised()
                 with mock.patch.object(self.tools, "lay_tree", side_effect=ToolError("disk full")):
                     self.ran(1)
-                self.assertEqual((self.run_.status, self.run_.proof_laid), ("parked", True))
+                self.assertEqual((self.run_.stands, self.run_.proof_laid), ("stop", True))
                 (self.work / "mine.txt").write_text("a person's work\n", encoding="utf-8")
                 act()
                 self.assertEqual((self.run_.proof_laid, (self.work / "a.py").read_text(), (self.work / "mine.txt").exists()), (False, "a\nB\nc\n", True))
@@ -323,7 +323,7 @@ class Tests(Old):
         (self.work / "left.txt").write_text("x\n", encoding="utf-8")
         with mock.patch.object(self.engine, "_owned", return_value=False):
             self.ran(1)
-        self.assertEqual((self.run_.status, (self.work / "left.txt").exists()), ("parked", True))
+        self.assertEqual((self.run_.stands, (self.work / "left.txt").exists()), ("stop", True))
         self.assertIn("The proof's old-base-F1 run changed files", self.run_.reason)
 
     def test_a_new_file_from_the_time_of_the_review_stops_no_run_of_its_test(self):
@@ -345,7 +345,7 @@ class Tests(Old):
                         self.ran(1)
                         self.assertEqual((self.kind(), self.by(), self.files()), ("blocking", [{"by_test": ["F1"]}], want))
                         self.raised()  # the reviewer writes its report again
-                    self.assertEqual((self.run_.status, self.run_.reason), ("running", "") if owned else ("parked", "ai-review is read-only but changed files."))
+                    self.assertEqual((self.run_.stands, self.run_.reason), ("working", "") if owned else ("stop", "ai-review is read-only but changed files."))
 
     def test_an_edit_or_a_commit_by_the_review_keeps_its_test_from_running(self):
         def edit():
@@ -361,13 +361,13 @@ class Tests(Old):
                 act()
                 with mock.patch.object(self.engine, "_owned", return_value=False):
                     self.raised()
-                self.assertEqual((self.tools.commands, self.run_.status, self.run_.reason), ([], "parked", "ai-review is read-only but changed files."))
+                self.assertEqual((self.tools.commands, self.run_.stands, self.run_.reason), ([], "stop", "ai-review is read-only but changed files."))
 
     def test_a_test_that_commits_stops_the_run_before_the_branch_side(self):
         self.start().raised()
         with mock.patch.object(self.tools, "head", return_value="another"):
             self.ran(1)
-        self.assertEqual((self.run_.status, self.run_.reason), ("parked", "ai-review is read-only but changed files."))
+        self.assertEqual((self.run_.stands, self.run_.reason), ("stop", "ai-review is read-only but changed files."))
         self.assertEqual((self.files(), len(self.tools.commands)), (self.change, 1))
 
     def test_a_reply_run_goes_by_where_the_branch_left_its_base(self):
@@ -475,7 +475,7 @@ class Public(Old):
 
     def test_a_fixed_one_leaves_no_line_in_the_handover(self):
         self.start("security", lint="make").review(finding(summary="A hole")).review(finding(summary="A hole"))
-        self.assertEqual(self.run_.current["id"], "implement")
+        self.assertEqual(self.run_.current["id"], "build")
         self.turn("done")
         while self.run_.current["id"] != "pr-text":
             self.turn("## Findings\n\n## Addressed\n\n- F1 fixed: it checks the path\n\nVERDICT: PASS\n")
@@ -506,7 +506,7 @@ class Public(Old):
         (line,) = pre_existing.lines(self.engine, self.run_).values()
         return line
 
-    def test_the_title_of_a_linked_ticket_from_another_tracker_stays_out_of_the_pr(self):
+    def test_the_title_of_a_linked_work_item_from_another_tracker_stays_out_of_the_pr(self):
         for title in ("Rows go missing for Acme Bank", f"Rows {filing.TOKEN}", f"Rows {filing.EMAIL}"):
             with self.subTest(title):
                 self.setUp()
@@ -539,12 +539,12 @@ class Private(Old):
         self.assertIn(f"- security F1 pre-existing, in `{self.held()[0].stem}`: An old fault", self.engine._security_handover(self.run_))
 
 
-class Tickets(Old):
+class WorkItems(Old):
     def filed(self, duplicate=""):
         self.start().raised()
         return self.both(SAME, self.drafts_of(duplicate=duplicate))
 
-    def test_an_open_ticket_is_linked_and_never_the_runs_own(self):
+    def test_an_open_work_item_is_linked_and_never_the_runs_own(self):
         (self.inbox / "other.md").write_text("# Rows go missing\n\nx\n", encoding="utf-8")
         self.filed("other")
         self.assertEqual((self.held(), self.kind()), ([], "pre-existing"))
@@ -555,14 +555,14 @@ class Tickets(Old):
         self.filed("old-bug")
         self.assertEqual(len(self.held()), 1)
 
-    def test_a_ticket_another_run_has_claimed_is_linked_and_its_log_is_no_ticket(self):
+    def test_a_work_item_another_run_has_claimed_is_linked_and_its_log_is_no_work_item(self):
         (self.inbox / "claimed").mkdir()
         (self.inbox / "claimed" / "other.md").write_text("# Rows go missing\n\nx\n", encoding="utf-8")
         (self.inbox / "claimed" / "other.log.md").write_text("Draft PR ready\n", encoding="utf-8")
         self.filed("other")
         self.assertEqual((self.held(), self.kind()), ([], "pre-existing"))
         self.assertEqual(list(pre_existing.lines(self.engine, self.run_).values()), ["- `other`: Rows go missing"])
-        self.assertIn("<open_tickets>\n- other: Rows go missing\n</open_tickets>", self.tools.asked[-1]["prompt"])
+        self.assertIn("<open_work_items>\n- other: Rows go missing\n</open_work_items>", self.tools.asked[-1]["prompt"])
 
     def test_a_claimed_item_of_a_script_is_linked_until_it_is_closed(self):
         script = self.root / "feed.sh"
@@ -589,15 +589,15 @@ exit 0
         self.assertEqual((file("F2")["ticket"], len(self.held())), ("md:keep-the-last-row", 1))
         self.assertNotIn("err-42", self.tools.asked[-1]["prompt"])
 
-    def test_no_ticket_means_it_blocks_after_one_try(self):
+    def test_no_work_item_means_it_blocks_after_one_try(self):
         for name, patch in (("refused", mock.patch("workshop.sources.MarkdownSource.hand_on_new", side_effect=ToolError("HTTP 403"))), ("unread", mock.patch("workshop.followups.failures", return_value=[ToolError("HTTP 502")])), ("no draft", None)):
             with self.subTest(name):
                 self.setUp()
                 self.start().raised()
                 with patch or mock.patch.object(followups, "judged", return_value=[]):
                     self.both()
-                    self.assertEqual((self.run_.status, self.run_.current["id"], self.kind(), self.by()), ("running", "ai-review", "blocking", [{"by_test": ["F1"]}]))
-                    self.assertIn("no ticket", self.reasons()[-1])
+                    self.assertEqual((self.run_.stands, self.run_.current["id"], self.kind(), self.by()), ("working", "ai-review", "blocking", [{"by_test": ["F1"]}]))
+                    self.assertIn("no work item", self.reasons()[-1])
                     asked = len(self.tools.asked)
                     self.raised()
                 self.assertEqual((self.run_.current["id"], self.kind(), len(self.tools.asked) - asked), ("security", "blocking", 0))
@@ -632,7 +632,7 @@ exit 0
             after, new = pre_existing.checked(self.engine, self.run_, self.run_.pipeline["steps"][2], self.said(), saved)
         self.assertEqual((findings(after)[0]["kind"], new), ("pre-existing", []))
 
-    def test_a_later_round_keeps_the_ticket_and_the_line_still_wins(self):
+    def test_a_later_round_keeps_the_work_item_and_the_line_still_wins(self):
         self.filed()
         for breaks, want in (("none", "pre-existing"), ("a done line", "blocking")):
             with self.subTest(breaks):
@@ -643,10 +643,10 @@ exit 0
                     after, _ = pre_existing.checked(self.engine, self.run_, self.run_.pipeline["steps"][2], text, [])
                 self.assertEqual((findings(after)[0]["kind"], len(self.tools.commands), len(self.held())), (want, runs, 1))
 
-    def test_the_pr_text_and_the_drafts_know_the_ticket(self):
+    def test_the_pr_text_and_the_drafts_know_the_work_item(self):
         self.filed()
-        (ticket,) = self.held()
-        want = f"## Old faults\n\n- `{ticket.stem}`: Keep the last row"
+        (work_item,) = self.held()
+        want = f"## Old faults\n\n- `{work_item.stem}`: Keep the last row"
         body = pre_existing.with_lines("## What\n\nx\n", pre_existing.lines(self.engine, self.run_))
         self.assertIn(want, body)
         self.assertEqual(pre_existing.with_lines(body, pre_existing.lines(self.engine, self.run_)), body)
@@ -659,9 +659,9 @@ exit 0
         entry = {"F1": self.finding("F1", "pre-existing", "An old fault"), "F2": self.finding("F2", "pre-existing", "Another")}
         (self.folder / "findings.json").write_text(json.dumps(entry), encoding="utf-8")
         self.assertEqual(list(followups.due(self.engine, self.run_, {})), ["F2"])
-        self.assertIn(f"ai-review F1 pre-existing, in `{ticket.stem}`: An old fault", pre_existing.handover(self.engine, self.run_, []))
+        self.assertIn(f"ai-review F1 pre-existing, in `{work_item.stem}`: An old fault", pre_existing.handover(self.engine, self.run_, []))
 
-    def test_no_word_in_the_line_closes_the_ticket(self):
+    def test_no_word_in_the_line_closes_the_work_item(self):
         rng = random.Random(1255)
         for _ in range(200):
             title = " ".join(rng.choice(["Fixes", "closes:", "RESOLVED", "fix", "#12", "acme/repo#3", "https://github.com/acme/repo/issues/4", "the", "rows"]) for _ in range(6))
@@ -698,8 +698,8 @@ exit 0
                     except (KeyboardInterrupt, ToolError):
                         continue
                     break
-                (ticket,) = self.held()
-                self.assertEqual((entry["ticket"], [d["ticket"] for d in followups.old_faults(self.engine, self.run_)]), (ticket.stem, [ticket.stem]))
+                (work_item,) = self.held()
+                self.assertEqual((entry["ticket"], [d["ticket"] for d in followups.old_faults(self.engine, self.run_)]), (work_item.stem, [work_item.stem]))
 
 
 class OnGitHub(Old):
@@ -744,7 +744,7 @@ class OnGitHub(Old):
 
 
 class Always(Old):
-    def test_the_files_go_back_and_no_shown_fault_goes_without_a_ticket(self):
+    def test_the_files_go_back_and_no_shown_fault_goes_without_a_work_item(self):
         rng = random.Random(1255)
         for case in range(14):
             self.setUp()
@@ -783,9 +783,9 @@ class Always(Old):
                         self.ran(results[-1])
                 self.assertEqual(self.files(), want)
                 if results == ["1", "1"] and did[-1] == "end":
-                    ticket = followups.old_faults(self.engine, self.run_)
-                    self.assertTrue(self.kind(step) == "blocking" or ticket or self.by()[0].keys() <= {"old", "touched", "unchecked"})
-                    self.assertEqual("by_test" in self.by()[0] and self.kind(step) == "pre-existing", bool(ticket))
+                    work_item = followups.old_faults(self.engine, self.run_)
+                    self.assertTrue(self.kind(step) == "blocking" or work_item or self.by()[0].keys() <= {"old", "touched", "unchecked"})
+                    self.assertEqual("by_test" in self.by()[0] and self.kind(step) == "pre-existing", bool(work_item))
 
 
 if __name__ == "__main__":

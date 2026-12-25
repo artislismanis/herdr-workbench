@@ -19,7 +19,7 @@ from workshop.features.versions import _added  # noqa: E402
 from workshop.pipeline import contract_text, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
-STEPS = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "tasks", "go": "Start building", "then": {"REJECTED": {"goto": "tasks", "max": 9}}}, {"id": "implement", "kind": "agent", "prompt": "implement.md"}]
+STEPS = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "tasks", "go": "Start building", "then": {"REJECTED": {"goto": "tasks", "max": 9}}}, {"id": "build", "kind": "agent", "prompt": "build.md"}]
 STARTS, BACK = " (starts the build)", " (sends the plan back)"
 IF_ALL = " (starts the build if the other picks fit too)"
 
@@ -53,7 +53,7 @@ class Gate(dropping.Case):
         (self.engine.store.files(run) / "tasks.md").write_text(report(*cards), encoding="utf-8")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "approve"), run.reason)
         return run
 
     def act(self, command, ref, *words, still=None):
@@ -87,7 +87,7 @@ class Gate(dropping.Case):
 
     def now(self):
         run = self.engine.store.find("r/7")
-        return run.status, run.current["id"]
+        return run.stands, run.current["id"]
 
     def answers(self, run):
         path = self.engine.store.files(run) / "answers.md"
@@ -101,7 +101,7 @@ class OneCard(Gate):
             run = self.waits(card())
             way(run)
             self.assertEqual(self.sent, [("approve", "r/7", "Use the old one. Quick, but mixed.")])
-            self.assertEqual(self.now(), ("running", "implement"))
+            self.assertEqual(self.now(), ("working", "build"))
             kinds = [e["type"] for e in self.engine.store.events(run)]
             self.assertEqual((kinds.count("approved"), kinds.count("rejected")), (1, 0))
 
@@ -111,7 +111,7 @@ class OneCard(Gate):
             run = self.waits(card())
             way(run)
             self.assertEqual(self.sent, [("send-to", "r/7", "tasks", "Add a table. Clean, but slower.")])
-            self.assertEqual(self.now(), ("running", "tasks"))
+            self.assertEqual(self.now(), ("working", "tasks"))
             self.assertEqual(self.answers(run), "")
 
     def test_yes_sends_back_where_the_recommended_option_is_another(self):
@@ -147,7 +147,7 @@ class OneCard(Gate):
         run = self.waits(card())
         self.assertEqual([row for row in stopcards.cards(self.engine, run)[0].options if row[0].startswith("Start building")][0][1:], ("approve", ""))
         self.act("approve", "r/7")
-        self.assertEqual((self.now(), self.answers(run)), (("running", "implement"), ""))
+        self.assertEqual((self.now(), self.answers(run)), (("working", "build"), ""))
 
 
 class Sets(Gate):
@@ -160,14 +160,14 @@ class Sets(Gate):
                 run = self.waits(card(), SECOND)
                 self.assertEqual(self.board(run, *picks), want)
                 self.act(*want)
-                self.assertEqual(self.now(), ("running", "implement" if want[0] == "approve" else "tasks"))
+                self.assertEqual(self.now(), ("working", "build" if want[0] == "approve" else "tasks"))
 
     def test_yes_starts_the_build_only_where_each_recommended_option_is_the_built_on_one(self):
-        for pick, step in ((1, "implement"), (2, "tasks")):
+        for pick, step in ((1, "build"), (2, "tasks")):
             self.setUp()
             self.waits(card(), SECOND.replace("Recommendation: 1", f"Recommendation: {pick}"))
             self.decide("yes")
-            self.assertEqual(self.now(), ("running", step))
+            self.assertEqual(self.now(), ("working", step))
 
     def test_the_labels_of_a_set_say_the_other_picks_count(self):
         run = self.waits(card(), SECOND)
@@ -186,12 +186,12 @@ class Next(Gate):
         run = self.waits(card(), SECOND)
         self.act(*self.board(run, "Agree", "Keep"))
         self.assertEqual(self.answers(run), "Q: Which table?\n\nA: Use the old one. Quick, but mixed.\n\nQ: Keep the name?\n\nA: Keep it. No work.\n\n")
-        prompt = (self.engine.store.files(run) / "prompt-implement-1.md").read_text(encoding="utf-8")
+        prompt = (self.engine.store.files(run) / "prompt-build-1.md").read_text(encoding="utf-8")
         self.assertIn(f"{self.engine.store.files(run)}/answers.md", prompt)
         self.assertIn("An answer there to a question on the card of the plan is settled", prompt)
 
     def test_the_test_writer_and_the_builder_of_a_rework_are_told_too(self):
-        for name in ("acceptance-tests.md", "implement.md", "reply-rework.md"):
+        for name in ("acceptance-tests.md", "build.md", "reply-rework.md"):
             self.assertRegex(contract_text(name), r"An answer there to (a|the) question on the card of the plan is settled")
 
     def test_killed_after_the_save_the_same_pick_starts_one_build_with_one_answer(self):
@@ -206,9 +206,9 @@ class Next(Gate):
         with mock.patch.object(self.engine.store, "event", killed), self.assertRaises(KeyboardInterrupt):
             self.act("approve", "r/7", "Use the old one. Quick, but mixed.")
         self.assertIn("A: Use the old one.", self.answers(run))
-        self.assertEqual(self.now(), ("waiting", "approve"))
+        self.assertEqual(self.now(), ("wait", "approve"))
         self.decide("1")
-        self.assertEqual(self.now(), ("running", "implement"))
+        self.assertEqual(self.now(), ("working", "build"))
         self.assertEqual(self.answers(run).count("Q: Which table?"), 1)
         self.assertEqual([e["type"] for e in self.engine.store.events(run)].count("approved"), 1)
 
@@ -230,7 +230,7 @@ class Next(Gate):
         run = self.planned(self.engine.store.find("r/7"), card("Which index?", ("Use a tree. Fast.", "Use none. Slow.")))
         with self.assertRaisesRegex(KeyError, "isn't built on that answer, so nothing was approved"):
             self.act("approve", "r/7", "Use the old one. Quick, but mixed.")
-        self.assertEqual((self.now(), self.answers(run)), (("waiting", "approve"), ""))
+        self.assertEqual((self.now(), self.answers(run)), (("wait", "approve"), ""))
         with self.assertRaisesRegex(ToolError, "is gone"):
             asks.decide(self.engine, self.cfg, old, "1")
 
@@ -247,7 +247,7 @@ class Prompts(Gate):
             self.setUp()
             self.assertNotIn(told, self.prompt([STEPS[0], *([gate] if gate else []), STEPS[2]]))
         self.setUp()
-        self.assertNotIn(told, self.prompt([STEPS[2]], "implement"))
+        self.assertNotIn(told, self.prompt([STEPS[2]], "build"))
 
     def test_the_rework_prompts_ask_for_it(self):
         for name in ("reply-pr.md", "reply-replan.md"):

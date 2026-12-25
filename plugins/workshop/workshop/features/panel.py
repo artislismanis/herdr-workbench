@@ -21,7 +21,7 @@ STEP = "ai-review"
 FIRST = "reviewer-1"  # the step's own agent
 OUT = "panel.json"
 # What a reviewer is given of the run's folder. No report of a reviewer is one of them.
-INPUTS = ("brief.md", "tasks.md", "answers.md", "context.md", "feedback.md", "qa.md", "evidence.md", "departures.md", "standards.md", "rubric.md", "pack-*.txt")
+INPUTS = ("work-item.md", "tasks.md", "answers.md", "context.md", "feedback.md", "qa.md", "evidence.md", "departures.md", "standards.md", "rubric.md", "pack-*.txt")
 SAID = re.compile(r"(P\d+) \| (KEEP|DROP|SAME P\d+) \| (\S.*)")
 
 
@@ -167,7 +167,7 @@ def _collect(engine: Engine, run: Run) -> None:
     if panel["waiting"]:
         return
     if not panel["first"]:
-        if run.status != "done" and run.current and run.current["id"] == STEP:
+        if run.stands != "finished" and run.current and run.current["id"] == STEP:
             return
         _take_first(engine, run, run.pipeline["steps"][run.index_of(STEP)])  # passed by hand, so no step ended
     _merge(engine, run)
@@ -203,7 +203,7 @@ def _asked(engine: Engine, run: Run, raised: dict[str, tuple[str, dict[str, str]
         diff = engine.tools.patch(repo, since, commit)
         if len(diff) > CHECK_ROOM:
             diff = diff[:CHECK_ROOM] + "\n[The diff is cut off here. Read the files for the rest.]"
-        title = _read(engine.store.files(run) / "brief.md").partition("\n")[0]
+        title = _read(engine.store.files(run) / "work-item.md").partition("\n")[0]
         listed = "\n\n".join(f"## {one}, raised by {name}\n\n{finding['text']}" for one, (name, finding) in raised.items())
         # Not prompt_text: a prompt folder in the repo under review mustn't decide how its findings are judged.
         prompt = contract_text("panel-check.md").format(work=work, title=title, files="\n".join(engine.tools.touched(repo, since, commit)), diff=diff, findings=listed)
@@ -240,7 +240,7 @@ def _ranked(raised: dict[str, tuple[str, dict[str, str]]], said: dict[str, tuple
 EVENTS = {
     "panel": Event(
         "2026-12-24",
-        "The extra reviewers of a high-risk ticket ended, and one check merged what all of them found. Nothing acts on it.",
+        "The extra reviewers of a high-risk work item ended, and one check merged what all of them found. Nothing acts on it.",
         {
             "step": Field("the step's id", mark=ID),
             "models": Field("the model of each reviewer that reported, by the reviewer's name"),

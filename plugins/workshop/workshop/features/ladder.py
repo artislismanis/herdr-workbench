@@ -11,7 +11,7 @@ from ..store import Run
 from . import trial
 from .second_check import SENDER as SECOND_CHECK
 
-BUILDS = ("implement", "fix-ci")  # the steps that climb
+BUILDS = ("build", "fix-ci")  # the steps that climb
 PASSED = ("PASS", "SKIPPED", "UNVERIFIED", "APPROVED", "ANSWERED")  # what a step that sent work back says once it's content
 
 
@@ -116,12 +116,12 @@ def _settles(up: dict[str, Any], e: dict[str, Any], capped: str | None) -> bool 
     if by in ("retry", up["step"]):  # the build's own trouble, so ending its round fixes it
         if kind == "step" and e["step"] == up["step"] and e["state"] == "done":
             return True
-        return False if kind in ("stepped_up", "passed") and e["step"] == up["step"] else None
+        return False if kind in ("stepped_up", "overridden") and e["step"] == up["step"] else None
     if by == SECOND_CHECK and kind in ("finished", "independent_verdict"):  # it judges after the run finishes
         return e["verdict"] == "PASS" if kind == "independent_verdict" else None
     if kind == "finished" or kind == "step" and e["step"] == by and e["state"] == "done" and e.get("verdict", "PASS") in PASSED:
         return True
-    if (back := came_back(e)) and back["by"] == by or kind == "passed" and e["step"] == by:
+    if (back := came_back(e)) and back["by"] == by or kind == "overridden" and e["step"] == by:
         return False
     return False if capped == by else None
 
@@ -163,7 +163,7 @@ EVENTS = {
             "rung": Field("the rung's place in the ladder, from 1", mark=NUMBER),
             "model": Field("the model it runs on", mark=NAME),
             "effort": Field("the effort it runs at", mark=NAME),
-            "by": Field("the step that sent the work back, `retry`, `self-review` or `note`", mark=NAME),
+            "by": Field("the step that sent the work back, `retry`, `your-review` or `note`", mark=NAME),
         },
     )
 }

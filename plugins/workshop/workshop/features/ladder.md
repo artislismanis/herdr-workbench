@@ -6,7 +6,7 @@ The first attempt of a delivery runs as the cell sets it. A CI fix starts as the
 
 Checks, reviews, CI and you can all send a build back. Once the agent has had its prompt, a retry counts too.
 
-Answers to questions do not count. Restarts by a retry rule or herdr do not count either. Neither does the lead agent's resume after a usage limit.
+Answers to questions do not count. Restarts by a retry rule or herdr do not count either. Neither does the Operator's resume after a usage limit.
 
 The next rung is the first entry above the current model or effort. With none above, the step stays where it is. A model rung keeps the effort reached so far.
 
@@ -26,7 +26,7 @@ rounds = 1
 max_usd = 5
 ladder = ["medium", "high", "opus"]
 step.tasks = { model = "sonnet", effort = "medium" }
-step.implement = { model = "sonnet", effort = "medium" }
+step.build = { model = "sonnet", effort = "medium" }
 ```
 
 Efforts are `low`, `medium`, `high` and `xhigh`. Models are `haiku`, `sonnet`, `opus`, `fable` or a full model id. Efforts come first and each entry is higher than the last.
@@ -35,15 +35,15 @@ Efforts are `low`, `medium`, `high` and `xhigh`. Models are `haiku`, `sonnet`, `
 
 ## CI fixes
 
-A CI fix takes the ladder of its ticket's cell. It takes the `max_usd` there too, unless your config sets one.
+A CI fix takes the ladder of its work item's cell. It takes the `max_usd` there too, unless your config sets one.
 
-It needs a PR with a ticket workshop can read, to get both. The cell also needs a ladder. A repo with its own `pipeline` gets neither.
+It needs a PR with a work item workshop can read, to get both. The cell also needs a ladder. A repo with its own `pipeline` gets neither.
 
 ## The budget
 
 Before a step up, workshop guesses the cost of the round. It takes the dearest round of that step so far. For a larger model it scales that by price.
 
-Workshop adds that guess to the spend of the run. Over budget, the run stops and no agent starts. `workshop pass` or `retry` buys another `max_usd` and the build takes that rung.
+Workshop adds that guess to the spend of the run. Over budget, the run stops and no agent starts. `workshop override` or `retry` buys another `max_usd` and the build takes that rung.
 
 With `budget_stop = false` the build stays on its rung instead. A run with no budget takes each rung.
 

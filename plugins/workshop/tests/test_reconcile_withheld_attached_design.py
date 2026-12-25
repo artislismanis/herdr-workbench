@@ -32,8 +32,8 @@ class WithheldAttachedDesign(Reconcile):
         run = self.run_of(sibling)
         with mock.patch.object(sources, "jira_open", lambda req, timeout: DESIGN.encode()), mock.patch.object(reconcile, "make_source", lambda *args: jira):
             with mock.patch.object(self.engine, "source_for", lambda run: jira):
-                self.engine._write_brief(run)
-            self.assertIn(OLD, (self.store.files(run) / "brief.md").read_text(encoding="utf-8"))  # the brief holds the attached design
+                self.engine._write_work_item(run)
+            self.assertIn(OLD, (self.store.files(run) / "work-item.md").read_text(encoding="utf-8"))  # the brief holds the attached design
             self.merge(landed)
             self.look({"entries": [{"kind": "interface", "text": "`Table.load` is now `Table.read`."}], "proposals": [{"sibling": f"repo/{sibling}", "quote": quote, "change": "Call `Table.read`.", "entry": 1}]})
         self.assertEqual(len(self.tools.asked), 1)  # the look ran

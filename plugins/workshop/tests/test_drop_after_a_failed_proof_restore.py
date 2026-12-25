@@ -37,7 +37,7 @@ class DropAfterAFailedProofRestore(dropping.Case):
 
         with mock.patch.object(self.tools, "lay_tree", side_effect=ToolError("git checkout-index failed")), mock.patch.object(self.tools, "remove_worktree", remove):
             run = self.engine.drop(self.stopped(repo_path=str(repo), proof_laid=True, proof_base=base, proof_tree=change))
-        self.assertEqual((run.status, work.exists()), ("done", True))
+        self.assertEqual((run.stands, work.exists()), ("finished", True))
 
 
 if __name__ == "__main__":

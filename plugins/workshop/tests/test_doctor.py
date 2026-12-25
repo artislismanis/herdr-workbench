@@ -252,7 +252,7 @@ class Probe(unittest.TestCase):
         kwargs = self.tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["model"], self.tools.start_agent.call_args.args[2], kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), ("haiku", self.folder, Path("/w"), "main", "medium", "1h"))
         self.assertEqual(kwargs["flag"].parent, self.runs.parent / "agent-settings")
-        self.assertEqual(kwargs["launch"], launch_profile(blocks()["implement"], Path("/w"), skills=False, hidden_tests=self.folder / "hidden-tests"))
+        self.assertEqual(kwargs["launch"], launch_profile(blocks()["build"], Path("/w"), skills=False, hidden_tests=self.folder / "hidden-tests"))
         self.tools.linked.assert_called_once()
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
@@ -681,7 +681,7 @@ class Prompts(unittest.TestCase):
 
     def test_a_step_whose_prompt_is_nowhere_fails(self):
         tmp = Path(tempfile.mkdtemp())
-        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "audit.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
+        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "audit.md"}, {"id": "b", "kind": "agent", "prompt": "build.md"}]}
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(tmp / "mine")}):
             found = prompts("r", tmp / "r", [pipeline])
             self.assertFalse(found.ok)
@@ -699,7 +699,7 @@ class Prompts(unittest.TestCase):
         self.assertIn("mine", named.call_args.args[2])
         self.assertIn("fix-ci", named.call_args.args[2])
 
-    def test_the_pipelines_that_prepare_a_ticket_are_checked_with_the_rest(self):
+    def test_the_pipelines_that_prepare_a_work_item_are_checked_with_the_rest(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
@@ -721,18 +721,18 @@ class Prompts(unittest.TestCase):
         with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}):
             found, loaded = pipelines("r", tmp / "r", ["ticket", "review"])
             self.assertEqual((found.ok, found.note, len(loaded)), (True, "workshop's own", 2))
-            (mine / "ticket.toml").write_text('steps = ["implement", "securty"]\n')
+            (mine / "ticket.toml").write_text('steps = ["build", "securty"]\n')
             found, loaded = pipelines("r", tmp / "r", ["ticket", "review"])
             self.assertEqual((found.ok, found.note, len(loaded)), (False, "ticket from yours for this repo", 1))
             self.assertEqual(found.detail, "ticket: workshop has no step called securty, so define it with [step.securty]")
 
-    def checked(self, ticket):
-        """A repo's checks, where its ticket pipeline is this file."""
+    def checked(self, work_item):
+        """A repo's checks, where its work item pipeline is this file."""
         tmp = Path(tempfile.mkdtemp())
         (tmp / ".git").mkdir()
         mine = tmp / "repos" / "r" / "pipelines"
         mine.mkdir(parents=True)
-        (mine / "ticket.toml").write_text(ticket)
+        (mine / "ticket.toml").write_text(work_item)
         with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
             return {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, [])}
 
@@ -763,14 +763,14 @@ class Prompts(unittest.TestCase):
                 self.assert_fails_on(found, mine / "mine.toml")
 
     def test_warns_of_a_shipped_step_your_pipeline_lacks(self):
-        found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\n')
+        found = self.checked('steps = ["tasks", "build", "qa", "ai-review", "open-pr"]\n')
         warned = [r for r in found.values() if r.note.startswith("warning:") and "`proof`" in r.note]
         self.assertEqual([(r.ok, "ticket pipeline has no" in r.note) for r in warned], [(True, True)])
         ours = tomllib.loads((SHIPPED / "ticket.toml").read_text())["steps"]
-        self.assertIn(", ".join(f"`{s}`" for s in ours if s not in ("tasks", "implement", "qa", "ai-review", "open-pr")), warned[0].note)
+        self.assertIn(", ".join(f"`{s}`" for s in ours if s not in ("tasks", "build", "qa", "ai-review", "open-pr")), warned[0].note)
 
     def test_a_step_named_in_skips_is_not_warned_of(self):
-        found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\nskips = ["proof", "pr-text", "ci", "copilot"]\n')
+        found = self.checked('steps = ["tasks", "build", "qa", "ai-review", "open-pr"]\nskips = ["proof", "pr-text", "ci", "copilot"]\n')
         self.assertTrue(found["r pipelines"].ok, found["r pipelines"].detail)
         self.assertEqual([r.note for r in found.values() if "pipeline has no" in r.note], [])
 
@@ -1138,7 +1138,7 @@ class PendingWrites(unittest.TestCase):
         entry = {"repo": "r", "key": "1", "kind": "move", "move": "review", "tries": 2, "reason": "no answer", "gave_up": False}
         with tempfile.TemporaryDirectory() as tmp:
             runs = Path(tmp) / "runs"
-            self.assertEqual(pending_writes(runs), Result("ticket writes", True))
+            self.assertEqual(pending_writes(runs), Result("work item writes", True))
             path = Path(tmp) / "pending.json"
             path.write_text(json.dumps({"writes": [entry]}), encoding="utf-8")
             found = pending_writes(runs)
@@ -1163,11 +1163,11 @@ class Quarantined(unittest.TestCase):
         with mock.patch("workshop.doctor.make_source", return_value=source):
             return quarantined(self.CFG, self.runs)
 
-    def test_a_ticket_is_listed_while_it_has_the_label(self):
-        self.assertEqual(self.found([]), Result("quarantined tickets", True))
+    def test_a_work_item_is_listed_while_it_has_the_label(self):
+        self.assertEqual(self.found([]), Result("quarantined work items", True))
         self.assertFalse(self.runs.exists())
         Store(self.runs.parent).note("r", "7", "quarantined", runs=3, reasons=["a", "b\nmore", "c"])
-        self.assertEqual(self.found([["ai-quarantined"]]), Result("quarantined tickets", True, note="r/7 after 3 failed runs: a; b; c"))
+        self.assertEqual(self.found([["ai-quarantined"]]), Result("quarantined work items", True, note="r/7 after 3 failed runs: a; b; c"))
         self.assertEqual(self.found([["ai-claimed"]]).note, "")
         self.assertIn("r/7 after 3 failed runs (label not checked: no answer)", self.found(ToolError("no answer")).note)
 
@@ -1402,12 +1402,12 @@ class Models(unittest.TestCase):
         self.assertEqual(warned.note, "warning: advisor is opus. Claude Code turns the advisor off on 5 January 2027, so take the setting out")
 
     def test_a_replaced_cell_that_names_an_advisor_warns_with_its_cell(self):
-        repo = {"profiles": {"S-low": {"step": {"implement": {"advisor": "fable"}}}}}
+        repo = {"profiles": {"S-low": {"step": {"build": {"advisor": "fable"}}}}}
         with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(Path(tempfile.mkdtemp()))}):
             _, cells = profiles("r", repo, Path(tempfile.mkdtemp()))
         found, _ = self.check(*cells, launch=False)
-        self.assertEqual([name for name in found if name.startswith("advisor")], ["advisor ticket.implement in cell S-low"])
-        self.assertIn("advisor is fable", found["advisor ticket.implement in cell S-low"].note)
+        self.assertEqual([name for name in found if name.startswith("advisor")], ["advisor ticket.build in cell S-low"])
+        self.assertIn("advisor is fable", found["advisor ticket.build in cell S-low"].note)
 
     def test_the_shipped_config_and_an_empty_advisor_say_nothing(self):
         with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(Path(tempfile.mkdtemp()))}):
@@ -1480,11 +1480,11 @@ class Order(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             stubs = {"unresolved": mock.Mock(return_value=[]), "_tools": result_list("tools"), "_scanners": result_list("scanners"), "settings_check": result("claude settings"), "temp_space": result("temp"), "temp_folder": mock.Mock(return_value=""),
-                     "_try": lambda name, *_: Result(name, True), "other_server": result("other server"), "up_to_date": result("workshop version"), "pending_writes": result("ticket writes"), "quarantined": result("quarantined"), "run_folder": result("run folder"),
+                     "_try": lambda name, *_: Result(name, True), "other_server": result("other server"), "up_to_date": result("workshop version"), "pending_writes": result("work item writes"), "quarantined": result("quarantined"), "run_folder": result("run folder"),
                      "prose_skill_check": result("prose skill"), "_repo": lambda name, *_, **__: [Result(f"{name} repo", True)], "models": result_list("models"), "probe_run": result("probe")}
             with mock.patch.multiple("workshop.doctor", **stubs):
                 found = doctor({"repos": {"a": {"path": "/a", "auto_approve": []}, "b": {"path": "/b"}}}, launch=False, runs=Path(tmp), probe=True)
-        self.assertEqual([r.name for r in found if "without you" not in r.name], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
+        self.assertEqual([r.name for r in found if "without you" not in r.name], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "work item writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
 
 
 def result_list(name):
@@ -1562,7 +1562,7 @@ class NameResolution(unittest.TestCase):
         with mock.patch("workshop.doctor.lead_token_checks") as checked:
             results = _repo("r", self.cfg["repos"]["github"], {}, [], missing=["api.github.com"], lead="lead-token-for-tests")
         checked.assert_not_called()
-        self.assert_skipped(next(r for r in results if r.name == "r Lead token checks"), "api.github.com")
+        self.assert_skipped(next(r for r in results if r.name == "r Principal token checks"), "api.github.com")
 
     def test_the_marking_ready_check_is_skipped_without_github(self):
         repo = self.cfg["repos"]["github"] | {"auto_approve": ["ticket"]}

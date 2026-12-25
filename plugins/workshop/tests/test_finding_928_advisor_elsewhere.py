@@ -12,9 +12,9 @@ from workshop.pipeline import SHIPPED
 
 
 class Finding(unittest.TestCase):
-    def test_an_advisor_in_your_independent_review_or_analysis_pipeline_warns(self):
+    def test_an_advisor_in_your_second_ai_review_or_analysis_pipeline_warns(self):
         folder = Path(tempfile.mkdtemp())
-        for name, step in (("independent-review", "independent-review"), ("analysis", "investigate")):
+        for name, step in (("second-ai-review", "second-ai-review"), ("analysis", "investigate")):
             text = (SHIPPED / f"{name}.toml").read_text(encoding="utf-8")
             header = f"[step.{step}]"
             text = text.replace(header, f'{header}\nadvisor = "opus"') if header in text else f'{text}\n{header}\nadvisor = "opus"\n'
@@ -24,7 +24,7 @@ class Finding(unittest.TestCase):
         (checkout / ".git").mkdir()
         with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(Path(tempfile.mkdtemp()))}), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=doctor.Result("x", True)):
             found = [r.name for r in doctor.doctor(cfg, launch=False)]
-        self.assertIn("advisor independent-review.independent-review", found)
+        self.assertIn("advisor second-ai-review.second-ai-review", found)
         self.assertIn("advisor analysis.investigate", found)
 
 

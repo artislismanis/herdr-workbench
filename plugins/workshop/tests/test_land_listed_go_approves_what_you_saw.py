@@ -28,7 +28,7 @@ class ListedGoApprovesWhatYouSaw(test_land.Lands):
         saved = self.engine.store.read(MERGING)
         self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in saved.items()})
         self.now += 200
-        listing = self.other("DE-5", status="waiting", independent=True, offered=True, read_head="a0")
+        listing = self.other("DE-5", stands="wait", independent=True, offered=True, read_head="a0")
         folder = self.engine.store.files(listing)
         (folder / MERGES).write_text(f"{test_land.URL}\n", encoding="utf-8")
         (folder / MERGE_HEADS).write_text(json.dumps({test_land.URL: "a0"}), encoding="utf-8")

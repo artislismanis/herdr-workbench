@@ -30,7 +30,7 @@ class AnswersLine(unittest.TestCase):
 
     def test_a_long_lead_ask_leaves_the_agent_ask_on_screen(self):
         reason = "Dev asks: " + CARD
-        found = run("1", "waiting", reason=reason, step=0)
+        found = run("1", "wait", reason=reason, step=0)
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
         lead = CARD.replace(ASK, "Add " + "x" * 2000 + "?")

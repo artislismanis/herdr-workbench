@@ -17,8 +17,8 @@ from workshop.tools import ToolError  # noqa: E402
 from fakes import Case  # noqa: E402
 
 
-class RunsWhoseKeyIsNoTicket(Case):
-    """A trial prompt must not stop a planning or sweep run, as neither key names a ticket."""
+class RunsWhoseKeyIsNoWorkItem(Case):
+    """A trial prompt must not stop a planning or sweep run, as neither key names a work item."""
 
     def setUp(self):
         super().setUp()
@@ -29,7 +29,7 @@ class RunsWhoseKeyIsNoTicket(Case):
 
         def labels(key):
             if key != "DE-1":
-                raise ToolError(f"no ticket {key}")
+                raise ToolError(f"no work item {key}")
             return []
 
         source = PrepareSource(SimpleNamespace(labels=labels), {})
@@ -42,11 +42,11 @@ class RunsWhoseKeyIsNoTicket(Case):
         for key, more in (("sweep-docs-20261223", {"sweeping": "docs"}), ("prep-DE-1", {"preparing": True})):
             with self.subTest(key=key):
                 self.setUp()
-                pipeline = validate(expand({"steps": ["implement"], "step": {"implement": {"trial": {"prompt": "ai-review-light.md", "share": 50}}}}, "mine"))
+                pipeline = validate(expand({"steps": ["build"], "step": {"build": {"trial": {"prompt": "ai-review-light.md", "share": 50}}}}, "mine"))
                 with mock.patch.object(scoring.RNG, "random", return_value=0.1):
                     run = self.engine.start("repo", key, self.root, "main", pipeline, self.source, **more)
-                self.assertNotEqual(run.status, "parked", run.reason)
-                self.assertTrue((self.engine.store.files(run) / "prompt-implement-1.md").exists())
+                self.assertNotEqual(run.stands, "stop", run.reason)
+                self.assertTrue((self.engine.store.files(run) / "prompt-build-1.md").exists())
 
 
 if __name__ == "__main__":

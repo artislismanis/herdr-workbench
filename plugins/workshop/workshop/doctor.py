@@ -199,7 +199,7 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         choices = workflow_choices(repo, name)
         prompt_file.write_text(f"{choices}\n\n" * bool(choices) + f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
         effort, ttl = _effort_and_ttl({}, False)
-        step = blocks()["implement"]
+        step = blocks()["build"]
         launch = launch_profile(step, path, skills=bool(step.get("skills")) or keeps_skills(repo, name, path), hidden_tests=folder / hidden.FOLDER)
         since = time.time()
         began = time.monotonic()
@@ -479,7 +479,7 @@ def probe(model: str, steps: list[str], token: str = "") -> Result:
 
 
 def pipelines(name: str, path: Path, named: list[str], prepares: Collection[str] = ()) -> tuple[Result, list[dict[str, Any]]]:
-    """Every pipeline the repo runs, and where each one comes from, so a file in the wrong folder shows. Those in prepares must be able to prepare a ticket."""
+    """Every pipeline the repo runs, and where each one comes from, so a file in the wrong folder shows. Those in prepares must be able to prepare a work item."""
     loaded, broken = [], []
     for pipeline in dict.fromkeys(named):
         try:
@@ -501,7 +501,7 @@ def profiles(name: str, repo: dict[str, Any], path: Path) -> tuple[Result, list[
     lines = []
     for cell, (settings, pipeline, replaced) in cells.items():
         agents = {step["id"]: f"{step.get('model', '-')} {step.get('effort', EFFORT)}" + (f" + {step['advisor']} advisor" if step.get("advisor") else "") for step in pipeline["steps"] if step["kind"] == "agent"}
-        lines.append(f"{cell}{' (replaced)' if replaced else ''}: {', '.join(f'{id} {agents[id]}' for id in ('tasks', 'implement', 'ai-review') if id in agents)}; rounds {settings.get('rounds', '-')}, ${settings.get('max_usd', 0):g}; prepare {settings.get('prepare', '-')}; steps {' '.join(step['id'] for step in pipeline['steps'])}")
+        lines.append(f"{cell}{' (replaced)' if replaced else ''}: {', '.join(f'{id} {agents[id]}' for id in ('tasks', 'build', 'ai-review') if id in agents)}; rounds {settings.get('rounds', '-')}, ${settings.get('max_usd', 0):g}; prepare {settings.get('prepare', '-')}; steps {' '.join(step['id'] for step in pipeline['steps'])}")
     unused = "unused, as this repo sets pipeline\n" if "pipeline" in repo else ""
     return Result(f"{name} profiles", True, note=unused + "\n".join(lines)), [pipeline | ({"cell": cell} if replaced else {}) for cell, (_, pipeline, replaced) in cells.items()]
 
@@ -599,7 +599,7 @@ def git_uses_token(name: str, path: Path, token: str, kind: str = "") -> Result:
         return Result(title, False, f"no push URL for origin: {_said(done)}")
     # No URL in what's said, as one can hold a password.
     if all(url.startswith("ssh://") or ("://" not in url and ":" in url) for url in urls):
-        who = {"": "an agent's", "read-only ": "a read-only agent's", "Lead ": "the Lead's"}[kind]
+        who = {"": "an agent's", "read-only ": "a read-only agent's", "Principal ": "the Principal's"}[kind]
         return Result(title, True, note=f"warning: {SSH_ORIGIN}, so {who} push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
     if not all(url.startswith("https://") for url in urls):
         return Result(title, False, "origin's push URL isn't https, so the token isn't what pushes")
@@ -773,29 +773,29 @@ def read_token_checks(name: str, path: Path, token: str) -> Iterator[Result]:
     yield token_writes(name, found, token, "read-only ")
 
 
-LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed ticket, push under .github/workflows, new PR, reply, review, reads of issues, check runs and alerts"
+LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed work item, push under .github/workflows, new PR, reply, review, reads of issues, check runs and alerts"
 
 
 def lead_token_checks(name: str, path: Path, token: str) -> Iterator[Result]:
-    """What the Lead token does in a repo, by reads and a dry-run push. The actions with no call that can't act are named, not tried."""
+    """What the Principal token does in a repo, by reads and a dry-run push. The actions with no call that can't act are named, not tried."""
     found = github_repo(path)
     if not found:
-        yield Result(f"{name} Lead token reads", False, f"{path} has no origin to check the Lead token against")
+        yield Result(f"{name} Principal token reads", False, f"{path} has no origin to check the Principal token against")
         return
-    yield token_reads(name, found, token, "Lead ")
-    yield git_uses_token(name, path, token, "Lead ")
+    yield token_reads(name, found, token, "Principal ")
+    yield git_uses_token(name, path, token, "Principal ")
     push = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
-    yield Result(f"{name} Lead token pushes", push.returncode == 0, "" if push.returncode == 0 else f"the Lead token can't push to {found}: {_said(push)}")
-    yield Result(f"{name} Lead token unchecked", True, note=f"not checked, as no call is safe: {LEAD_UNCHECKED}")
+    yield Result(f"{name} Principal token pushes", push.returncode == 0, "" if push.returncode == 0 else f"the Principal token can't push to {found}: {_said(push)}")
+    yield Result(f"{name} Principal token unchecked", True, note=f"not checked, as no call is safe: {LEAD_UNCHECKED}")
 
 
 def lead_login(token: str) -> Result:
-    """That a doctor run from the Lead says so, as its lines on your own login then describe the Lead token."""
+    """That a doctor run from the Principal says so, as its lines on your own login then describe the Principal token."""
     try:
         held = gh_login.ours(os.environ) and gh_login.callers_token() == token
-    except (OSError, ValueError):  # an agent whose token file can't be read, so not the Lead
+    except (OSError, ValueError):  # an agent whose token file can't be read, so not the Principal
         held = False
-    return Result("doctor login", True, note="warning: this doctor runs with the Lead token, so its checks on your own gh login describe the Lead token. Run it from your own shell" if held else "")
+    return Result("doctor login", True, note="warning: this doctor runs with the Principal token, so its checks on your own gh login describe the Principal token. Run it from your own shell" if held else "")
 
 
 def token_file(path: Path, title: str = "agent token file") -> Result:
@@ -833,7 +833,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     results.extend(analysis_connectors(name, repo))
     shown, cells = table_of or profiles(name, repo, path)
     # A run loads these too, whatever the repo's config names.
-    named += ["independent-review", "analysis", "fix-conflict"]
+    named += ["second-ai-review", "analysis", "fix-conflict"]
     prepares = [stand_in(repo, "large", path, name)]  # past new, whatever the size
     if shown.ok:
         prepares += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk, path, name)) != "none"]
@@ -867,7 +867,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     if read:
         results.extend([_skip(f"{name} read-only token checks", GITHUB_HOST)] if GITHUB_HOST in missing else read_token_checks(name, path, read))
     if lead:
-        results.extend([_skip(f"{name} Lead token checks", GITHUB_HOST)] if GITHUB_HOST in missing else lead_token_checks(name, path, lead))
+        results.extend([_skip(f"{name} Principal token checks", GITHUB_HOST)] if GITHUB_HOST in missing else lead_token_checks(name, path, lead))
     return results
 
 
@@ -884,7 +884,7 @@ def rating_labels_made(name: str, repo: dict[str, Any], names: dict[str, str], m
         return [Result(title, True, note=f"warning: can't list the labels: {failed}")]
     wanted = PrepareSource(None, names)  # type: ignore[arg-type]  # only names labels
     lacking = [label for size, risk in zip(SIZES, RISKS, strict=True) for label in wanted.rating(size, risk) if label not in found]
-    return [Result(title, True, note=f"warning: no label {', '.join(lacking)}. No work starts on a ticket without one of each" if lacking else "")]
+    return [Result(title, True, note=f"warning: no label {', '.join(lacking)}. No work starts on a work item without one of each" if lacking else "")]
 
 
 def source_checks(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
@@ -983,23 +983,23 @@ def run_folder(runs: Path) -> Result:
 
 
 def pending_writes(runs: Path) -> Result:
-    """Ticket comments and moves the source hasn't taken yet."""
+    """Work item comments and moves the source hasn't taken yet."""
     path = runs.parent / PENDING
     try:
         found = json.loads(path.read_text(encoding="utf-8"))["writes"] if path.exists() else []
     except (OSError, ValueError, KeyError) as unread:
-        return Result("ticket writes", False, f"{path} can't be read: {unread}")
+        return Result("work item writes", False, f"{path} can't be read: {unread}")
 
     def listed(entries: list[dict[str, Any]]) -> str:
         return "; ".join(f"{e['repo']}/{e['key']} {'a comment' if e['kind'] == 'comment' else 'the move to ' + e['move']}, {e['tries']} tries: {e['reason'] or 'waiting its turn'}" for e in entries)
 
     if gone := [e for e in found if e["gave_up"]]:
-        return Result("ticket writes", False, f"given up, and tried again with the ticket's next write: {listed(gone)}")
-    return Result("ticket writes", True, note=f"still retrying: {listed(found)}" if found else "")
+        return Result("work item writes", False, f"given up, and tried again with the work item's next write: {listed(gone)}")
+    return Result("work item writes", True, note=f"still retrying: {listed(found)}" if found else "")
 
 
 def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
-    """The quarantined tickets: those logged as such that still have the label, where their source has labels."""
+    """The quarantined work items: those logged as such that still have the label, where their source has labels."""
     listed = []
     history = Store(runs.parent).history() if (runs.parent / "events.jsonl").exists() else []  # a Store makes its folder, and doctor writes nothing
     for (name, key), event in standing(history).items():
@@ -1015,7 +1015,7 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
             unsure = f" (label not checked: {failed})"
         stops = "; ".join(reason.strip().partition("\n")[0] for reason in event["reasons"])
         listed.append(f"{name}/{key} after {event['runs']} failed runs{unsure}: {stops}")
-    return Result("quarantined tickets", True, note=". ".join(listed))
+    return Result("quarantined work items", True, note=". ".join(listed))
 
 
 def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read: str, lead: str) -> Result:
@@ -1051,6 +1051,18 @@ def _repos(cfg: dict[str, Any], say: Callable[[Result], Result], tables: dict[st
     return {name: job.result() for name, job in jobs.items()}
 
 
+OLD_KEYS = {"pause_new_at": "hold_new_at", "pause_steps_at": "hold_steps_at", "independent_review": "second_ai_review"}
+
+
+def old_keys(cfg: dict[str, Any], where: str = "") -> Iterator[str]:
+    """Each key with an old name, which nothing reads. It gives the key and never its value."""
+    for key, value in cfg.items():
+        if key in OLD_KEYS:
+            yield f"`{where}{key}` to `{OLD_KEYS[key]}`"
+        elif isinstance(value, dict):
+            yield from old_keys(value, f"{where}{key}.")
+
+
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "", say: Callable[[Result], None] = lambda result: None) -> list[Result]:
     """Every check's result. Each is also given to say as it lands, one at a time."""
     # A command's output or an agent's screen can show the token, and a report mustn't.
@@ -1068,6 +1080,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     results = _Landed(show)
     results.extend(_tools())
     results.extend(_scanners())
+    if old := list(old_keys(cfg)):
+        results.append(Result("config keys", False, f"config.toml has old names, which workshop ignores. Rename {', '.join(old)}"))
     results.append(settings_check("your Claude settings", claude_settings()))
     results.extend(temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder)
     if token:
@@ -1077,7 +1091,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         if not token:
             results.append(Result("builder token", True, note="warning: no agent_token_file is set, so builders use your full gh login"))
     if lead:
-        results.extend([token_file(Path(cfg["github"]["lead_token_file"]).expanduser(), "Lead token file"), lead_login(lead)])
+        results.extend([token_file(Path(cfg["github"]["lead_token_file"]).expanduser(), "Principal token file"), lead_login(lead)])
     if runs:
         results.append(run_folder(runs))
     broken = [r.name for r in results if not r.ok]

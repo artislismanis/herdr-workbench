@@ -13,10 +13,10 @@ from workshop import lead  # noqa: E402
 
 class PersonStop(Hidden):
     def test_the_lead_agent_leaves_it_alone(self):
-        run = self.to_implement()
+        run = self.to_build()
         self.tools.secrets = ["tests/test_lock.py:2"]
         run = self.build(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "build"), run.reason)
         self.assertNotIn("test_lock", "\n".join(self.source.reports))
         self.assertIn("tests/test_lock.py:2", run.reason)
         self.assertEqual(lead.stopped(run), "")

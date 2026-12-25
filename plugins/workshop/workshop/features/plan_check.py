@@ -329,7 +329,7 @@ def clashes(events: list[dict[str, Any]]) -> dict[str, int]:
         elif e["type"] == "step":
             if e.get("pr"):
                 numbered[e["repo"], e["pr"].rstrip("/").rsplit("/", 1)[-1]] = run
-            if e["step"] == "implement" and e["state"] == "running":
+            if e["step"] == "build" and e["state"] == "running":
                 started.setdefault(run, stamp(e["at"]))
         elif e["type"] == "merged":
             merged[run] = merged_at(e)

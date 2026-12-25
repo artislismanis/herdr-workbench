@@ -19,7 +19,7 @@ from test_spaced_commands import LEAD_FLAG, checker, lead  # noqa: E402
 from test_workstream_lead_commands import MADE, SPACES  # noqa: E402
 from workshop import spacing, tools  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
-from workshop.tools import DENY, LOCAL_SETTINGS, SHELLS, TICKET_PHRASES, Tools, _gh_rules, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
+from workshop.tools import DENY, LOCAL_SETTINGS, SHELLS, WORK_ITEM_PHRASES, Tools, _gh_rules, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
 FORMS = ("/usr/bin/{}", "env {}", "env A=1 {}", *(f"{shell} {quote}{{}}{quote}" for shell in SHELLS for quote in ("'", '"')))
 SEED = 1164
@@ -75,7 +75,7 @@ def lead_allowing(*allow: str) -> list[str]:
 def lists() -> dict[str, list[str]]:
     """The deny list of each kind of session."""
     launch = launch_profile(blocks()["second-check"], Path("/w"), skills=False)
-    leads = {"workstream lead": lead(True), "Lead tab": lead(False), "Lead tab with tickets": lead(False, "[ai]")}
+    leads = {"Lead": lead(True), "Principal": lead(False), "Principal with work items": lead(False, "[ai]")}
     return {
         "run agent": deny_of(agent_settings(Path("/w"), base="main")),
         "run agent on a resume": deny_of(json.loads(keep_on_resume(repo(), "", "", base="main"))),
@@ -91,21 +91,21 @@ def lists() -> dict[str, list[str]]:
 def old_gh_rules(name: str) -> list[str]:
     """A copy of how the rules on `gh` were built before each had its wrapped forms."""
     wraps = ("", "uv run *", "uvx *", "pipx run *", "env *", "*=* *", "python* -m ", "*/", "sh -c *", "bash -c *", "bash -lc *", "zsh -c *")
-    lifted = TICKET_PHRASES if "tickets" in name else ()
+    lifted = WORK_ITEM_PHRASES if "work items" in name else ()
     rules = [f"gh {words} *" for words in ("pr merge", "pr review", "pr comment", "pr close", "issue comment", "issue close", "issue delete", "repo delete", "release delete", "api graphql")]
     rules += [f"gh api {before}{flag}*" for flag in ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input") for before in ("", "* ")]
     for flag in (f"{group}{letter}" for group in ("-i", "-ii*") for letter in "XfF"):
         rules += [f"gh api {flag}*", f"gh api * {flag}*", f"gh {flag}* api *", f"gh -* {flag}* api *"]
-    if "Lead tab" not in name:
+    if "Principal" not in name:
         rules += [f"gh issue {verb} *" for verb in ("create", "new", "edit")]
     else:
         forms = [f"{before}{noun}{between} merge" for noun in ("pr", "stack") for before in ("", "-* ") for between in ("", " -*")]
         rules += [f"{wrap}gh {form}{end}" for wrap in wraps for form in forms for end in ("", " *")]
         rules += [f"{wrap}gh api {form}*" for wrap in wraps[1:] for form in ("*/merge", "graphql")] + ["gh -* api *"]
-    if "workstream" in name or "check" in name:
+    if "Lead" in name or "check" in name:
         rules += [f"gh {noun} {verb}*" for noun, verbs in tools.GH_READ_ONLY.items() for verb in verbs]
         rules += [rule[len("Bash("):-1] for rule in _gh_rules()] + ["gh -* api *", *(f"{wrap} *gh *" for wrap in ("env", *SHELLS))]
-    if "workstream" in name:
+    if "Lead" in name:
         for flag in ("-t", "-at", "-aa", "-ah"):
             rules += [f"gh auth* {flag}*", f"gh {flag}*", f"gh -* {flag}* auth*", f"gh -* auth* {flag}*"]
         rules += ["gh* --show-token*", "gh* auth* git-credential*"]
@@ -145,7 +145,7 @@ class Wrapped(unittest.TestCase):
     def assert_refused(self, name: str, *commands: str):
         self.assertEqual(let_by(on_gh(self.lists[name]), commands), [], name)
 
-    def test_the_three_of_the_ticket_are_refused_wherever_the_plain_command_is(self):
+    def test_the_three_of_the_work_item_are_refused_wherever_the_plain_command_is(self):
         for name, deny in self.lists.items():
             self.assert_refused(name, "/usr/bin/gh pr merge 5")
             for command in ("bash -c 'gh pr create'", "env gh pr create"):
@@ -188,7 +188,7 @@ class Wrapped(unittest.TestCase):
         for name in self.lists:
             self.assert_refused(name, "bash -c 'gh pr merge'", 'sh -c "gh repo delete"', "/usr/bin/gh pr merge")
         self.assert_refused("run agent", 'sh -c "gh issue create"', "env gh pr close")
-        self.assert_refused(f"Lead tab, {LEAD_FLAG}", "sh -c 'gh pr -x merge'", 'zsh -c "gh -R o/r stack merge"')
+        self.assert_refused(f"Principal, {LEAD_FLAG}", "sh -c 'gh pr -x merge'", 'zsh -c "gh -R o/r stack merge"')
 
     def test_a_command_further_along_in_the_shell_text_is_refused(self):
         for name in self.lists:
@@ -222,11 +222,11 @@ class Wrapped(unittest.TestCase):
 
     def test_the_lead_tab_keeps_what_it_may_run_and_no_more(self):
         for file in (LEAD_FLAG, LOCAL_SETTINGS):
-            plain, tickets = f"Lead tab, {file}", f"Lead tab with tickets, {file}"
+            plain, work_items = f"Principal, {file}", f"Principal with work items, {file}"
             self.assert_runs(plain, "bash -c 'gh issue create -t x'", "bash -c 'gh pr -R o/r view 5 --json mergeable'")
             self.assert_refused(plain, "env gh -R o/r api -X PUT x", "env gh pr close 5")
-            self.assert_runs(tickets, "env gh pr close 5")
-            self.assert_refused(tickets, "env gh pr close 5 -d", "/usr/bin/gh issue comment 5 --delete-last")
+            self.assert_runs(work_items, "env gh pr close 5")
+            self.assert_refused(work_items, "env gh pr close 5 -d", "/usr/bin/gh issue comment 5 --delete-last")
 
     def test_lead_allow_lifts_a_whole_rule_behind_each_prefix(self):
         for phrase in ("gh pr review", "Bash(gh pr review *)"):

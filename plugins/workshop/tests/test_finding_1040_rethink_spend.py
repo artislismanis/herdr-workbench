@@ -14,7 +14,7 @@ class Finding(Case):
         self.now += 60
         self.engine.rethink(run)
         spent = [e["step"] for e in self.engine.store.events(run) if e["type"] == "spent"]
-        self.assertIn("implement", spent)
+        self.assertIn("build", spent)
 
 
 if __name__ == "__main__":

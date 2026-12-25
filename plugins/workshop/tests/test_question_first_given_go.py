@@ -13,8 +13,8 @@ ASK = "Ask: Which way for CI?\nWhy now: It is due.\nOption 1: Take the first way
 
 class GivenGo(World):
     def test_the_right_side_lists_no_options_of_another_run(self):
-        fix = self.add("ci-7", status="waiting", reason="ci asks: " + ASK, fixing=True, pr=url(7))
-        self.add("reply-7", status="parked", reason="The reply broke.", replying=True, pr=url(7))
+        fix = self.add("ci-7", stands="wait", reason="ci asks: " + ASK, fixing=True, pr=url(7))
+        self.add("reply-7", stands="stop", reason="The reply broke.", replying=True, pr=url(7))
         self.pr(7, mine=True, state="open")
         (self.store.files(fix) / MERGES).write_text(url(8) + "\n", encoding="utf-8")
         self.store.write(MERGING, {url(8): {"run": "r/ci-7"}})

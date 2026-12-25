@@ -34,4 +34,4 @@ Each tab keeps its newest `10,000` times of each kind. The median and the slow t
 
 ## Where to find it
 
-The event goes to `events.jsonl` on this machine. It holds numbers and the name of a tab, never text from a ticket. Where you set up [telemetry](otel.md), you can also search for `board_timing` there.
+The event goes to `events.jsonl` on this machine. It holds numbers and the name of a tab, never text from a work item. Where you set up [telemetry](otel.md), you can also search for `board_timing` there.

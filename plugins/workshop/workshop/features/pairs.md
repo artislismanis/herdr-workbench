@@ -52,7 +52,7 @@ In the worktree of a run, the command uses the base of that run. For a stacked r
 
 ## Run it in qa
 
-Add it to the `qa` of the repo in your config. A failed `qa` goes back to `implement`:
+Add it to the `qa` of the repo in your config. A failed `qa` goes back to `build`:
 
 ```toml
 [repos.my-app.commands]
@@ -62,14 +62,14 @@ qa = ["npm run lint", "workshop pairs"]
 It can also be a step of its own. Set `pairs = "workshop pairs"` in the same table. Then add the step to [a pipeline of yours](../../../../docs/how-to/change-a-pipeline.md#changing-a-pipeline):
 
 ```toml
-ticket_stage = "Plan and Design"
-steps = ["tasks", "implement", "pairs", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+work_item_stage = "Plan and Design"
+steps = ["tasks", "build", "pairs", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
 
 [step.pairs]
 stage = "Test"
 kind = "command"
 verdict = ["PASS", "FAILED"]
-then.FAILED = { goto = "implement", max = 2 }
+then.FAILED = { goto = "build", max = 2 }
 ```
 
 ## Retire a pair

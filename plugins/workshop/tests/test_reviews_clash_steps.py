@@ -8,7 +8,7 @@ from workshop.pipeline import load
 
 BLOCK = "### F1 blocking: A fault\n\nIn a.py:1.\n\nVERDICT: CHANGES_NEEDED\n"
 PASS = "VERDICT: PASS\n"
-LICENCES = {"id": "licences", "stage": "Review", "kind": "agent", "prompt": "ai-review.md", "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "implement", "max": 2}}}
+LICENCES = {"id": "licences", "stage": "Review", "kind": "agent", "prompt": "ai-review.md", "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "build", "max": 2}}}
 SIGN_OFF = {"id": "sign-off", "stage": "Review", "kind": "gate", "report": "security", "ask": "Do the licences hold?"}
 
 
@@ -16,10 +16,10 @@ class StepsOfTheRepoAfterAClashFix(Case):
     """A step between `security` and `open-pr` still runs on reworked code, and the unchecked fix waits for `ci`."""
 
     writes_notes = True
-    RED, GREEN, BATS = keeping.TicketCi.RED, keeping.TicketCi.GREEN, keeping.TicketCi.BATS
-    PARTLY = keeping.TicketCi.PARTLY
-    start, at_ci, at_partly = keeping.TicketCi.start, keeping.TicketCi.at_ci, keeping.TicketCi.at_partly
-    clashing, later, resolved, qa_passes = keeping.TicketCi.clashing, keeping.TicketCi.later, keeping.TicketCi.resolved, keeping.TicketCi.qa_passes
+    RED, GREEN, BATS = keeping.WorkItemCi.RED, keeping.WorkItemCi.GREEN, keeping.WorkItemCi.BATS
+    PARTLY = keeping.WorkItemCi.PARTLY
+    start, at_ci, at_partly = keeping.WorkItemCi.start, keeping.WorkItemCi.at_ci, keeping.WorkItemCi.at_partly
+    clashing, later, resolved, qa_passes = keeping.WorkItemCi.clashing, keeping.WorkItemCi.later, keeping.WorkItemCi.resolved, keeping.WorkItemCi.qa_passes
 
     def clash_fixed(self, step):
         """At the `qa` of a conflict fix, with the reviews passed on the code before it."""
@@ -44,7 +44,7 @@ class StepsOfTheRepoAfterAClashFix(Case):
 
     def reworked(self, run):
         self.tools.tree = "reworked"
-        return self.reads(self.qa_passes(self.says(run, "implement", "Fixed.\n")))
+        return self.reads(self.qa_passes(self.says(run, "build", "Fixed.\n")))
 
     def blocked_on_the_fix(self, step):
         return self.reworked(self.reads(self.qa_passes(self.clash_fixed(step)), BLOCK))
@@ -52,10 +52,10 @@ class StepsOfTheRepoAfterAClashFix(Case):
     def sent_back_from_the_fix(self, step):
         run = self.clash_fixed(step)
         self.engine._park(run, "qa ran past its time limit.", "broken")
-        return self.reworked(self.engine.retry(run, to="implement"))
+        return self.reworked(self.engine.retry(run, to="build"))
 
     def reaches_ci(self, run):
-        self.assertEqual((run.status, run.current["id"]), ("running", "ci"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("working", "ci"), run.reason)
         ids = [s["id"] for s in run.pipeline["steps"]]
         self.assertNotIn("fix-conflict", ids)
         opened = [e for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "open-pr"]
@@ -75,7 +75,7 @@ class StepsOfTheRepoAfterAClashFix(Case):
             with self.subTest(way.__name__):
                 self.setUp()
                 run = getattr(self, way.__name__)(SIGN_OFF)
-                self.assertEqual((run.status, run.current["id"], self.tools.pushes), ("waiting", "sign-off", self.pushes), run.reason)
+                self.assertEqual((run.stands, run.current["id"], self.tools.pushes), ("wait", "sign-off", self.pushes), run.reason)
                 self.reaches_ci(self.engine.approve(run))
 
     def test_where_names_the_step_the_engine_takes(self):

@@ -10,13 +10,13 @@ import test_second_check  # noqa: E402
 
 
 class CheckKey(test_second_check.Checks):
-    def test_a_ticket_named_like_a_check_keeps_its_run(self):
+    def test_a_work_item_named_like_a_check_keeps_its_run(self):
         delivery = self.delivery()
-        ticket = type(delivery)(**{**delivery.__dict__, "key": "check-DE-1", "pr": "", "status": "waiting", "worktree": "/kept/ticket", "cell": "S-low"})
-        self.engine.save(ticket)
+        work_item = type(delivery)(**{**delivery.__dict__, "key": "check-DE-1", "pr": "", "state": "held", "held_as": "wait", "worktree": "/kept/ticket", "cell": "S-low"})
+        self.engine.save(work_item)
         self.tick()
         kept = self.engine.store.load("repo", "check-DE-1")
-        self.assertEqual((kept.check_of, kept.status, kept.worktree), ("", "waiting", "/kept/ticket"))
+        self.assertEqual((kept.check_of, kept.stands, kept.worktree), ("", "wait", "/kept/ticket"))
 
 
 if __name__ == "__main__":

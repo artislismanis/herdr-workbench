@@ -24,7 +24,7 @@ from collections import Counter
 from pathlib import Path, PurePath
 
 TABLES = Path(__file__).resolve().parent / "rename"
-SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "roles", "config")
+SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "acts", "roles", "config")
 PROC = Path("/proc")
 TIMERS = ("workshop-tick.timer", "workshop-sample.timer")
 OLD_FORMAT, NEW_FORMAT = 1, 2
@@ -163,6 +163,8 @@ class Names:
             new[field] = turn.get(was) or self.tables["states"][was]
             if (was in turn or was in self.tables["marks"]) and not new.get("reason_code"):
                 new["reason_code"] = self.tables["added"]["no_code"]
+            if was in self.tables["marks"]:
+                new[self.tables["added"]["mark"]] = self.tables["marks"][was]
         return rekeyed(new, lambda key: fields.get(key, key))
 
     def event(self, old):
@@ -172,6 +174,8 @@ class Names:
                 new[key] = self.tables["events"].get(value, value)
             elif key == "step" and kind == "spent" and value in self.tables["roles"]:
                 new[key] = self.tables["roles"][value]
+            elif key == "what" and kind == "intervened" and value in self.tables["acts"]:
+                new[key] = self.tables["acts"][value]
             elif isinstance(value, str) and (key in IN_EVENT or key in WITH_STEP and "step" in old):
                 new[key] = self.steps.get(value, value)
             elif key == "reason" and kind in self.tables["marks"] and isinstance(value, str):
@@ -385,7 +389,7 @@ def part_of(words, cwd, root, trees):
     if "claude" in programs:
         inside = lambda folder: bool(cwd) and PurePath(cwd).is_relative_to(folder)
         at = next((found for word in words if (found := AGENT_PATH.search(word))), None)
-        if inside(root / "lead") or at and at[1] == "lead" or "Lead" in (after for flag, after in zip(words, words[1:]) if flag == "--name"):
+        if inside(root / "lead") or at and at[1] == "lead" or {"Lead", "Principal"} & {after for flag, after in zip(words, words[1:]) if flag == "--name"}:
             return "the Lead"
         return f"an agent, {at[2] if at else cwd}" if at or inside(root) or any(map(inside, trees)) else ""
     if re.match(r"python|bash$|sh$|workshop$", programs[0]):

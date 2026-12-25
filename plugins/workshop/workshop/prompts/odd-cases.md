@@ -1,10 +1,10 @@
 ## Odd cases
 
-Settle the odd cases now, before anyone builds. Read only the groups below that fit what the change touches. Settle from three to eight cases that matter for this ticket.
+Settle the odd cases now, before anyone builds. Read only the groups below that fit what the change touches. Settle from three to eight cases that matter for this work item.
 
 Say what happens in each. Write it as a bullet under `## Done when`, or as a `**Non-goal:**` bullet. End that bullet with a mark that names the group, such as `(odd case: files)`. Workshop counts the marked bullets.
 
-Where no group fits, settle none. Where the ticket is too vague to plan, settle none. The verdict stays `BLOCKED`.
+Where no group fits, settle none. Where the work item is too vague to plan, settle none. The verdict stays `BLOCKED`.
 
 ### Files
 

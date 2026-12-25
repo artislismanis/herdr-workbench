@@ -27,18 +27,18 @@ class DeepSums(Case):
         self.tools.files_at[BASE] = rule("refuse", "no forced push", commands=["git push *+*"])
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.tools.ran = {"a": command}
-        return self.finish_agent(run, run.step_agent or run.agent, "implement")
+        return self.finish_agent(run, run.step_agent or run.agent, "build")
 
     def test_a_push_in_or_after_a_sum_stops_the_run(self):
         for command in SUMS:
             with self.subTest(command):
-                self.assertEqual(self.ends(command).status, "parked")
+                self.assertEqual(self.ends(command).stands, "stop")
 
     def test_a_sum_with_no_push_stops_nothing(self):
         for command in ("echo $(( ((1)) + 2 ))", "echo $[ 1 + 2 ]\nls", "[[ -f a ]] && cat <<EOF\nhi\nEOF"):
             with self.subTest(command):
                 run = self.ends(command)
-                self.assertEqual(run.status, "running", run.reason)
+                self.assertEqual(run.stands, "working", run.reason)
 
 
 if __name__ == "__main__":

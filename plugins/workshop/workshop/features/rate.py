@@ -1,4 +1,4 @@
-"""A cheap AI read gives a ticket the size or risk label it lacks, as a job of its own: rate.md."""
+"""A cheap AI read gives a work item the size or risk label it lacks, as a job of its own: rate.md."""
 
 import fcntl
 from collections.abc import Callable
@@ -22,29 +22,29 @@ USAGE = "rate [<repo> [<key>]]"
 STATE = "rate.json"  # `until` ends the wait, `failed` has each reason with the oldest first, `tries`, `reads` and `idle` cap the timer
 LOCK = "rate.lock"  # its own, as a read can outlast many ticks
 WAIT = 60 * 60
-TRIES = 3  # failures before the timer leaves a ticket alone
+TRIES = 3  # failures before the timer leaves a work item alone
 HOURLY = 10  # ratings the timer starts in an hour, at most
 READERS = {"size": sizing, "risk": risk}
 SETTLED = {"size": "sized", "risk": "rated"}
 
 
 def failures(store: Any) -> dict[str, str]:
-    """Why the last rating of each ticket failed, for the hold to say."""
+    """Why the last rating of each work item failed, for the hold to say."""
     return read_state(store, STATE).get("failed", {})
 
 
-def _record(engine: Engine, ticket: str, why: str = "", began: bool = False) -> int:
+def _record(engine: Engine, work_item: str, why: str = "", began: bool = False) -> int:
     """A reason starts the wait, and none ends it. Gives the number of failures, counting a read that has only begun."""
     state, now = read_state(engine.store, STATE), engine.clock()
     failed, tries = state.get("failed", {}), state.get("tries", {})
     reads = [at for at in state.get("reads", []) if at > now - WAIT]
-    failed.pop(ticket, None)  # to the back, so it is tried after the rest
+    failed.pop(work_item, None)  # to the back, so it is tried after the rest
     if began:
-        tries[ticket] = tries.get(ticket, 0) + 1
+        tries[work_item] = tries.get(work_item, 0) + 1
         reads.append(now)
     if why:
-        failed[ticket] = why
-    count = tries.get(ticket, 0) if why else tries.pop(ticket, 0)
+        failed[work_item] = why
+    count = tries.get(work_item, 0) if why else tries.pop(work_item, 0)
     engine.store.write(STATE, state | {"until": now + WAIT if why else 0, "failed": failed, "tries": tries, "reads": reads})
     return count
 
@@ -67,7 +67,7 @@ def _settled(history: list[dict[str, Any]], name: str, key: str) -> set[str]:
 
 
 def _flagged(engine: Engine, cfg: dict[str, Any]) -> list[str]:
-    """Queued tickets the last poll saw with a label to add, and no run."""
+    """Queued work items the last poll saw with a label to add, and no run."""
     return [
         f"{name}/{item['key']}"
         for name, found in read_state(engine.store, SNAPSHOT).get("repos", {}).items()
@@ -85,10 +85,10 @@ def _unread(engine: Engine, name: str, key: str, why: object) -> None:
 
 def _rate(engine: Engine, name: str, key: str, source: PrepareSource, missing: list[str]) -> str:
     """Adds each label in `missing`, and never removes one."""
-    ticket, added = f"{name}/{key}", []
+    work_item, added = f"{name}/{key}", []
 
     def held() -> dict[str, list[str]]:
-        return source.held(source.ticket.labels(key))
+        return source.held(source.work_item.labels(key))
 
     def settled(kind: str, value: str, by: str) -> None:
         if kind == "size":  # logged under the bare key, so `Store.sized` never reads it: rate.md
@@ -96,7 +96,7 @@ def _rate(engine: Engine, name: str, key: str, source: PrepareSource, missing: l
         else:
             engine.store.note(name, key, "rated", risk=value, by=by, suggested="")
 
-    _record(engine, ticket, "The AI rating started and hasn't finished.", began=True)  # first, so a job that's killed waits too
+    _record(engine, work_item, "The AI rating started and hasn't finished.", began=True)  # first, so a job that's killed waits too
     try:
         logged = _settled(engine.store.history(), name, key)
         for kind, found in held().items():
@@ -114,7 +114,7 @@ def _rate(engine: Engine, name: str, key: str, source: PrepareSource, missing: l
                     settled(kind, by_hand[0], "you")
                 continue
             [label] = source.rating(value, value)  # a size is no risk, so only one of the two counts
-            source.ticket.tag(key, label)
+            source.work_item.tag(key, label)
             there = True  # the write went through, so the log credits the AI unless the label is seen to be missing
             try:
                 there = value in held()[kind]
@@ -122,33 +122,33 @@ def _rate(engine: Engine, name: str, key: str, source: PrepareSource, missing: l
                 if there:
                     settled(kind, value, "ai")
             if not there:
-                raise ToolError(f"the label {label} isn't on the ticket after adding it")
+                raise ToolError(f"the label {label} isn't on the work item after adding it")
             added.append(label)
     except STOPS as failed:
         why = f"The AI rating failed: {hide(' '.join(str(failed).split()))}"
-        count = read_state(engine.store, STATE)["tries"][ticket]
+        count = read_state(engine.store, STATE)["tries"][work_item]
         if count >= TRIES:
             why += f" It has failed {count} times, so the timer leaves it alone."
-        _record(engine, ticket, why)
+        _record(engine, work_item, why)
         engine.store.note(name, key, "check_failed", reason=why)
         if count == TRIES:
-            engine.tools.notify(f"Workshop: {ticket} isn't rated", why)
-        raise ToolError(f"{ticket}: {why}") from failed
-    _record(engine, ticket)
-    return f"{ticket}: added {' and '.join(added)}." if added else f"{ticket}: added no label, as it got one during the read."
+            engine.tools.notify(f"Workshop: {work_item} isn't rated", why)
+        raise ToolError(f"{work_item}: {why}") from failed
+    _record(engine, work_item)
+    return f"{work_item}: added {' and '.join(added)}." if added else f"{work_item}: added no label, as it got one during the read."
 
 
 def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str, set[str]] | None:
-    """The first ticket in the order of the queue to rate, and the kinds to leave alone on it. One that failed goes behind the rest. With no repo, it's the timer's: only tickets that need labels."""
+    """The first work item in the order of the queue to rate, and the kinds to leave alone on it. One that failed goes behind the rest. With no repo, it's the timer's: only work items that need labels."""
     unread: dict[str, str] = {}
     turns, _ = in_turn(engine, cfg | {"repos": {repo: cfg["repos"][repo]}} if repo else cfg, unread)
     for where, why in unread.items():
         _unread(engine, *where.split("/", 1), why)
     tries, history = read_state(engine.store, STATE).get("tries", {}), engine.store.history()
     failed = list(failures(engine.store))
-    tickets = [(f"{name}/{key}", name, source, key) for name, source, keys in turns for key in keys]
-    for ticket, name, source, key in sorted(tickets, key=lambda found: failed.index(found[0]) if found[0] in failed else -1):
-        if not (repo or needs_labels(cfg["repos"][name], key)) or engine.store.exists(name, key) or being_prepared(engine, name, key) or tries.get(ticket, 0) >= TRIES:
+    work_items = [(f"{name}/{key}", name, source, key) for name, source, keys in turns for key in keys]
+    for work_item, name, source, key in sorted(work_items, key=lambda found: failed.index(found[0]) if found[0] in failed else -1):
+        if not (repo or needs_labels(cfg["repos"][name], key)) or engine.store.exists(name, key) or being_prepared(engine, name, key) or tries.get(work_item, 0) >= TRIES:
             continue
         try:
             prepared = prepare_source(cfg, name)
@@ -176,7 +176,7 @@ def rate(engine: Engine, cfg: dict[str, Any], argv: list[str]) -> str:
         table = cfg["repos"][repo]
         takes = takes_labels(make_source(repo, table, cfg.get("jira", {})), key) if key else any(one.get("provider", one.get("source")) not in ("markdown", "command") for one in table.get("sources", [table]))
         if not takes:
-            return "Workshop can't label tickets in a Markdown folder or from a `command` source, so nothing was read."
+            return "Workshop can't label work items in a Markdown folder or from a `command` source, so nothing was read."
     with (engine.store.root / LOCK).open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -187,14 +187,14 @@ def rate(engine: Engine, cfg: dict[str, Any], argv: list[str]) -> str:
             if left := _waiting(engine):
                 return f"No rating starts for {until(left)}. `workshop rate <repo> <key>` rates one now."
             if not (found := _next(engine, cfg, repo)):
-                if not repo:  # so a ticket it passed over starts no job for an hour
+                if not repo:  # so a work item it passed over starts no job for an hour
                     engine.store.write(STATE, read_state(engine.store, STATE) | {"idle": {"until": engine.clock() + WAIT, "tickets": _flagged(engine, cfg)}})
                 return "Nothing to rate."
             repo, key, settled = found
         source = prepare_source(cfg, repo)
         if named and source.closed(key):
             return f"{repo}/{key} is closed, so nothing was read."
-        labels = source.ticket.labels(key)
+        labels = source.work_item.labels(key)
         missing = [kind for kind in source.missing(labels) if kind not in settled]
         if not missing:
             return f"{repo}/{key} {source.unrated(labels)} Adding a label can't fix that." if source.unrated(labels) else f"{repo}/{key} has both labels."
@@ -206,7 +206,7 @@ def rate_command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: C
 
 
 def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
-    """Starts the job where the last poll saw a queued ticket that lacks a label. It makes no call of its own."""
+    """Starts the job where the last poll saw a queued work item that lacks a label. It makes no call of its own."""
     idle = read_state(engine.store, STATE).get("idle", {})
     passed = set(idle.get("tickets", [])) if idle.get("until", 0) > engine.clock() else set()
     if set(_flagged(engine, cfg)) - passed and not _waiting(engine) and not engine.throttle.hold_new(len(running(engine))):

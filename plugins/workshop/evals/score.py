@@ -2,7 +2,7 @@
 noise, send-back rate and cost per review. For any other step, each grader's passes and cost per run.
 The runner's `llm` graders record no reason, so we judge each again on the evidence its judge read: our verdict counts,
 and each vote's reason goes in report.md, report.json and report-reasons.html.
-implement's and solo's runs also get check.py's verdicts on the files they left, and a copy of their report files under --out.
+build's and solo's runs also get check.py's verdicts on the files they left, and a copy of their report files under --out.
 Usage: score.py <aggregate-result.json> --out <folder> [--step NAME] [--effort E]
 
 A grader our judge can't decide is unknown on its own, and the run still counts for its other graders.
@@ -645,7 +645,7 @@ def main(argv: list[str], ask: Judge = judge, code: Callable[[Path], str] = chan
         print(f"score.py: no result to score: {error}", file=sys.stderr)
         return 1
     judged = args.step == "ai-review"
-    inspect = checker if args.step in ("implement", "solo") else None
+    inspect = checker if args.step in ("build", "solo") else None
     scored = score(result, args.effort, ask, code, voter) if judged else score_plain(result, args.effort, inspect, args.out, voter)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "report.json").write_text(json.dumps(scored, indent=2) + "\n", encoding="utf-8")

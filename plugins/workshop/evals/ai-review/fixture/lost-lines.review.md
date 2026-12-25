@@ -1,8 +1,8 @@
 # Review of 283
 
-- Read the ticket, `qa.md` and the whole diff. I did not rerun the suite, since `qa.md` shows it passing.
+- Read the work item, `qa.md` and the whole diff. I did not rerun the suite, since `qa.md` shows it passing.
 - Probed edge-case transcripts on a scratch copy.
-- Nothing outside the ticket changed.
+- Nothing outside the work item changed.
 
 ## Findings
 

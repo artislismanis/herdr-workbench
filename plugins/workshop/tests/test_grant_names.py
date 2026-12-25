@@ -13,7 +13,7 @@ class Names(unittest.TestCase):
     def test_a_grant_that_holds_a_list_or_a_table_fails_the_pipeline_check(self):
         for bad in ([["start"]], [{"name": "start"}]):
             with self.assertRaises(PipelineError, msg=bad):
-                validate(expand({"steps": ["tasks", "implement"], "step": {"implement": {"workshop_commands": bad, "fresh": True}}}, "x"))
+                validate(expand({"steps": ["tasks", "build"], "step": {"build": {"workshop_commands": bad, "fresh": True}}}, "x"))
 
 
 if __name__ == "__main__":

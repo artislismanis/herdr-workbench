@@ -31,43 +31,43 @@ def allowed(cfg: Mapping[str, Any], name: str, act: str) -> list[str]:
     return cfg["repos"][name].get("without_me", {}).get(act, [])
 
 
-def rating(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, list[str]], began: str = "") -> tuple[str, str]:
-    """The highest size and risk of these tickets, given the labels of each, chosen at prepare or in the cell a run started with. Each is empty where a ticket has none from a label or prepare."""
+def rating(engine: Engine, cfg: dict[str, Any], name: str, work_items: dict[str, list[str]], began: str = "") -> tuple[str, str]:
+    """The highest size and risk of these work items, given the labels of each, chosen at prepare or in the cell a run started with. Each is empty where a work item has none from a label or prepare."""
     source = prepare_source(cfg, name)
     start = set(began.split("-"))
     found = {"size": start & set(SIZES), "risk": start & set(RISKS)}
-    for key, labels in tickets.items():
+    for key, labels in work_items.items():
         ours = source.held(labels)
         for kind, prepared in (("size", engine.store.sized(name, key)), ("risk", engine.store.rated(name, key))):
             its = {*ours[kind], prepared} - {""}
             found[kind] = found[kind] | its if its and found[kind] is not None else None
-    if not tickets:
+    if not work_items:
         return "", ""
     return max(found["size"] or [""], key=("", *SIZES).index), max(found["risk"] or [""], key=("", *RISKS).index)
 
 
-def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, list[str]], began: str = "") -> str:
-    """The cell of the tickets a PR is for, or nothing where one of them has no size or no risk."""
-    size, risk = rating(engine, cfg, name, tickets, began)
+def cell_now(engine: Engine, cfg: dict[str, Any], name: str, work_items: dict[str, list[str]], began: str = "") -> str:
+    """The cell of the work items a PR is for, or nothing where one of them has no size or no risk."""
+    size, risk = rating(engine, cfg, name, work_items, began)
     return f"{size}-{risk}" if size and risk else ""
 
 
 def risk_now(engine: Engine, cfg: dict[str, Any], name: str, run: Run) -> str:
-    """The highest risk of the run's ticket, from its labels, prepare and the cell of the run."""
-    return rating(engine, cfg, name, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell)[1]
+    """The highest risk of the run's work item, from its labels, prepare and the cell of the run."""
+    return rating(engine, cfg, name, {run.key: prepare_source(cfg, name).work_item.labels(run.key)}, run.cell)[1]
 
 
-def pr_tickets(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, dict[str, list[str]], str]:
-    """The key of the run that opened the PR, the labels of its tickets and the cell it began in. With no such run, no key, and the tickets GitHub says the PR closes."""
+def pr_work_items(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, dict[str, list[str]], str]:
+    """The key of the run that opened the PR, the labels of its work items and the cell it began in. With no such run, no key, and the work items GitHub says the PR closes."""
     if run := next((run for run in engine.store.all() if run.pr == url and not (run.on_a_pr or run.solo or run.independent)), None):
-        return run.key, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell
+        return run.key, {run.key: prepare_source(cfg, name).work_item.labels(run.key)}, run.cell
     return "", engine.tools.closes(url), ""
 
 
 def pr_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, str]:
     """What the PR is for, in words, and its cell."""
-    key, tickets, began = pr_tickets(engine, cfg, name, url)
-    return key or f"{url} closes {' and '.join(tickets) or 'no ticket'}, which", cell_now(engine, cfg, name, tickets, began)
+    key, work_items, began = pr_work_items(engine, cfg, name, url)
+    return key or f"{url} closes {' and '.join(work_items) or 'no work item'}, which", cell_now(engine, cfg, name, work_items, began)
 
 
 def landing(engine: Engine, url: str) -> list[str]:
@@ -138,9 +138,9 @@ def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pendi
     return set(cells) <= set(allowed(cfg, name, "admin"))
 
 
-DUE, RUNNING = "its independent review is due", "its independent review is running"
-NO_VERDICT = "no verdict came from its independent review of this commit"
-GAVE_NONE, NOT_ENDED = "its independent review gave no verdict", "its independent review hasn't ended"
+DUE, RUNNING = "its second AI review is due", "its second AI review is running"
+NO_VERDICT = "no verdict came from its second AI review of this commit"
+GAVE_NONE, NOT_ENDED = "its second AI review gave no verdict", "its second AI review hasn't ended"
 SOMEONE_ELSE, NONE_PASSED = "someone else pushed to it, and no AI review passed on that commit", "no AI review passed on this commit"
 UNREVIEWED = (SOMEONE_ELSE, NONE_PASSED, NO_VERDICT, GAVE_NONE)  # left to the person, as no AI review counts at the head
 
@@ -156,16 +156,16 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
     history = [e for e in engine.store.history() if e["repo"] == name]
     said = [e["verdict"] for e in history if e["type"] == "independent_verdict" and e.get("head") in (head, now)]
     if said[-1:] == ["CHANGES_NEEDED"]:
-        return "an independent review of this commit asks for changes"
+        return "a second AI review of this commit asks for changes"
     runs = [r for r in engine.store.all() if r.repo == name and r.pr == url]
-    by_hand = any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history)
+    by_hand = any(e["type"] == "overridden" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history)
     whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits
     reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in whole)
     if cell.endswith("-low") and head != left and not (checked or reviewed or by_hand) and head in reply_pushes(history, name, url):
         if not (owner := next((r for r in runs if r.review_head == head), None)):
             return DUE
         review = engine.store.load(name, owner.reviewed_by) if engine.store.exists(name, owner.reviewed_by) else None
-        return RUNNING if review and review.status == "running" else NO_VERDICT
+        return RUNNING if review and review.stands == "working" else NO_VERDICT
     for run in runs:
         if run.wants_review and (run.reviewed_by or not checked):
             other = engine.store.load(name, run.reviewed_by) if run.reviewed_by and engine.store.exists(name, run.reviewed_by) else None
@@ -181,13 +181,13 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
 
 
 def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:
-    """Why `without_me.queue` leaves out one of these tickets, or nothing. Each is rated alone, as the list needn't hold the highest of their sizes and risks."""
+    """Why `without_me.queue` leaves out one of these work items, or nothing. Each is rated alone, as the list needn't hold the highest of their sizes and risks."""
     if not (cells := allowed(cfg, name, "queue")):
         return f"repos.{name}.without_me allows no queueing"
     source = prepare_source(cfg, name)
     for key in keys:
         which = "it" if key == it else key
-        if not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
+        if not (cell := cell_now(engine, cfg, name, {key: [*source.work_item.labels(key), *given]})):
             return f"{which} has no size or no risk"
         if cell not in cells:
             return f"{which} is {cell}, which repos.{name}.without_me.queue leaves out"
@@ -195,7 +195,7 @@ def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], gi
 
 
 def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "", keys: tuple[str, ...] = ()) -> str:
-    """Why the lead can't queue this ticket or start one that isn't queued, or nothing."""
+    """Why the Principal can't queue this work item or start one that isn't queued, or nothing."""
     if engine.person:
         return ""
     source = prepare_source(cfg, name)
@@ -210,7 +210,7 @@ def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size
 
 
 def start_check(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> None:
-    """A start needs no queue, so the lead may start what is in it, what already ran and what it may queue."""
+    """A start needs no queue, so the Principal may start what is in it, what already ran and what it may queue."""
     if engine.person or engine.store.exists(name, key) or key in prepare_source(cfg, name).queued():
         return
     if why := queue_refusal(engine, cfg, name, key):
@@ -228,7 +228,7 @@ BY_PATH = re.compile(r"/gh(?![\w.-])|\bgh\.exe\b")  # the stand-in never sees su
 
 
 def adds_label(command: str, labels: set[str], final: bool = False) -> bool:
-    """Whether a Bash command puts a delivery label on a ticket through `gh`. One that can't be read plainly counts, such as one with a variable outside its title and body. With `final`, the check on the words `gh` gets judges those."""
+    """Whether a Bash command puts a delivery label on a work item through `gh`. One that can't be read plainly counts, such as one with a variable outside its title and body. With `final`, the check on the words `gh` gets judges those."""
     text = QUOTES.sub("", command.lower())
     if not re.search(r"\bgh\b", text):
         return False
@@ -268,7 +268,7 @@ def drives_itself(command: str, environ: Mapping[str, str], name: str) -> bool:
 
 
 def label_guard(stdin: str, cfg: Mapping[str, Any]) -> str:
-    """The PreToolUse hook of the Lead tab. A deny rule can't do this, as GitHub reads a label in any case and `gh` takes it in many forms."""
+    """The PreToolUse hook of the Principal. A deny rule can't do this, as GitHub reads a label in any case and `gh` takes it in many forms."""
     event = json.loads(stdin or "{}")
     command = (event.get("tool_input") or {}).get("command", "")
     if drives_itself(command, os.environ, str(cfg.get("lead", {}).get("name", LEAD_TAB))):

@@ -16,7 +16,7 @@ class OldRun(unittest.TestCase):
         root = Path(tempfile.mkdtemp())
         tools, source, now = FakeTools(root), FakeSource(), [1000.0]
         engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: now[0])
-        steps = {"name": "x", "steps": [{"id": "work", "kind": "agent", "prompt": "implement.md"}, {"id": "qa", "kind": "command", "verdict": ["PASS", "FAILED"], "minutes": 5}, {"id": "after", "kind": "gate", "report": "qa"}]}
+        steps = {"name": "x", "steps": [{"id": "work", "kind": "agent", "prompt": "build.md"}, {"id": "qa", "kind": "command", "verdict": ["PASS", "FAILED"], "minutes": 5}, {"id": "after", "kind": "gate", "report": "qa"}]}
         run = engine.start("r", "1", root, "main", steps, source, commands={"qa": "x"})
         # As saved by a workshop with no line: qa is running and no qa.line was ever written.
         run.step, run.phase, run.command_pid, run.started_at = 1, "prompted", 4242, now[0]

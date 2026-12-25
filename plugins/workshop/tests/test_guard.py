@@ -51,7 +51,7 @@ class GitHub(unittest.TestCase):
         with mock.patch("workshop.sources.run_json", return_value=payload), mock.patch("workshop.etags.read", return_value={"login": "me"}):
             return source.guard("7", below)
 
-    def test_a_quarantined_ticket_is_refused_before_its_blockers(self):
+    def test_a_quarantined_work_item_is_refused_before_its_blockers(self):
         reason = self.guard(github(labels=["ai-quarantined"], blocked=[{"number": 3, "state": "OPEN"}]))
         self.assertEqual(reason, "quarantined after repeated failed runs: remove the ai-quarantined label to run it again.")
 
@@ -61,7 +61,7 @@ class GitHub(unittest.TestCase):
     def label(self, name, who, at=T3):
         return {"__typename": "LabeledEvent", "createdAt": at, "label": {"name": name}, "actor": person(who)}
 
-    def test_your_own_ticket_passes(self):
+    def test_your_own_work_item_passes(self):
         self.assertEqual(self.guard(github()), "")
 
     def test_a_colleagues_comment_stops_it(self):
@@ -113,10 +113,10 @@ class Jira(unittest.TestCase):
     def edit(self, who, field="description", at=T2, to=""):
         return {"author": who, "created": at, "items": [{"field": field, "toString": to}]}
 
-    def test_a_quarantined_ticket_is_refused(self):
+    def test_a_quarantined_work_item_is_refused(self):
         self.assertIn("remove the ai-quarantined label", self.guard({"labels": ["ai", "ai-quarantined"]}))
 
-    def test_your_own_ticket_passes(self):
+    def test_your_own_work_item_passes(self):
         self.assertEqual(self.guard({}), "")
 
     def test_a_colleagues_description_edit_stops_it(self):

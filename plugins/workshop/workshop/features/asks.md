@@ -5,26 +5,26 @@
 The list holds these:
 
 - A stopped run, a gate or a run that waits for a talk
-- A draft to review or post, and a drafted follow-up ticket
+- A draft to review or post, and a follow-up work item
 - Your own PR that is ready to merge, and a merge go that was dropped
-- Your own PR that the tick marked ready, then left to the Lead
+- Your own PR that the tick marked ready, then left to the Principal
 - Your own PR whose merge you cancelled
-- A question from the Lead
-- [Whether to queue a ticket](gate_pick.md#a-ticket-that-is-being-planned), once a pick settles its design
+- A question from the Principal
+- [Whether to queue a work item](gate_pick.md#a-work-item-that-is-being-planned), once a pick settles its design
 - A red base, someone else's PR to review, and a PR of yours to fix, respond to or take out of draft
 
 A PR to fix, respond to or take out of draft gets no second entry to merge it. Where your merge go on it was dropped, `Why now` says so.
 
-The ones that hold up the most tickets come first. A snoozed one comes last, and so does one that [merges by itself](land.md#where-the-board-lists-it) or is on [hold](hold.md). A tie goes by the type of row, then age. `--json` lists the tickets under `holds`, each as `<repo>/<key>`.
+The ones that hold up the most work items come first. A snoozed one comes last, and so does one that [merges by itself](land.md#where-the-board-lists-it) or is on [hold](hold.md). A tie goes by the type of row, then age. `--json` lists the work items under `holds`, each as `<repo>/<key>`.
 
 A decision holds up these:
 
-- Its own ticket
+- Its own work item
 - Each run that waits on it, by a file hold or a stack
 - Each later part of its split design that has no run yet
-- For a question from the Lead, the tickets it names and those that wait on them
+- For a question from the Principal, the work items it names and those that wait on them
 
-A ticket whose PR has merged or closed does not count. Nor does one whose run workshop dropped because someone closed the ticket. A drafted follow-up ticket holds up nothing.
+A work item whose PR has merged or closed does not count. Nor does one whose run workshop dropped because someone closed the work item. A follow-up work item holds up nothing.
 
 A number stays while its decision waits. A new stop gets a new number, and so does a push to a PR that is ready to merge. Numbers run to 999, then start at 1 again.
 
@@ -37,10 +37,10 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
 | A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation. The entry gives each one |
 | A run that waits for a talk | `talk` or `yes` |
-| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing. Give `1` where there is no recommendation. There are four such cases: a cancelled merge, a dropped go, a PR its second check holds and a ready PR the tick left to the Lead. `Why now` gives the reason |
-| A follow-up ticket | `1` files it and `2` skips it |
-| A question from the Lead | `yes`, a number, `talk` or your own words |
-| Whether to queue a ticket | `yes` or `1` queues the ticket. `no` or `2` leaves it at `designed` |
+| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing. Give `1` where there is no recommendation. There are four such cases: a cancelled merge, a dropped go, a PR its second check holds and a ready PR the tick left to the Principal. `Why now` gives the reason |
+| A follow-up work item | `1` files it and `2` skips it |
+| A question from the Principal | `yes`, a number, `talk` or your own words |
+| Whether to queue a work item | `yes` or `1` queues the work item. `no` or `2` leaves it at `designed` |
 | A `red`, `review`, `fix`, `respond` or `ready` entry | None. `decide` sends nothing and names the key or command to use |
 
 A card at a gate can name the option [the plan is built on](gate_pick.md). Each label then says what its pick does.
@@ -52,18 +52,18 @@ An answer can wait while workshop is busy. A run can ask something new in that t
 Some choices wait for your own key. Once you have tried `decide`, the entry names that key in `your_key`:
 
 - A draft of a PR or of replies waits for `prefix+shift+u`.
-- A merge that [`without_me`](without_me.md) keeps from the Lead waits for `M` on the board.
+- A merge that [`without_me`](without_me.md) keeps from the Principal waits for `M` on the board.
 - A PR leaves the list as soon as your merge of it passes.
 - PRs that a run listed wait for `a` on the board, under the same rule.
 
-## A gate in the Lead chat
+## A gate in the Principal chat
 
-The Lead settles a gate only after [your click in a question box](without_me.md#settling-a-gate-on-your-click). There `decide` refuses a gate with no click, or with another choice than the one you picked.
+The Principal settles a gate only after [your click in a question box](without_me.md#settling-a-gate-on-your-click). There `decide` refuses a gate with no click, or with another choice than the one you picked.
 
-## A question from the Lead
+## A question from the Principal
 
-`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The count of tickets it holds up starts from those names. While the question is open, the tick makes no [look, retry or resume](hold.md#an-open-question-holds-too) there. `workshop ask drop <number>` takes one back. On the board, the question is [a row on Now](../../../../docs/reference/board.md#questions-from-the-lead).
+`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The count of work items it holds up starts from those names. While the question is open, the tick makes no [look, retry or resume](hold.md#an-open-question-holds-too) there. `workshop ask drop <number>` takes one back. On the board, the question is [a row on Now](../../../../docs/reference/board.md#questions-from-the-principal).
 
 ## The record
 
-An answer by command or by a key on the board logs a `decided` event: see `workshop events`. Its `place` is the spot of the decision on the list, from 1. An answer in a ticket comment or in the pane of an agent clears the entry and logs nothing.
+An answer by command or by a key on the board logs a `decided` event: see `workshop events`. Its `place` is the spot of the decision on the list, from 1. An answer in a work item comment or in the pane of an agent clears the entry and logs nothing.

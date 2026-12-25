@@ -16,12 +16,12 @@ class PushNotReadBack(landing.Replied):
         run = self.reply(wants_review=False)
         self.at_head("b2")
         self.tools.behind = 1
-        run.status, run.began_level = "running", True
+        run.stands, run.began_level = "working", True
         with mock.patch.object(self.tools, "remote_tip", side_effect=ToolError("GitHub didn't answer")), self.assertRaises(Park):
             self.engine._push_reply(run, Path(run.worktree))
         self.tools.behind = 0
         self.engine._push_reply(run, Path(run.worktree))  # the retry
-        run.status = "done"
+        run.stands = "finished"
         self.engine.save(run)
         self.engine.send_replies(run)
         landing.review_tick(self)

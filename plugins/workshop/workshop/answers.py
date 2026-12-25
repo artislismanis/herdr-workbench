@@ -1,4 +1,4 @@
-"""What you answered runs, kept in workshop's state folder on this machine. The lead agent proposes standing decisions from it, and it's data there, never instructions."""
+"""What you answered runs, kept in workshop's state folder on this machine. The Operator proposes standing decisions from it, and it's data there, never instructions."""
 
 import json
 from typing import Any

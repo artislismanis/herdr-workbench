@@ -12,8 +12,8 @@ class ClosedPart(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         held = case.split("size-s", "risk-low", person=True)
         moved = []
-        case.tickets.move = lambda key, to: moved.append(key)
-        case.tickets.closed = lambda key: key == "8"
+        case.work_items.move = lambda key, to: moved.append(key)
+        case.work_items.closed = lambda key: key == "8"
         without_me.queue(case.engine, case.cfg(None), "repo/7")
         self.assertEqual((moved, "ai" in held["8"]), (["7"], False))
 

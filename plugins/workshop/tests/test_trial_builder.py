@@ -16,10 +16,10 @@ from fakes import Case  # noqa: E402
 
 BUILD = {"model": "opus", "share": 50}
 REVIEW = {"prompt": "ai-review-light.md", "again": "ai-re-review-light.md", "share": 50}
-MINE = """ticket_stage = "Plan and Design"
-steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+MINE = """work_item_stage = "Plan and Design"
+steps = ["tasks", "build", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
 
-[step.implement]
+[step.build]
 trial = { model = "opus", share = 50 }
 
 [step.ai-review]
@@ -46,7 +46,7 @@ class Builder(Case):
         for name, (_, pipeline, _) in cells.items():
             with self.subTest(name):
                 by = {s["id"]: s for s in pipeline["steps"]}
-                self.assertEqual((by["implement"]["trial"], by["ai-review"]["trial"]), (BUILD, REVIEW))
+                self.assertEqual((by["build"]["trial"], by["ai-review"]["trial"]), (BUILD, REVIEW))
 
     def test_a_run_draws_a_half_for_each_trial_by_itself(self):
         for build, model in (("trial", "opus"), ("main", "sonnet")):
@@ -61,8 +61,8 @@ class Builder(Case):
                         run = self.finish_agent(run, run.agent, "tasks", "VERDICT: READY\n")
                     self.assertEqual((self.tools.models[run.step_agent], self.tools.efforts[run.step_agent]), (model, "high"))
                     with drawing(review):
-                        run = self.finish_agent(run, run.step_agent, "implement")
-                    self.assertEqual({id: drawn["arm"] for id, drawn in run.arms.items()}, {"implement": build, "ai-review": review})
+                        run = self.finish_agent(run, run.step_agent, "build")
+                    self.assertEqual({id: drawn["arm"] for id, drawn in run.arms.items()}, {"build": build, "ai-review": review})
 
 
 if __name__ == "__main__":

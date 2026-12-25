@@ -20,7 +20,7 @@ from workshop.profiles import CELLS, cell_for, shipped  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from fakes import FakeThrottle, FakeTickets, FakeTools  # noqa: E402
+from fakes import FakeThrottle, FakeWorkItems, FakeTools  # noqa: E402
 from test_launch import Sized  # noqa: E402
 
 OLD = ("prepare", "prepare-medium", "prepare-draft")
@@ -28,8 +28,8 @@ ONE, DRAFT = [("interview-work-item", "sonnet", "medium")], [("write-work-item",
 TWO = [("interview-work-item-requirements", "opus", "medium"), ("interview-work-item-design", "opus", "medium")]
 STAGED = [("outline", "sonnet", "medium"), ("join", "opus", "medium")]
 QUEUE = [("queue", "opus", "medium")]
-DELIVERY = 'steps = ["implement", "qa", "open-pr"]\n'
-# What a new ticket's run lists before `queue`, for S, M and L at low, medium and high risk. None is no run.
+DELIVERY = 'steps = ["build", "qa", "open-pr"]\n'
+# What a new work item's run lists before `queue`, for S, M and L at low, medium and high risk. None is no run.
 TODAY = (
     ({}, (None, None, ONE, ONE, ONE, TWO, TWO, TWO, TWO)),
     ({"pipeline": "ticket"}, (None, None, None, ONE, ONE, ONE, TWO, TWO, TWO)),
@@ -93,7 +93,7 @@ class BySize(Sized):
                     self.assertEqual(listed(found[0]["steps"]), steps + QUEUE)
                     self.assertEqual(listed(found[1]), TWO[:1] if steps == TWO else steps)
 
-    def test_a_ticket_past_new_goes_on_as_it_did_before(self):
+    def test_a_work_item_past_new_goes_on_as_it_did_before(self):
         for repo, _ in TODAY:
             staged = "prepare_pipeline" in repo
             for labels, steps in ((["planned", "size-s"], STAGED if staged else TWO[1:]), (["designed", "size-m"], QUEUE)):
@@ -149,7 +149,7 @@ class BySize(Sized):
         (self.own / "small.toml").write_text('steps = ["interview-work-item", "queue"]\n')
         self.assertEqual(listed(self.begun({}, "S")[1]), ONE)
 
-    def test_a_small_ticket_the_lead_cant_queue_is_refused_before_any_label(self):
+    def test_a_small_work_item_the_lead_cant_queue_is_refused_before_any_label(self):
         self.engine.person = False
         with self.assertRaisesRegex(Park, "waits for you"):
             self.begun({"without_me": {"queue": ["M-low"]}}, "S", "low")
@@ -160,7 +160,7 @@ class BySize(Sized):
             with self.subTest(name, labels=labels):
                 (self.own / f"{name}.toml").write_text(DELIVERY)
                 self.inner.reset_mock()
-                with self.assertRaisesRegex(PipelineError, f"^{name}.toml from yours for this repo can't prepare a ticket"):
+                with self.assertRaisesRegex(PipelineError, f"^{name}.toml from yours for this repo can't prepare a work item"):
                     self.begun({}, size, labels=labels)
                 self.assertEqual(self.tagged(), [])
                 self.engine.start.assert_not_called()
@@ -191,16 +191,16 @@ class Doctor(unittest.TestCase):
         found = self.found()
         self.assertEqual((found["r pipelines"].note, found["r pipeline steps"].note), ("medium from yours for this repo", ""))
 
-    def test_it_fails_your_own_delivery_pipeline_only_where_it_would_prepare_a_ticket(self):
+    def test_it_fails_your_own_delivery_pipeline_only_where_it_would_prepare_a_work_item(self):
         for name in ("small", "medium", "large"):
             with self.subTest(name):
                 (self.own / f"{name}.toml").write_text(DELIVERY)
                 found = self.found()["r pipelines"]
                 self.assertFalse(found.ok)
-                self.assertRegex(found.detail, f"^{name}.toml from yours for this repo can't prepare a ticket")
+                self.assertRegex(found.detail, f"^{name}.toml from yours for this repo can't prepare a work item")
                 (self.own / f"{name}.toml").unlink()
         (self.own / "small.toml").write_text(DELIVERY)
-        none = {cell: {"pipeline": "small", "steps": ["implement", "qa", "open-pr"], "prepare": "none"} for cell in ("S-low", "S-medium")}
+        none = {cell: {"pipeline": "small", "steps": ["build", "qa", "open-pr"], "prepare": "none"} for cell in ("S-low", "S-medium")}
         self.assertTrue(self.found(profiles=none)["r pipelines"].ok)
 
     def test_it_names_the_cell_whose_prepare_is_no_pipeline(self):
@@ -208,8 +208,8 @@ class Doctor(unittest.TestCase):
         self.assertEqual((found.ok, found.detail), (False, "profiles.S-low: no pipeline called smal"))
 
 
-class Tickets(FakeTickets):
-    """A ticket whose labels are the ones workshop has put on it."""
+class WorkItems(FakeWorkItems):
+    """A work item whose labels are the ones workshop has put on it."""
 
     def __init__(self):
         super().__init__()
@@ -226,8 +226,8 @@ class EndToEnd(unittest.TestCase):
 
     def setUp(self):
         self.own, self.root = own_folder(self), Path(tempfile.mkdtemp())
-        self.tools, self.ticket = FakeTools(self.root), Tickets()
-        patch = cli_patch("make_source", return_value=self.ticket)
+        self.tools, self.work_item = FakeTools(self.root), WorkItems()
+        patch = cli_patch("make_source", return_value=self.work_item)
         patch.start()
         self.addCleanup(patch.stop)
         self.cfg = {"repos": {"r": {"path": str(self.root)}}}
@@ -235,7 +235,7 @@ class EndToEnd(unittest.TestCase):
 
     def restarted(self):
         """An engine that knows only what was saved."""
-        return Engine(self.tools, Store(self.root / "state"), lambda run: PrepareSource(self.ticket, {}) if run.preparing else self.ticket, FakeThrottle(), clock=lambda: 1000.0)
+        return Engine(self.tools, Store(self.root / "state"), lambda run: PrepareSource(self.work_item, {}) if run.preparing else self.work_item, FakeThrottle(), clock=lambda: 1000.0)
 
     def prepare(self, size="", risk=""):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -246,18 +246,18 @@ class EndToEnd(unittest.TestCase):
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
 
-    def test_small_queues_the_ticket_with_no_run_and_delivery_starts_at_tasks(self):
+    def test_small_queues_the_work_item_with_no_run_and_delivery_starts_at_tasks(self):
         self.cfg["repos"]["r"]["without_me"] = {"queue": ["S-low"]}
         self.assertIsNone(self.prepare("S", "low"))
-        self.assertEqual((self.ticket.tags, self.engine.store.all()), (["size-s", "risk-low", "ai", "designed"], []))
+        self.assertEqual((self.work_item.tags, self.engine.store.all()), (["size-s", "risk-low", "ai", "designed"], []))
         self.assertEqual(cli.begin(self.engine, self.cfg, "r", "7").current["id"], "tasks")
 
-    def test_small_runs_the_queue_step_on_a_designed_ticket_and_ends(self):
+    def test_small_runs_the_queue_step_on_a_designed_work_item_and_ends(self):
         self.cfg["repos"]["r"]["prepare_pipeline"] = "small"
-        self.ticket.tags = ["designed"]
+        self.work_item.tags = ["designed"]
         run = self.prepare()
         self.assertEqual((run.pipeline["name"], run.current["id"]), ("small", "queue"))
-        self.assertEqual(self.agree(run).status, "done")
+        self.assertEqual(self.agree(run).stands, "finished")
 
     def test_medium_signs_off_the_design_from_a_talk_or_a_draft(self):
         for step in ("interview-work-item", "write-work-item"):
@@ -267,28 +267,28 @@ class EndToEnd(unittest.TestCase):
                     (self.own / "medium.toml").write_text('steps = ["write-work-item", "queue"]\nskips = ["interview-work-item"]\n')
                 run = self.prepare("M", "low")
                 self.assertEqual((run.pipeline["name"], run.current["id"]), ("medium", step))
-                self.assertEqual(self.agree(run).status, "done")
-                self.assertTrue(self.ticket.text.startswith("## Design\n"))
-                self.assertEqual(self.ticket.tags, ["size-m", "risk-low", "designed"])
+                self.assertEqual(self.agree(run).stands, "finished")
+                self.assertTrue(self.work_item.text.startswith("## Design\n"))
+                self.assertEqual(self.work_item.tags, ["size-m", "risk-low", "designed"])
 
     def test_large_signs_off_the_requirements_then_the_design(self):
         for step, section, label in (("interview-work-item-requirements", "Requirements", "planned"), ("interview-work-item-design", "Design", "designed")):
-            run = self.prepare(*(() if self.ticket.tags else ("L", "low")))
+            run = self.prepare(*(() if self.work_item.tags else ("L", "low")))
             self.assertEqual((run.pipeline["name"], run.current["id"]), ("large", step))
-            self.assertEqual(self.agree(run).status, "done")
-            self.assertIn(f"## {section}\n", self.ticket.text)
-            self.assertEqual(self.ticket.tags[-1], label)
+            self.assertEqual(self.agree(run).stands, "finished")
+            self.assertIn(f"## {section}\n", self.work_item.text)
+            self.assertEqual(self.work_item.tags[-1], label)
 
     def test_a_saved_run_on_an_older_pipeline_loads_and_moves_on(self):
         for name, label in (("prepare", "planned"), ("prepare-medium", "designed"), ("prepare-draft", "designed")):
             with self.subTest(name):
                 self.setUp()
-                saved = self.engine.start("r", "prep-7", self.root, "main", load(name), PrepareSource(self.ticket, {}), preparing=True, until=1)
+                saved = self.engine.start("r", "prep-7", self.root, "main", load(name), PrepareSource(self.work_item, {}), preparing=True, until=1)
                 self.engine = self.restarted()
                 run = self.engine.store.load("r", "prep-7")
                 self.assertEqual((run.pipeline, run.current["id"]), (load(name), saved.current["id"]))
                 run = self.agree(run)
-                self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", label, [label]))
+                self.assertEqual((run.stands, run.landed, self.work_item.tags), ("finished", label, [label]))
                 self.assertEqual(self.prepare().current["id"], "interview-work-item-design" if label == "planned" else "queue")
 
 

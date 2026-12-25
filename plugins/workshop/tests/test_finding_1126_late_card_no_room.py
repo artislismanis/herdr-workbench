@@ -1,4 +1,4 @@
-"""A finding on a merged PR needs no free slot to reach you: docs/reference/workflow.md, "The path of a ticket"."""
+"""A finding on a merged PR needs no free slot to reach you: docs/reference/workflow.md, "The path of a work item"."""
 
 import isolation  # noqa: F401
 import sys

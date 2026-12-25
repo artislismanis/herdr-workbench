@@ -9,4 +9,4 @@ Each machine reads its own log, across all your repos. Two machines can then mar
 - The first round of a step gets a mark.
 - A round with no model gets none.
 - The second look at the findings of a review doesn't count as use.
-- Workshop looks at the rounds of agent steps in a run. It marks nothing for the lead, chat calls or self-review.
+- Workshop looks at the rounds of agent steps in a run. It marks nothing for the lead, chat calls or your-review.

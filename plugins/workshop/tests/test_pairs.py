@@ -425,7 +425,7 @@ class Review(test_engine_steps.Standards):
     def needs_you(self, *edited):
         self.tools.edited_files = list(edited)
         run = self.reviewed(self.to_verify())
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         return "\n".join(section((self.kept() / "ai-review.md").read_text(encoding="utf-8"), "needs you"))
 
     def test_a_change_that_leaves_the_map_alone_is_not(self):

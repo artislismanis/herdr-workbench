@@ -1,4 +1,4 @@
-"""What the leads cost for each merged ticket: lead_cost.md."""
+"""What the leads cost for each merged work item: lead_cost.md."""
 
 import fcntl
 from collections import defaultdict
@@ -10,9 +10,9 @@ from ..engine import Engine
 from ..stats import _send_back_figures, _week
 from ..usage import spent_at
 
-STEP = "lead-chat"  # apart from `lead`, whose spend counts toward the daily cap of the lead agent
+STEP = "principal"  # apart from `lead`, whose spend counts toward the daily cap of the Operator
 STATE, LOCK = "lead-cost.json", "lead-cost.lock"
-EVERY = 60 * 60  # seconds between reads, as one reads every transcript of the Lead whole
+EVERY = 60 * 60  # seconds between reads, as one reads every transcript of the Principal whole
 
 
 def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
@@ -20,7 +20,7 @@ def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
 
 
 def collect(engine: Engine) -> None:
-    """Logs each turn of the Lead tab and its helpers once, by its message id. The first read logs nothing, as those turns are older than the figure."""
+    """Logs each turn of the Principal and its helpers once, by its message id. The first read logs nothing, as those turns are older than the figure."""
     with (engine.store.root / LOCK).open("a") as held:
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -62,4 +62,4 @@ def stats_lines(events: list[dict[str, Any]]) -> list[str]:
     for week, n in found.items():
         each = "not logged" if n["usd"] is None else f"${n['per_ticket']:.2f}" if n["merged"] else "none merged"
         lines.append(f"  {week}: {each} ({'' if n['usd'] is None else '$%.2f over ' % n['usd']}{n['merged']} merged)")
-    return ["Lead cost per merged ticket, by week merged:", *lines]
+    return ["Lead cost per merged work item, by week merged:", *lines]

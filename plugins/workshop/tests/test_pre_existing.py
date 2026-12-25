@@ -54,9 +54,9 @@ class Runs(Case):
 
     def at(self, step="ai-review", arm="main"):
         self.engine.store.note("repo", "prep-DE-1", "rated", risk="low", by="you", suggested="")
-        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline("implement", step, "pr-text"), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline("build", step, "pr-text"), self.source)
         with mock.patch.object(scoring.RNG, "random", return_value={"trial": 0.1, "main": 0.9}[arm]):
-            return self.finish_agent(run, run.step_agent, "implement")
+            return self.finish_agent(run, run.step_agent, "build")
 
     def review(self, run, *found, verdict="PASS"):
         return self.finish_agent(run, run.step_agent, run.current["id"], report(*found, verdict=verdict))
@@ -78,7 +78,7 @@ class Runs(Case):
                 for words in ("F1: Workshop turned this", "`a.py:3`", notes.format(self.engine.store.files(run)), "the verdict is `VERDICT: CHANGES_NEEDED`"):
                     self.assertIn(words, told)
                 run = self.review(run, finding())
-                self.assertEqual((run.current["id"], findings(self.written(step))[0]["kind"]), ("implement", "blocking"))
+                self.assertEqual((run.current["id"], findings(self.written(step))[0]["kind"]), ("build", "blocking"))
                 self.assertIn("as the branch changed `a.py:3`.", finding_blocks(self.written(step))["F1"])
                 self.assertTrue(self.written(step).endswith("VERDICT: CHANGES_NEEDED\n"))
                 self.assertEqual(self.looks(), [(step, [], ["F1"], [])])
@@ -87,7 +87,7 @@ class Runs(Case):
     def test_a_reviewer_that_puts_its_report_right_goes_back_too(self):
         self.tools.blames = {"a.py": [3]}
         run = self.review(self.at(), finding())
-        self.assertEqual(self.review(run, finding(kind="blocking"), verdict="CHANGES_NEEDED").current["id"], "implement")
+        self.assertEqual(self.review(run, finding(kind="blocking"), verdict="CHANGES_NEEDED").current["id"], "build")
 
     def test_the_check_of_blocking_findings_can_still_drop_one(self):
         self.tools.blames, self.tools.replies = {"a.py": [3]}, ["F1 | DROP | b.py:9 guards it"]
@@ -101,7 +101,7 @@ class Runs(Case):
         run = self.review(run, finding(), finding("", "blocking", "F2", summary="No reason"))
         self.assertEqual([f["kind"] for f in findings(self.written())], ["blocking", "note"])
         run = self.review(run, finding())
-        self.assertEqual((run.current["id"], findings(self.written())[0]["kind"]), ("implement", "blocking"))
+        self.assertEqual((run.current["id"], findings(self.written())[0]["kind"]), ("build", "blocking"))
 
     def test_an_old_line_keeps_the_label_and_passes(self):
         self.tools.blames = {"a.py": [4]}
@@ -135,16 +135,16 @@ class Runs(Case):
         self.assertEqual((run.current["id"], self.written(), len(self.looks())), ("ai-review", left, 1))
         self.assertIn("F1: Workshop turned this", self.tools.prompts[-1][1])
         self.tools.statuses[run.step_agent] = "idle"
-        self.assertEqual(self.engine.advance(run).current["id"], "implement")
+        self.assertEqual(self.engine.advance(run).current["id"], "build")
 
     def test_a_later_round_looks_again(self):
         run = self.review(self.at(), finding(), finding("", "blocking", "F2", summary="New"), verdict="CHANGES_NEEDED")
-        self.assertEqual((run.current["id"], len(self.tools.asked)), ("implement", 1))
+        self.assertEqual((run.current["id"], len(self.tools.asked)), ("build", 1))
         self.tools.blames = {"a.py": [3]}
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         run = self.review(run, finding())
         self.assertEqual((self.looks(), len(self.tools.asked)), ([("ai-review", ["F1"], [], []), ("ai-review", [], ["F1"], [])], 2))
-        self.assertEqual(self.review(run, finding()).current["id"], "implement")
+        self.assertEqual(self.review(run, finding()).current["id"], "build")
 
     def test_no_other_kind_or_verdict_changes(self):
         self.tools.blames = {"a.py": [3]}
@@ -371,14 +371,14 @@ class Always(Repo):
 
 
 class Filed(filing.FollowUps):
-    """From the review to the ticket, on a real repo."""
+    """From the review to the work item, on a real repo."""
 
     def test_a_review_that_ended_before_this_check_still_gets_its_draft(self):
         self.drafted()
         self.assertEqual([e for e in self.engine.store.history() if e["type"] == "blamed"], [])
         self.assertIn("security:F1", [d["finding"] for d in self.waiting()])
 
-    def test_an_old_fault_becomes_a_held_ticket_once_the_run_merges(self):
+    def test_an_old_fault_becomes_a_held_work_item_once_the_run_merges(self):
         work = self.tools.work
         work.mkdir()
         git = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=work, check=True, capture_output=True)  # noqa: E731
@@ -389,15 +389,15 @@ class Filed(filing.FollowUps):
         git("update-ref", "refs/remotes/origin/main", "HEAD")
         (work / "a.py").write_text("a\nb\nc\nd\n", encoding="utf-8")
         self.engine.store.write("follow-ups.json", {"since": "2000-01-01T00:00:00Z"})
-        run = self.engine.start(self.NAME, "old-bug", self.repo, "main", pipeline("implement", "ai-review", "pr-text"), self.engine.source_for(Run(repo=self.NAME, key="old-bug", repo_path=str(self.repo), base="main", pipeline={"steps": []})))
-        for step, text in (("implement", "done"), ("ai-review", report(finding()))):
+        run = self.engine.start(self.NAME, "old-bug", self.repo, "main", pipeline("build", "ai-review", "pr-text"), self.engine.source_for(Run(repo=self.NAME, key="old-bug", repo_path=str(self.repo), base="main", pipeline={"steps": []})))
+        for step, text in (("build", "done"), ("ai-review", report(finding()))):
             (self.engine.store.files(run) / f"{step}.md").write_text(text, encoding="utf-8")
             self.tools.statuses[run.step_agent] = "idle"
             with mock.patch.object(self.engine, "_judged_from", return_value="HEAD"):
                 run = self.engine.advance(run)
         self.assertEqual(run.current["id"], "pr-text")
         self.assertEqual([(e["old"], e["touched"]) for e in self.engine.store.history() if e["type"] == "blamed"], [(["F1"], [])])
-        run.status, run.landed, run.merged_by = "done", "merged", "someone"
+        run.stands, run.landed, run.merged_by = "finished", "merged", "someone"
         self.engine.store.save(run)
         self.engine.store.event(run, "merged", by="someone", approved=True)
         self.tick({"drafts": [filing.draft("F1", "Fix the old fault")]})

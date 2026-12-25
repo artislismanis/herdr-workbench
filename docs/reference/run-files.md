@@ -7,11 +7,11 @@ status: draft
 ---
 ## Run files
 
-Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the ticket. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
+Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the work item. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
 
-`ticket.json` is the copy of the ticket that steps work from. It also holds what the tickets before it agreed. An edit to the ticket reaches the steps once workshop replaces the copy. A plain retry keeps it. An [independent review](workflow.md) reads the copy of the run it reviews. So does a second check. Where there is no sound copy, workshop asks the source once and saves the answer. The copy stays off the board. [Deny rules](safety.md) keep agents from writing to it, but a script can get past them.
+`ticket.json` is the copy of the work item that steps work from. It also holds what the work items before it agreed. An edit to the work item reaches the steps once workshop replaces the copy. A plain retry keeps it. An [second AI review](workflow.md) reads the copy of the run it reviews. So does a second check. Where there is no sound copy, workshop asks the source once and saves the answer. The copy stays off the board. [Deny rules](safety.md) keep agents from writing to it, but a script can get past them.
 
-These replace the copy with the live ticket:
+These replace the copy with the live work item:
 
 - A restart or a `rethink`
 - A stopped run sent to an earlier step
@@ -21,22 +21,22 @@ These replace the copy with the live ticket:
 Workshop also reads these live, and leaves the copy as it is:
 
 - The release steps, as they can hold a merge
-- The state, labels and new comments of the ticket
-- The title, as your sign-off splits the ticket into parts
+- The state, labels and new comments of the work item
+- The title, as your sign-off splits the work item into parts
 
 A review pack is `pack-<before>-<after>.txt`, named for the two git trees it compares. Steps that judge the same diff share it. It holds 40,000 characters at most, so one `Read` takes it whole, and it lists what that cap cut. It is read from git, so an ignored file such as `.env` stays out and no code runs. Hidden tests stay out too. Building it has a limit of 10 seconds. Where time runs out after the diff is read, the file holds the parts built by then and names the ones not whole. Where it runs out sooner, there is no file. Python's garbage collector is off while the parts are gathered, as parsing is far slower with it on. Workshop builds the pack again where the file is partial or differs from what it wrote. It stays off the board.
 
-Sometimes a stop or a question holds the path or id of a hidden test. The builder reads the ticket and `answers.md`. There, workshop writes a fixed short line in place of the whole stop or question.
+Sometimes a stop or a question holds the path or id of a hidden test. The builder reads the work item and `answers.md`. There, workshop writes a fixed short line in place of the whole stop or question.
 
 The prompt that carries an answer gets that line too. The full text goes into `hidden-tests/stop-reason.md`, which the deny rules keep from the builder. An answer or a retry note stays as typed.
 
 A [second check](../../plugins/workshop/workshop/features/second_check.md) writes `second-check.md` in the folder of the run that built the change. The check has its own run folder, `<repo>--check-<key>`, with its checkout inside until it ends.
 
-On a high-risk ticket, `panel.json` lists what the [reviewer panel](../../plugins/workshop/workshop/features/panel.md) found, merged into one list. `reviewers` and `reviewer_models` in the cell set the panel up. Nothing acts on it. The panel costs about $2.25 a ticket, and the budget leaves that out.
+On a high-risk work item, `panel.json` lists what the [reviewer panel](../../plugins/workshop/workshop/features/panel.md) found, merged into one list. `reviewers` and `reviewer_models` in the cell set the panel up. Nothing acts on it. The panel costs about $2.25 a work item, and the budget leaves that out.
 
-A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
+A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a work item comment.
 
-An analysis run can hold `page/`, with an `index.html` and its files. It is the [page the Lead publishes](../../plugins/workshop/workshop/features/published.md) as an artifact, for a publisher with `lead = true`. A restart sets it aside as `page-<n>/`. `places.md` holds the places you confirmed. `links.json` holds the link each one has. For an artifact, the run waits until `workshop published` adds its link.
+An analysis run can hold `page/`, with an `index.html` and its files. It is the [page the Principal publishes](../../plugins/workshop/workshop/features/published.md) as an artifact, for a publisher with `lead = true`. A restart sets it aside as `page-<n>/`. `places.md` holds the places you confirmed. `links.json` holds the link each one has. For an artifact, the run waits until `workshop published` adds its link.
 
 `protected-edit.md` is a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) that waits for you. An applied one stays as `protected-edit-<n>.md`, and the last one not applied is `refused-edit.md`.
 
@@ -46,7 +46,7 @@ An analysis run can hold `page/`, with an `index.html` and its files. It is the 
 
 ## The format number of a run
 
-The state of each run is in `~/.local/state/workshop/runs/<repo>--<key>.json`, beside its folder. `format` in that file says which shape it has. A file without it has format 1, and the next save adds the number.
+The state of each run is in `~/.local/state/workshop/runs/<repo>--<key>.json`, beside its folder. `format` in that file says which shape it has. A file without it has format 1, with the old words. `scripts/move_state.py` moves such files to format 2.
 
 Workshop refuses a file whose `format` it does not know. The error gives the path and says to run `workshop update`. `workshop board` keeps that error on screen until you press a key.
 
@@ -66,21 +66,28 @@ A new field with a default needs no raise. An older workshop ignores the field, 
 
 An older workshop refuses the moved files, so the code with the new names has to be there first. `otel.json` says how far into `events.jsonl` the sends to your telemetry store have got. The move changes the size of lines in that log. It corrects `otel.json` to match, so each event goes out once.
 
-Then do this once on each machine:
+The config changes before the code does. `workshop update` runs the doctor of the new code, which fails on an old name in the config. The update then puts the old code back.
 
-1. Settle the merge offer of each independent review. The move changes the time on its report, so workshop would refuse the offer.
-2. Run `workshop schedule off`. Close the board, the Lead and each agent, idle ones too.
-3. Update workshop to the code with the new names.
-4. Run `systemctl --user stop workshop-sample.timer`. The update starts that timer, and `workshop schedule` leaves it alone.
-5. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
-6. Run it with `--apply`. After a cut-off, run it again.
-7. Change your config by that list. Then run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
+Do this once on each machine, in the checkout that `workshop` is installed from:
+
+1. Settle the merge offer of each second AI review. The move changes the time on its report, so workshop would refuse the offer.
+2. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`.
+3. Run `systemctl --user is-active workshop-tick.service` until it says `inactive`. Close the board, the Principal and each agent, idle ones too.
+4. Get the new script without the new code: `git fetch origin main`, `mkdir -p ~/.cache/new-names` and `git archive origin/main scripts | tar -x -C ~/.cache/new-names`.
+5. Run `python3 ~/.cache/new-names/scripts/move_state.py | grep "^Change by hand"`. Make each change it lists.
+6. The script reads no plain text. Look for old step names in each `workflow.md` and prompt of your own.
+7. Run step 5 again. It prints nothing once the config is right.
+8. Run `workshop update`. If it says `Went back to`, the old code is still there. Fix what it names and run it again.
+9. Run `systemctl --user stop workshop-sample.timer` again, as the update starts that timer.
+10. Run `python3 scripts/move_state.py`. Go on only if it prints neither `Stop these` nor `Change by hand`.
+11. Run `python3 scripts/move_state.py --apply`. After a cut-off, run it again.
+12. Run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
 
 ## Undoing a move
 
 `scripts/move_state.py --undo <backup>` puts the backup of the last move back. `<backup>` is the path that the move printed. With no `--apply` it prints each file and changes nothing.
 
-1. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`. Close the board, the Lead and each agent, idle ones too.
+1. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`. Close the board, the Principal and each agent, idle ones too.
 2. Run the script with `--undo <backup>`. It lists what it would put back, save and remove.
 3. Run it again with `--apply` added. After a cut-off, run the same command again.
 4. Put the old code and the old config back by hand. Do it before workshop starts.
@@ -118,7 +125,7 @@ A `rejected` event keeps its name. The script lists the other state files that h
 
 ## Send-backs in a move
 
-A `sent_back` event becomes `sent_to`. Its old `by` goes to `sender`. That is a step, a gate, `self-review` under its new name or `note`. The new `by` says how it was sent:
+A `sent_back` event becomes `sent_to`. Its old `by` goes to `sender`. That is a step, a gate, `your-review` under its new name or `note`. The new `by` says how it was sent:
 
 | `by` | The old line |
 |---|---|
@@ -145,11 +152,11 @@ The old files go in `before-move-<time>` in the state folder, at the paths they 
 | `merged` | Its PR merged to a branch that is no environment. A fix takes this too. A review or reply does where it sent nothing |
 | `released` | Its PR merged and reached prod |
 | `dropped` | You or workshop dropped it before a merge, or its PR closed without one |
-| `reviewed` | Its review or replies went out. A second check ends with its verdict. An independent review ends when it asks for changes, or once you settle its merge offer |
+| `reviewed` | Its review or replies went out. A second check ends with its verdict. A second AI review ends when it asks for changes, or once you settle its merge offer |
 | `swept` | A sweep ended |
-| `analysed` | A report went on the ticket, or a talk about the ticket ended |
+| `analysed` | A report went on the work item, or a talk about the work item ended |
 
-The first outcome stands. A posted review stays `reviewed` once its PR merges. Workshop clears it only where a PR merged with a fault its independent review found. That review then waits for you.
+The first outcome stands. A posted review stays `reviewed` once its PR merges. Workshop clears it only where a PR merged with a fault its second AI review found. That review then waits for you.
 
 These have not ended, so the field is empty:
 
@@ -158,7 +165,7 @@ These have not ended, so the field is empty:
 - A fix whose checks passed, while its PR is open
 - A review or reply with nothing sent, until its PR closes or merges
 - A review with a new draft for you, where you posted the round before it while this one worked
-- An independent review that waits for you
+- A second AI review that waits for you
 - A run whose checks you dropped after the merge, until workshop next follows its PR
 
 `Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`.
@@ -189,7 +196,7 @@ Workshop fills an empty or missing `outcome` of an ended run from its older fiel
 | `report` | What an agent wrote is missing or can't be used |
 | `unknown` | Nothing gave a code |
 
-A stopped run always has a code. A run that goes on with no hold has none. The events `parked`, `waiting`, `held` and `files_held` hold the code of the stop or hold they log. The `held` event has an empty code once a limit lifts. `workshop hold` logs no event.
+A stopped run always has a code. A run that goes on with no hold has none. The events `held` and `files_held` hold the code of the stop or hold they log. The `held` event has an empty code once a limit lifts. `workshop hold` logs no event.
 
 ## What reads the reason code
 
@@ -197,21 +204,21 @@ The figures of `workshop stats` read the code of a stop first. They read its tex
 
 Not every `rounds` stop means work went back as often as it may. Three pushes that settle nothing are one such stop. Too many bad diffs for protected files are another.
 
-`round_cap` in the `parked` event is true for a real round cap. Workshop sets it from the full text. A denied command hides that text in the event. An event with no `round_cap` goes by its code and text.
+`round_cap` in the event of a stop is true for a real round cap. Workshop sets it from the full text. A denied command hides that text in the event. An event with no `round_cap` goes by its code and text.
 
-The retry rules, [the lead agent](lead-agent.md) and the cards read the code first:
+The retry rules, [the Operator](lead-agent.md) and the cards read the code first:
 
 - A retry rule clears a stop only where the code and the text both match.
-- The lead agent leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](lead-agent.md#the-review-cap).
+- The Operator leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](lead-agent.md#the-review-cap).
 - It also leaves you any stop that holds a phrase in `PERSON`, whatever its code.
 - The card of a review at a real round cap offers the rethink.
 - For a held run, the card goes by `code_before_hold`.
 
 The code also helps set the [kind of a stop](commands.md#answering-a-stop), and so the commands it takes. A run that waits with the code `budget` or `broken` counts as a failure.
 
-`on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The lead agent then reads a denied question and a round cap from the text too.
+`on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The Operator then reads a denied question and a round cap from the text too.
 
-A stop with the code `unknown` waits for you. The lead agent takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
+A stop with the code `unknown` waits for you. The Operator takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
 
 `workshop hold` gives a run the code `on-hold`. `code_before_hold` keeps the code of the stop, or of a newer stop during the hold. `workshop hold off` puts that code back. A run that a note stopped has no other code, so it stays `on-hold` until it goes on.
 

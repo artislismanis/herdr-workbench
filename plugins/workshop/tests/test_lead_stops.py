@@ -11,9 +11,9 @@ from workshop.tools import lead_brief  # noqa: E402
 
 class LeadTab(unittest.TestCase):
     def test_a_stop_the_lead_can_clear_is_not_handed_to_the_person(self):
-        for tickets in ("", "[ai]"):
-            with self.subTest(tickets=tickets):
-                job = section(lead_brief(tickets), "Drive delivery", "##").lower()
+        for work_items in ("", "[ai]"):
+            with self.subTest(work_items=work_items):
+                job = section(lead_brief(work_items), "Drive delivery", "##").lower()
                 self.assertTrue(job)
                 self.assertNotIn("for any other block", job)
 

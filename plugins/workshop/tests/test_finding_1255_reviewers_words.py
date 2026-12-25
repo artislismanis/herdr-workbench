@@ -13,11 +13,11 @@ class ReviewersWords(base.Old):
         self.start().review(base.finding("", body=f"{SAID}\n\nBreaks: none"))
         self.assertEqual((self.kind(), self.by()), ("blocking", [{"touched": ["F1"]}]))
 
-    def test_the_ticket_still_holds_it(self):
+    def test_the_work_item_still_holds_it(self):
         self.start().raised(base.finding(body=f"{SAID}\n\nBreaks: none\nTest: {base.TEST}\nFiles: {base.PATH}"))
         self.both()
-        (ticket,) = self.held()
-        self.assertIn(SAID, ticket.read_text(encoding="utf-8"))
+        (work_item,) = self.held()
+        self.assertIn(SAID, work_item.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

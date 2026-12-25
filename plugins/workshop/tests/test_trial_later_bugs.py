@@ -59,7 +59,7 @@ class LaterBugs(unittest.TestCase):
         self.assertEqual((row["second_checks"], row["second_check_bugs"]), (1, 1))
 
     def test_a_run_that_left_the_trial_counts_for_neither_arm(self):
-        leaving = ev("trial_left", step="ai-review", reason="the ticket is high risk")
+        leaving = ev("trial_left", step="ai-review", reason="the work item is high risk")
         for arm in ("trial", "main"):
             with self.subTest(arm=arm):
                 log = [*built(arm, "1", PR)[:3], leaving, *built(arm, "1", PR)[3:], step("ci", verdict="FAILED"), ev("independent_verdict", "rev-7", 11, blocking=["F1"], head="a")]

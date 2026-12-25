@@ -109,6 +109,47 @@ class Swaps(Repo):
         self.assertEqual([line for line in out.splitlines() if line.startswith("left")],
                          [f"left as it is: a.py:{n}: `status` in an unpacking or a `lambda`, so edit it by hand" for n in (1, 2, 3)])
 
+    def swapped(self, table, name, text):
+        root = self.repo({name: text})
+        self.assertEqual(self.run_script(root, self.table(table))[0], 0)
+        return self.read(root)
+
+    def test_each_entry_that_goes_by_its_place_swaps_there_alone(self):
+        state = '[attrs]\nstatus = { to = "stands" }\n[beside]\ndone = "finished"\n'
+        for table, old, new in (
+            ('[code]\n\'e["type"] == "held"\' = \'e["type"] == "limit"\'\n', 'e["type"]  == "held"\nx = "held"\n', 'e["type"] == "limit"\nx = "held"\n'),
+            (state, 'run.status = "done"\nrun.step = "done"\n', 'run.stands = "finished"\nrun.step = "done"\n'),
+            (state + '[calls]\nnames = ["make"]\n', 'make("1", "done", why="done")\nmake(["done"])\nother("done")\n', 'make("1", "finished", why="done")\nmake(["done"])\nother("done")\n'),
+            ('[code]\n\'status="done"\' = \'stands="finished"\'\n', 'def f(a, status="done"):\n    return status, a.status\ndef g(status):\n    return status\n', 'def f(a, stands="finished"):\n    return stands, a.status\ndef g(status):\n    return status\n'),
+            ('[tests]\nticket = "work_item"\n', 'def test_a_ticket_ends(): pass\nx = "test_a_ticket_ends"\ndef a_ticket(): pass\n', 'def test_a_work_item_ends(): pass\nx = "test_a_work_item_ends"\ndef a_ticket(): pass\n'),
+        ):
+            with self.subTest(old):
+                self.assertEqual(self.swapped(table, "a.py", old), {"a.py": new})
+
+    def test_the_name_of_a_module_is_no_name_of_a_test(self):
+        root = self.repo({"test_ticket.py": "", "a.py": 'import test_ticket\nx = "test_ticket"\n'})
+        before = self.read(root)
+        self.run_script(root, self.table('[tests]\nticket = "work_item"\n'))
+        self.assertEqual(self.read(root), before)
+
+    def test_a_prose_word_leaves_code_and_kept_phrases_and_follows_a_link(self):
+        table = '[prose]\nticket = "work item"\n[keep]\nphrases = ["first ticket"]\n'
+        old = "A ticket, `ticket`, a/ticket, {ticket} and the first ticket. [It](#a-ticket-here)\n"
+        self.assertEqual(self.swapped(table, "a.md", old), {"a.md": old.replace("A ticket", "A work item").replace("a-ticket-here", "a-work-item-here")})
+        self.assertEqual(self.swapped(table, "a.json", old), {"a.json": old})
+
+    def test_a_word_of_once_swaps_while_the_old_phrase_is_there_and_never_again(self):
+        table = self.table('[words]\n"team lead" = "Lead"\n[once]\nwhile = "team lead"\nwords = { "Lead" = "Principal" }\n')
+        root = self.repo({"a.md": "The Lead asks a team lead.\n", "b.py": 'who = "Lead"\n'})
+        self.run_script(root, table)
+        after = {"a.md": "The Principal asks a Lead.\n", "b.py": 'who = "Principal"\n'}
+        self.assertEqual({name: (root / name).read_text() for name in after}, after)
+        self.run_script(root, table)
+        self.assertEqual({name: (root / name).read_text() for name in after}, after)
+
+    def test_a_folder_is_renamed_with_what_it_holds(self):
+        self.assertEqual(self.swapped('[folders]\nimplement = "build"\n', "a/implement/implement.md", "x\n"), {"a/build/implement.md": "x\n"})
+
     def test_a_bracket_in_the_text_of_an_f_string_opens_and_closes_nothing(self):
         table = self.table('[kwargs]\nstatus = { to = "state", values = ["done"] }\n')
         kept = 'x = f"({n}"\na, status = "done", 1\n'

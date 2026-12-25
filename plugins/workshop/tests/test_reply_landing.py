@@ -65,9 +65,9 @@ class Replied(test_land.Lands):
         self.at_head(head)
         self.tools.behind = 1
         if early:
-            run.status, run.began_level = "running", True
+            run.stands, run.began_level = "working", True
             self.engine._push_reply(run, Path(run.worktree))
-            run.status = "done"
+            run.stands = "finished"
             self.engine.save(run)
         else:
             self.engine.send_replies(run)
@@ -76,7 +76,7 @@ class Replied(test_land.Lands):
 
     def report(self, text):
         (run,) = independent(self)
-        (self.engine.store.files(run) / "independent-review.md").write_text(text, encoding="utf-8")
+        (self.engine.store.files(run) / "second-ai-review.md").write_text(text, encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
 
@@ -85,7 +85,7 @@ class Replied(test_land.Lands):
         return found["kind"], found["why"]
 
     def started(self):
-        return len(self.kinds("independent_review"))
+        return len(self.kinds("second_ai_review"))
 
 
 class ReplyLanding(Replied):
@@ -117,7 +117,7 @@ class ReplyLanding(Replied):
         self.push_by_reply()
         review_tick(self)
         self.report(BLOCKED)
-        self.assertEqual((self.tick(), self.saved()), ([], ("leave", "an independent review of this commit asks for changes")))
+        self.assertEqual((self.tick(), self.saved()), ([], ("leave", "a second AI review of this commit asks for changes")))
 
     def test_a_thread_or_asked_changes_at_the_first_tick_only_delay_the_review(self):
         for why, spoil, clear in (
@@ -193,7 +193,7 @@ class ReplyLanding(Replied):
         review_tick(self)
         review_tick(self)
         (review,) = independent(self)
-        self.assertEqual((review.status, review.offered, review.read_head, self.started()), ("running", False, "b3", 2))
+        self.assertEqual((review.stands, review.offered, review.read_head, self.started()), ("working", False, "b3", 2))
         self.assertEqual([name for name in ("ask.md", MERGES, MERGE_HEADS) if (self.engine.store.files(review) / name).exists()], [])
         self.report(CLEAN)
         self.assertEqual(self.tick(), [(URL, "b3")])
@@ -211,11 +211,11 @@ class ReplyLanding(Replied):
     def test_a_writer_that_ends_the_review_and_pushes_nothing_leaves_the_head_due(self):
         self.push_by_reply()
         review_tick(self)
-        fixer = self.other("ci-9", status="running", fixing=True)
+        fixer = self.other("ci-9", stands="working", fixing=True)
         self.engine._end_review("repo", URL)
         review_tick(self)
         self.assertEqual(self.started(), 1)  # not while the fix is at work
-        fixer.status, fixer.landed = "done", "green"
+        fixer.stands, fixer.landed = "finished", "green"
         self.engine.save(fixer)
         review_tick(self)
         self.assertEqual(self.started(), 2)
@@ -268,10 +268,10 @@ class ReplyLanding(Replied):
         self.report(CLEAN)
         self.push_by_reply()
         review_tick(self)
-        fixer = self.other("ci-9", status="running", fixing=True, wants_review=False)
+        fixer = self.other("ci-9", stands="working", fixing=True, wants_review=False)
         self.engine._end_review("repo", URL)
         self.push_from_elsewhere("p3")
-        fixer.status, fixer.landed = "done", "green"
+        fixer.stands, fixer.landed = "finished", "green"
         self.engine.save(fixer)
         review_tick(self)
         self.assertEqual((self.started(), self.tick(), self.saved()), (2, [], ("leave", SOMEONE)))
@@ -282,7 +282,7 @@ class ReplyLanding(Replied):
         prompted = len(self.tools.prompts)
         review_tick(self)
         (review,) = independent(self)
-        self.assertEqual((review.status, len(self.tools.prompts)), ("parked", prompted))
+        self.assertEqual((review.stands, len(self.tools.prompts)), ("stop", prompted))
         self.push_from_elsewhere("p3")
         review_tick(self)
         self.assertEqual((self.started(), self.tick(), self.saved()), (1, [], ("leave", SOMEONE)))
@@ -312,7 +312,7 @@ class ReplyLanding(Replied):
 
     def test_no_review_starts_where_the_tick_could_not_merge_after_it(self):
         def unsent():
-            self.other("reply-11", status="done", replying=True)
+            self.other("reply-11", stands="finished", replying=True)
 
         for why, spoil, how in (
             ("landing is off", lambda: None, {"act": ()}),
@@ -367,11 +367,11 @@ class Rules(Replied):
     def test_no_merge_without_the_delivery_push_or_a_review_of_the_whole_pr(self):
         rng, heads = random.Random(1197), self.HEADS
         others = [
-            self.other("reply-9", status="done", replying=True, replied=True),
-            self.other("ci-9", status="done", fixing=True, landed="green"),
-            self.other("conflict-9", status="done", fixing=True, resolving=True, landed="green"),
+            self.other("reply-9", stands="finished", replying=True, replied=True),
+            self.other("ci-9", stands="finished", fixing=True, landed="green"),
+            self.other("conflict-9", stands="finished", fixing=True, resolving=True, landed="green"),
         ]
-        offer = self.other("rev-9", status="waiting", independent=True, offered=True)
+        offer = self.other("rev-9", stands="wait", independent=True, offered=True)
         (self.engine.store.files(offer) / MERGES).write_text(f"{URL}\n", encoding="utf-8")
         log = self.engine.store.root / "events.jsonl"
         before, outcomes = log.read_bytes(), Counter()
@@ -393,7 +393,7 @@ class Rules(Replied):
                     said[at] = rng.choice(("PASS", "CHANGES_NEEDED"))
                     self.verdict(said[at], at)
                 elif kind == "by hand":
-                    self.engine.store.note("repo", "DE-1", "passed", step="ai-review", note="")
+                    self.engine.store.note("repo", "DE-1", "overridden", step="ai-review", note="")
                 else:
                     fields = {"commit": at} | ({"issue": "ci", "undo": []} if kind == "fix" else {})
                     self.engine.store.note("repo", "ci-9" if kind == "fix" else "reply-9", "pushed", **fields)
@@ -412,7 +412,7 @@ class Rules(Replied):
             starts, ends = Counter(), Counter()
 
             def running():
-                return any(r.status == "running" for r in independent(self))
+                return any(r.stands == "working" for r in independent(self))
 
             def end():
                 if running():

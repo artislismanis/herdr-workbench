@@ -17,15 +17,15 @@ BRIEF = Path(__file__).resolve().parents[1] / "lead-chat.md"
 
 class Holds(unittest.TestCase):
     def test_the_brief_holds_the_lessons_on_holds_labels_and_load(self):
-        for tickets in ("", "[ai]"):
-            job = section(lead_brief(tickets), "Drive delivery", "##")
-            for wanted in ('`workshop pass <repo>/<key> "<note>"` ends a wait on shared files', "First compare the `FILES:` lines in the `tasks.md` of each run", "Lift the hold where the overlap is small", "Leave it where the runs share most files", "standing go to unblock runs covers this", "Before any start or `prepare`, check for a size and a risk label", "Add any that is missing", "agents outside workshop", "An AI rating is fine", "under about three quarters of the cores", "Hold back once load passes the core count", "As a PR opens, check for a clash with `main`", "run `workshop fix-conflict <url>` once that run has finished", 'Send a stopped review back with `workshop send-to <repo>/<key> implement "<note>"`', "A plain `retry` reruns the review", "end its turn and leave a shell running. After 10 minutes, that build is stuck", "Read its pane and act"):
-                with self.subTest(tickets=tickets, wanted=wanted):
+        for work_items in ("", "[ai]"):
+            job = section(lead_brief(work_items), "Drive delivery", "##")
+            for wanted in ('`workshop override <repo>/<key> "<note>"` ends a wait on shared files', "First compare the `FILES:` lines in the `tasks.md` of each run", "Lift the hold where the overlap is small", "Leave it where the runs share most files", "standing go to unblock runs covers this", "Before any start or `prepare`, check for a size and a risk label", "Add any that is missing", "agents outside workshop", "An AI rating is fine", "under about three quarters of the cores", "Hold back once load passes the core count", "As a PR opens, check for a clash with `main`", "run `workshop fix-conflict <url>` once that run has finished", 'Send a stopped review back with `workshop send-to <repo>/<key> build "<note>"`', "A plain `retry` reruns the review", "end its turn and leave a shell running. After 10 minutes, that build is stuck", "Read its pane and act"):
+                with self.subTest(work_items=work_items, wanted=wanted):
                     self.assertIn(wanted, job)
 
     def test_the_skill_says_how_each_hold_ends(self):
         holds = section(SKILL.read_text(), "Holds and how each ends", "##")
-        for wanted in ("shared files ends by itself once the other PR opens or merges", "To end it sooner, use `pass`. To end the run, use `drop`", "A gate ends with `approve`, or with a change: `workshop send-to", "On a failure, `send-to` takes an earlier or a later step", "usage hold shows as `held` on a run. It ends by itself with no command", "`workshop merge-after <repo>/<key>` with no order", "skipped for shared files or `max_open_prs` starts by itself once clear", "`drop`, `answer` and `retry` need a stopped or held run", "`answer` and `retry` refuse a run held for shared files or usage", "At a round cap, `rethink` works too", "Where someone else pushed, `retry` goes on from the PR's head"):
+        for wanted in ("shared files ends by itself once the other PR opens or merges", "To end it sooner, use `override`. To end the run, use `drop`", "A gate ends with `approve`, or with a change: `workshop send-to", "On a failure, `send-to` takes an earlier or a later step", "usage hold shows as `held` on a run. It ends by itself with no command", "`workshop merge-after <repo>/<key>` with no order", "skipped for shared files or `max_open_prs` starts by itself once clear", "`drop`, `answer` and `retry` need a stopped or held run", "`answer` and `retry` refuse a run held for shared files or usage", "At a round cap, `rethink` works too", "Where someone else pushed, `retry` goes on from the PR's head"):
             with self.subTest(wanted=wanted):
                 self.assertIn(wanted, holds)
 

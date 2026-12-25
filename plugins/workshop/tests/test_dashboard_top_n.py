@@ -19,7 +19,7 @@ def keeps_top(query, n):
 
 
 class TopN(unittest.TestCase):
-    def test_ticket_table_keeps_the_top_20_and_drops_model(self):
+    def test_work_item_table_keeps_the_top_20_and_drops_model(self):
         qs = queries(7)
         self.assertTrue(any(keeps_top(q, 20) for q in qs), qs)
         for q in qs:
@@ -29,8 +29,8 @@ class TopN(unittest.TestCase):
         for q in queries(8):
             self.assertTrue(keeps_top(q, 10), q)
 
-    def test_doc_does_not_list_model_for_the_ticket_table(self):
-        line = next(x for x in DOC.read_text(encoding="utf-8").splitlines() if "Spend by ticket and step" in x)
+    def test_doc_does_not_list_model_for_the_work_item_table(self):
+        line = next(x for x in DOC.read_text(encoding="utf-8").splitlines() if "Spend by work item and step" in x)
         self.assertNotIn("model", line)
 
 
@@ -42,6 +42,6 @@ class SeriesCap(unittest.TestCase):
                 if "sum by" in expr and t["datasource"]["type"] == "loki":
                     self.assertIn("topk(", expr, (panel["id"], expr))
 
-    def test_ticket_table_caps_tickets_before_it_splits_by_step(self):
+    def test_work_item_table_caps_work_items_before_it_splits_by_step(self):
         expr = queries(7)[0]
         self.assertRegex(expr, r"and on \(ticket\) topk\(20, sum by \(ticket\)")

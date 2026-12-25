@@ -44,7 +44,7 @@ class StackUndo(Case):
             self.git("update-ref", f"refs/remotes/origin/{branch}", branch)
         run = self.start()
         run.repo_path = run.worktree = str(self.repo)
-        run.base, step = "below", {"id": "implement"}
+        run.base, step = "below", {"id": "build"}
         with mock.patch.object(self.engine, "tools", Tools()), mock.patch.object(self.engine, "_root_base", return_value="main"):
             run.rules_from = diff_rules.begin(self.engine, run, step)
             (self.repo / "m/new.sql").unlink()

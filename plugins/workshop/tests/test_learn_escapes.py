@@ -46,7 +46,7 @@ class Counting(unittest.TestCase):
         self.assertEqual(self.corrections, {})
         self.assertIn(f"{PRS[1]} was followed by the fix {FIX}.", new)
 
-    def test_two_prs_of_one_restarted_ticket_count_as_two(self):
+    def test_two_prs_of_one_restarted_work_item_count_as_two(self):
         a_run(self.store, self.root, "11", pr=PRS[2], files=[("ai-review.md", "Wrong.\n\nVERDICT: CHANGES_NEEDED\n", NOW - DAY)])
         self.reverted("11", 1, "c1")
         log(self.store, "11", "followed_up", NOW - DAY, pr=PRS[2], fix=FIX)
@@ -92,11 +92,11 @@ class Proposing(unittest.TestCase):
     def test_two_reverts_that_share_two_files_are_asked_as_one_guard(self):
         self.reverts("21", "22")
         run = self.swept(self.guard("a.py"), self.guard("b.py"))
-        self.assertEqual(run.reason, "1 of 1: Create a ticket: Guard a.py?")
+        self.assertEqual(run.reason, "1 of 1: Create a work item: Guard a.py?")
         self.assertEqual(self.refused(), ["another proposal here is for the same PRs"])
-        self.ticket.create.assert_not_called()
+        self.work_item.create.assert_not_called()
         self.engine.approve(run)
-        self.ticket.create.assert_called_once()
+        self.work_item.create.assert_called_once()
 
     def test_one_revert_alone_is_not_asked(self):
         self.reverts("21")

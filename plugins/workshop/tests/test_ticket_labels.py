@@ -1,4 +1,4 @@
-"""No work starts on a ticket without one size label and one risk label."""
+"""No work starts on a work item without one size label and one risk label."""
 
 import isolation  # noqa: F401
 import tempfile
@@ -34,7 +34,7 @@ class Held(unittest.TestCase):
         self.assertIn("no single risk label", skipped["r/7"])
         self.github["claim"].assert_called_once_with("8")
 
-    def test_a_tick_reads_no_issue_of_a_held_ticket(self):
+    def test_a_tick_reads_no_issue_of_a_held_work_item(self):
         self.repo = {"path": str(self.root), "sources": [{"provider": "github"}]}
         self.cfg["repos"]["r"] = self.repo
         issue = {"createdAt": "2026-01-01T00:00:00Z", "author": {"__typename": "User", "login": "me"}, "lastEditedAt": None, "editor": None} | {part: {"nodes": []} for part in ("comments", "timelineItems", "blockedBy")}
@@ -48,7 +48,7 @@ class Held(unittest.TestCase):
         self.assertEqual([call.args[0] for call in read.call_args_list], ["user"])
         self.assertEqual((runs, skipped), ({}, {"r/gh:7": "gh:7 needs one size label and one risk label, and has no single risk label."}))
 
-    def test_a_tick_reads_no_labels_of_a_held_jira_ticket(self):
+    def test_a_tick_reads_no_labels_of_a_held_jira_work_item(self):
         self.repo = {"path": str(self.root), "source": "jira", "needs_labels": True}
         self.cfg["repos"]["r"] = self.repo
         self.cfg["jira"] = {"base_url": "https://x", "email": "e", "token": "t"}
@@ -117,7 +117,7 @@ class Filed(unittest.TestCase):
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["risk-low", "size-s"])
 
-    def test_a_follow_up_from_prepare_is_judged_by_the_source_of_its_ticket(self):
+    def test_a_follow_up_from_prepare_is_judged_by_the_source_of_its_work_item(self):
         repo = {"sources": [{"provider": "github"}, {"provider": "jira"}]}
         with tempfile.TemporaryDirectory() as folder, mock.patch("workshop.launch.make_source") as made:
             made.return_value.hand_on_new.return_value = "jira:DE-2"
@@ -127,10 +127,10 @@ class Filed(unittest.TestCase):
             run = Run("r", "prep-jira:DE-1", folder, "main", {"steps": []}, preparing=True)
             self.assertEqual(launch.follow_up(engine, {"repos": {"r": repo}}, run, str(note)), "jira:DE-2")
 
-    def test_a_sweep_ticket_has_both_labels(self):
-        tickets = mock.Mock()
-        SweepSource(tickets, "docs", []).create("Title", "Body", "M", "high")
-        self.assertEqual(tickets.create.call_args.kwargs["labels"], ["size-m", "risk-high"])
+    def test_a_sweep_work_item_has_both_labels(self):
+        work_items = mock.Mock()
+        SweepSource(work_items, "docs", []).create("Title", "Body", "M", "high")
+        self.assertEqual(work_items.create.call_args.kwargs["labels"], ["size-m", "risk-high"])
 
     def test_a_filed_draft_passes_both_labels(self):
         draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M", "risk": "high"}
@@ -147,7 +147,7 @@ class Filed(unittest.TestCase):
         self.assertIn("no size or no risk", said)
         made.return_value.hand_on_new.assert_not_called()
 
-    def test_two_labels_of_one_kind_hold_a_ticket(self):
+    def test_two_labels_of_one_kind_hold_a_work_item(self):
         self.assertIn("no single size label", PrepareSource(mock.Mock(), {}).unrated(["size-s", "size-m", "risk-low"]))
 
     def test_a_follow_up_with_no_risk_files_nothing(self):

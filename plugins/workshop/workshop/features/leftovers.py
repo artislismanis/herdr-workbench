@@ -1,4 +1,4 @@
-"""Once an hour, ends each stopped run whose ticket is closed, and clears its worktree and the test copies of agents that have ended. leftovers.md has the rules."""
+"""Once an hour, ends each stopped run whose work item is closed, and clears its worktree and the test copies of agents that have ended. leftovers.md has the rules."""
 
 import json
 import os
@@ -72,7 +72,7 @@ def copy_command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: C
 
 
 def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
-    """The look, outside the lock as it reads tickets. It clears the test copies, and returns the runs whose ticket is closed. Only a run or a copy that still has its folder costs a read."""
+    """The look, outside the lock as it reads work items. It clears the test copies, and returns the runs whose work item is closed. Only a run or a copy that still has its folder costs a read."""
     if not cfg.get("repos") or engine.clock() - engine.store.read(STATE).get("looked", 0) < EVERY:
         return {}
     looked = engine.clock()
@@ -81,7 +81,7 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
     asked: dict[tuple[str, str], bool | None] = {}
 
     def closed(repo: str, key: str) -> bool | None:
-        """None where the ticket can't be read."""
+        """None where the work item can't be read."""
         if (repo, key) not in asked:
             try:
                 run = runs.get((repo, key))
@@ -91,7 +91,7 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
                 engine.store.note(repo, key, "check_failed", reason=f"leftovers: {failed}")
         return asked[repo, key]
 
-    over = [[run.repo, run.key] for run in runs.values() if run.status != "running" and run.worktree and Path(run.worktree).is_dir() and closed(run.repo, run.key)]
+    over = [[run.repo, run.key] for run in runs.values() if run.stands != "working" and run.worktree and Path(run.worktree).is_dir() and closed(run.repo, run.key)]
     stays = {}
     for copy in sorted(folder().glob("*")):
         try:
@@ -124,7 +124,7 @@ def _read_note(copy: Path) -> dict[str, str]:
     except (OSError, ValueError) as bad:
         raise ToolError(f"the file beside it can't be read: {bad}") from bad
     if not isinstance(note, dict) or not all(isinstance(note.get(name), str) and note[name] for name in NOTE) or not re.fullmatch(ID, note["session"]) or note["ticket"].startswith("-"):
-        raise ToolError("the file beside it doesn't say which agent, session, repo and ticket it is for")
+        raise ToolError("the file beside it doesn't say which agent, session, repo and work item it is for")
     return note
 
 
@@ -150,18 +150,18 @@ def _check_files(copy: Path) -> None:
 
 
 def _clear(engine: Engine, cfg: dict[str, Any], copy: Path, runs: dict[tuple[str, str], Run], closed: Callable[[str, str], bool | None]) -> None:
-    """Removes a test copy whose agent and ticket are done. Raises with why it stays."""
+    """Removes a test copy whose agent and work item are done. Raises with why it stays."""
     note = _read_note(copy)
     repo, key = note["repo"], note["ticket"]
     if repo not in cfg["repos"] or copy.is_symlink() or not (copy / ".git").is_file() or _git_folder(copy) != _git_folder(main := Path(cfg["repos"][repo]["path"]).expanduser()):
         raise ToolError("it isn't a worktree of the repo that the file beside it names")
-    ticket = runs.get((repo, key))
-    if not (ticket and (ticket.merged_by or ticket.landed == "merged")) and not (over := closed(repo, key)):
+    work_item = runs.get((repo, key))
+    if not (work_item and (work_item.merged_by or work_item.landed == "merged")) and not (over := closed(repo, key)):
         raise ToolError(f"{repo}/{key} {'is still open' if over is False else 'could not be read'}")
     ended = maker_ended(note["session"], COMMAND, f"{MADE} {copy}")
     if not ended:
         raise ToolError(f"workshop can't tell whether {note['agent']} has ended" if ended is None else f"{note['agent']} is still at work")
-    url, tools = ticket.pr if ticket else "", engine.tools
+    url, tools = work_item.pr if work_item else "", engine.tools
     if held := tools.processes_in(copy):
         raise ToolError(f"a process still runs in it: {held[0]}")
     if why := tools.submodule_repo(copy):
@@ -188,7 +188,7 @@ COMMANDS = {COMMAND: Command(USAGE, 3, copy_command, reads=True)}
 EVENTS = {
     "copy_removed": Event(
         "2026-12-23",
-        "A test copy was removed, as its agent had ended and its ticket was merged or closed.",
+        "A test copy was removed, as its agent had ended and its work item was merged or closed.",
         {"path": Field("the folder that went"), "agent": Field("the name its agent gave")},
     )
 }

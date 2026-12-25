@@ -9,10 +9,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import causes, features, hidden, ticket_copy, where, workstreams
+from . import causes, features, hidden, work_item_copy, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, TICKET_CLOSED, at_rework_gate, outside_plan, pr_text, spoken, template_headings, gate_code, route_code
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, WORK_ITEM_CLOSED, at_rework_gate, outside_plan, pr_text, spoken, template_headings, gate_code, route_code
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -40,7 +40,7 @@ from .tools import CommitRefused, Shadowed, Tools, slug
 
 REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
 
-# Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
+# Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and stop.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests, Together):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", never_holds_for: Callable[[Run], list[str]] = lambda run: [], risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2, needs_labels_for: Callable[[Run], bool] = lambda run: False, off_list_for: Callable[[Run, list[str]], str] = lambda run, keys: "workshop has no list of what it may queue") -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
@@ -48,14 +48,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.verdicts: dict[str, dict[str, str]] = {}  # what this tick makes of each PR it looked at, by PR URL
         self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
         store.clean = self._cleaned  # the one way out for the event log
-        self.off_list_for = off_list_for  # why `without_me.queue` leaves out one of these tickets, or nothing
-        self.risk_for = risk_for  # the highest risk the run's ticket is labelled with now, or none
-        self.needs_labels_for = needs_labels_for  # whether a ticket filed beside the run's own must have a size and a risk label
+        self.off_list_for = off_list_for  # why `without_me.queue` leaves out one of these work items, or nothing
+        self.risk_for = risk_for  # the highest risk the run's work item is labelled with now, or none
+        self.needs_labels_for = needs_labels_for  # whether a work item filed beside the run's own must have a size and a risk label
         self.auto_approve_for = auto_approve_for  # the sources your own config.toml switches on for the run's repo
-        self.publishers = publishers or {}  # where an approved analysis report can go besides its ticket, by name
+        self.publishers = publishers or {}  # where an approved analysis report can go besides its work item, by name
         self.keeps_adrs = keeps_adrs  # the repo's `decisions` key: a glossary and ADRs, not workflow.md's standing decisions
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
-        self.quarantine_after = quarantine_after  # failed runs in a row before a ticket is quarantined, 0 for never
+        self.quarantine_after = quarantine_after  # failed runs in a row before a work item is quarantined, 0 for never
         self.budget_stops = budget_stops  # false when the budget only warns
         self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
         self.overlap_waits_for = overlap_waits_for  # `merge` or `pr`: how long a run that shares a file with an earlier one waits after tasks
@@ -72,7 +72,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.via = ""  # `board` where a key there gave this command, set by the command line
-        self.comment = False  # the answer being acted on came as a ticket comment
+        self.comment = False  # the answer being acted on came as a work item comment
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 
     def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False, review_findings: str = "", tag_cell: str = "", check_of: str = "", commit: str = "", settings: dict[str, Any] | None = None, ladder: list[str] | None = None) -> Run:
@@ -80,7 +80,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
             raise Park("Set git user.name and user.email first: the agents and workshop commit with them.")
-        reason = "" if override else source.guard(key, below) if below else source.guard(key)  # type: ignore[call-arg]  # only ticket sources stack
+        reason = "" if override else source.guard(key, below) if below else source.guard(key)  # type: ignore[call-arg]  # only work item sources stack
         if reason:
             raise Park(f"{key}: {reason}")
         if restart and self.store.exists(repo, key):
@@ -111,7 +111,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_review(repo, pr)
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
-        read = ticket_copy.live(source, key) if old else None  # before anything changes, so a ticket that can't be read leaves the run as it was
+        read = work_item_copy.live(source, key) if old else None  # before anything changes, so a work item that can't be read leaves the run as it was
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr or check_of) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, review_findings=review_findings, check_of=check_of, start=commit, together=True, tag_cell=tag_cell, ladder=ladder or [])
         if old:
@@ -122,7 +122,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._cut_off_attempt(old, run)
                 run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
                 run.replan = True
-            run.brief_changed = old.brief_changed  # work sent back reads the brief again
+            run.work_item_changed = old.work_item_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
             if run.analysing:  # its cell has no risk, and its PR can still be open: features/second_check.md
@@ -144,9 +144,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         if read:
-            ticket_copy.save(self.store, run, read)
+            work_item_copy.save(self.store, run, read)
         else:
-            (self.store.files(run) / ticket_copy.FILE).unlink(missing_ok=True)  # left by a run whose state file someone removed
+            (self.store.files(run) / work_item_copy.FILE).unlink(missing_ok=True)  # left by a run whose state file someone removed
         self.save(run)
         carried = run.resolving and "merge" in self.acts
         if carried:
@@ -165,13 +165,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._forget_copies(run)
         if old:
             if run.replying:
-                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
+                self._keep_earlier(self.store.files(run) / "work-item.md")  # what people said last time, for the learn sweep
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
             if run.worktree:  # a new checkout gets its brief when it's made
-                self._write_brief(run)
+                self._write_work_item(run)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version, parts=parts)
         if override:
-            self._intervened(run, "override", "")
+            self._intervened(run, "over-cap", "")
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
             self._intervened(run, "restart", "")
         self._move(run, "working")
@@ -186,11 +186,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     @calling("step")
     def advance(self, run: Run) -> Run:
-        """Move a run as far as it can go now. Parked and finished runs stay put."""
+        """Move a run as far as it can go now. On hold and finished runs stay put."""
         self.github_meter()
         from .features import note as guidance  # here, as `workshop update` loads no feature file
 
-        while run.status == "running":
+        while run.stands == "working":
             if run.check_of and run.stopped_at:  # a check that stopped never carries on: features/second_check.md
                 return self._check_again(run)
             if run.queued_at or run.wake_at > self.clock() or run.github_until > self.clock() and github_held():
@@ -199,7 +199,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.github_until:
                 run.github_until = 0.0
                 run.hold_back("")
-                self.store.event(run, "held", reason="", reason_code="")
+                self.store.event(run, "limit", reason="", reason_code="")
             # A proof that stopped partway may have left the base's files, so they go back before anything reads them.
             if run.proof_laid and not run.phase.startswith("proof-") and run.worktree and Path(run.worktree).is_dir():
                 try:
@@ -227,16 +227,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.phase == "" and (self._held_for_prod(run, step) or self._held_for_files(run)):
                 self.save(run)
                 break
-            if run.phase == "" and run.open_checked != run.step and self._ticket_closed(run):
+            if run.phase == "" and run.open_checked != run.step and self._work_item_closed(run):
                 try:
-                    self._drop(run, TICKET_CLOSED, person=False)
+                    self._drop(run, WORK_ITEM_CLOSED, person=False)
                 except STOPS as stop:
                     self._stopped(run, step, f"{step['id']} failed: {stop}", code_of(stop))
                     self.save(run)
                 break
             if run.below and run.phase == "" and run.worktree and step["kind"] != "gate" and step["id"] != "restack":
                 self.restack(run)  # between steps nothing works in the checkout, so a stacked branch catches up
-                if run.status != "running":
+                if run.stands != "working":
                     break
                 step = run.current
             if step["id"] == "restack" and run.phase == "" and not (self.store.files(run) / "onto.md").exists():
@@ -296,22 +296,22 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._restart_under_way(run)
             if before[1] or run.phase:
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
-            if (run.step, run.phase) != before or run.status != "running":
+            if (run.step, run.phase) != before or run.stands != "working":
                 run.open_checked = -1  # a step that starts again asks again
             self.save(run)
             if (run.step, run.phase) == before or run.github_until:  # a wait set just now ends this pass
                 break
         return run
 
-    def _ticket_closed(self, run: Run) -> bool:
-        """Asked once as a step is about to start, so a closed ticket never gets a PR. A failed ask lets the run carry on."""
+    def _work_item_closed(self, run: Run) -> bool:
+        """Asked once as a step is about to start, so a closed work item never gets a PR. A failed ask lets the run carry on."""
         if run.on_a_pr or run.merged_by or run.sweeping:
             return False
         run.open_checked = run.step  # set first, so a failed ask is still one ask
         try:
             if not self.source_for(run).closed(run.key):
                 return False
-            return not (run.pr and self.tools.pr_state(run.pr)["state"] == "MERGED")  # a merged PR closes its own ticket, and that run has still to land
+            return not (run.pr and self.tools.pr_state(run.pr)["state"] == "MERGED")  # a merged PR closes its own work item, and that run has still to land
         except STOPS as failed:
             if isinstance(failed, Limited):
                 run.open_checked = -1  # or the step would go on after the wait without this check
@@ -341,23 +341,23 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             spent = 0 if run.landed else total(self.store.events(run))
             self.tools.mark(run.pane, "" if run.landed else f"{word} ${spent:.2f}" if spent else word)
         # An idle agent looks like it wants input, but workshop never reads what's typed there.
-        title = "answer on the board: a on Now" if run.status in ("waiting", "parked") and not run.your_turn else "self-review: talk here" if self.reviewable(run) else ""
+        title = "answer on the board: a on Now" if run.stands in ("wait", "stop") and not run.your_turn else "your-review: talk here" if self.reviewable(run) else ""
         for pane in (run.pane, run.step_pane):
             if pane:
                 self.tools.title(pane, title)
 
     def delivered(self, run: Run) -> bool:
-        return run.status == "done" and bool(run.pr) and not run.landed and not run.on_a_pr
+        return run.stands == "finished" and bool(run.pr) and not run.landed and not run.on_a_pr
 
     def holdable(self, run: Run) -> bool:
         """Stopped, or finished with its PR open and not merged."""
-        return run.status in ("parked", "waiting") or self.delivered(run) and not run.merged_by
+        return run.stands in ("stop", "wait") or self.delivered(run) and not run.merged_by
 
     def reviewable(self, run: Run) -> bool:
         return self.delivered(run) and not run.opened
 
     def review_ready(self, run: Run) -> bool:
-        return self.reviewable(run) or (run.on_a_pr and run.status == "done" and not run.landed)
+        return self.reviewable(run) or (run.on_a_pr and run.stands == "finished" and not run.landed)
 
     def _last_report(self, run: Run) -> Path:
         return self._report(run, [s for s in run.pipeline["steps"] if s["kind"] == "agent"][-1])
@@ -446,10 +446,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.on_a_pr:
             raise Park("This run works on a PR that exists, so it never opens one, whatever its pipeline says.", "broken")
         work = Path(run.worktree)
-        ticket, _ = self._ticket(run)
-        title, body = f"{ticket.key}: {ticket.title}", ""
+        work_item, _ = self._work_item(run)
+        title, body = f"{work_item.key}: {work_item.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
-            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run), self._gaps(run))
+            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, work_item.key, template_headings(work), self._built(run), self._gaps(run))
             if problem:
                 step = run.current
                 report = self._fail_step(run, step, problem)
@@ -458,16 +458,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         try:
             self._commit(run, work, title)
         except CommitRefused as refused:
-            if "implement" not in [s["id"] for s in run.pipeline["steps"]]:
+            if "build" not in [s["id"] for s in run.pipeline["steps"]]:
                 raise
             # A check in the repo's commit hooks is the builder's to fix, like a failed qa.
             step = run.current
             report = self._fail_step(run, step, str(refused))
-            self._follow(run, step, {"goto": "implement", "max": 2, "prompt": "fix-commit.md"}, "FAILED", f"See {report}.")
+            self._follow(run, step, {"goto": "build", "max": 2, "prompt": "fix-commit.md"}, "FAILED", f"See {report}.")
             return
         if run.below:  # the work is committed now, so the branch can move before its PR names a base
             self.restack(run)
-            if run.status != "running" or run.current["id"] == "restack":
+            if run.stands != "working" or run.current["id"] == "restack":
                 return
         if self.tools.ahead(work, run.base) == 0:
             raise Park("The agents changed nothing, so there is no PR to open.", "failed")
@@ -484,7 +484,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             protected_edit.list_files(self, run)
         else:
             reports = [self._report(run, s) for s in run.pipeline["steps"] if s.get("publish") == "pr"]
-            body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
+            body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {work_item.key}.")
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, second_check.with_notes(self, run, protected_edit.with_files(self, run, body)))
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
@@ -536,7 +536,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._finish_independent(run)
             return
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
-            run.status, run.turn_at = "done", self.clock()  # delivered before, so it goes back to waiting on its PR
+            run.stands, run.turn_at = "finished", self.clock()  # delivered before, so it goes back to waiting on its PR
             self.save(run)
             try:
                 if not run.on_a_pr:
@@ -546,7 +546,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self.store.event(run, "check_failed", reason=str(failed))
             return
         if run.merged_by and run.pipeline["steps"][-1]["id"].startswith("after-merge"):
-            run.status = "done"  # the next tick follows the PR on to prod, as before the checks
+            run.stands = "finished"  # the next tick follows the PR on to prod, as before the checks
             self.save(run)
             return
         if run.deployed:
@@ -556,12 +556,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             left_as = run.landed_as or next((s["label"] for s in reversed(run.pipeline["steps"][: run.step]) if "label" in s), "prepared")
             self.store.event(run, "prepared", **run.conclude(left_as))
             self.save(run)
-            said = {"queued": "It's in the queue.", "designed": "It's designed, and out of the queue. Q on its card on the Backlog queues it."}.get(run.landed_as, "It's on the ticket. p on the Backlog with its number starts the next stage.")
+            said = {"queued": "It's in the queue.", "designed": "It's designed, and out of the queue. Q on its card on the Backlog queues it."}.get(run.landed_as, "It's on the work item. p on the Backlog with its number starts the next stage.")
             self.tools.notify(f"Workshop: {run.key} {run.landed}", run.unqueued or said)
             self._tidy(run)
             return
         if run.fixing:
-            run.status, run.landed = "done", "green"  # its PR is still open, so it has no outcome yet
+            run.stands, run.landed = "finished", "green"  # its PR is still open, so it has no outcome yet
             self.store.event(run, "green")
             self.save(run)
             left = self._count_unpushed(run)
@@ -582,11 +582,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 return
             self.store.event(run, "finished", pr="", pipeline="analysis", **run.conclude("done"))
             self.save(run)
-            self.tools.notify(f"Workshop: {run.key} done", "The report is on the ticket.")
+            self.tools.notify(f"Workshop: {run.key} done", "The report is on the work item.")
             self._tidy(run)
             return
         if not run.on_a_pr:
-            self._guard_hooks(run)  # before anything is posted, as the lead agent starts here
+            self._guard_hooks(run)  # before anything is posted, as the Operator starts here
         elif run.replying and run.worktree:
             self._push_reply(run, Path(run.worktree))
         elif run.reviewing and run.worktree:
@@ -599,7 +599,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         verdict = self._shadow(run, "handover") if not run.on_a_pr else ""  # before the post, as the handover shows its percentile
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
-        run.status, run.self_reviewed = "done", False
+        run.stands, run.self_reviewed = "finished", False
         left = self._count_unpushed(run)
         auto = self._auto_approves(run, verdict)
         run.handed_at = 0.0 if run.on_a_pr else self.clock()
@@ -635,16 +635,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._notify(run, "ready", f"{run.pr} hunk didn't open: {why}g on the board tries again. {left}".strip())
 
     def _report_gate(self, run: Run) -> None:
-        """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""
+        """Your go on an analysis report: the work item hears only that it waits, and the board shows the summary and the places it proposes."""
         report = self.store.files(run) / "report.md"
         text = report.read_text(encoding="utf-8") if report.exists() else ""
-        ticket = self._ticket(run)[0].url
-        places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
-        self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""), "gate")
+        work_item = self._work_item(run)[0].url
+        places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the work item alone"
+        self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {work_item}" if work_item else ""), "gate")
         run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, type `places:` then the places, split by `;`. Anything else you type sends it back to write-up."
 
     def _post_report(self, run: Run) -> bool:
-        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done. False where it waits for the Lead to publish first."""
+        """An analysis run's report on its work item: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the work item is done. False where it waits for the Principal to publish first."""
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.", "report")
@@ -653,14 +653,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         links, missed = self._publish(run, text)
         if left := for_lead(unposted(self.store.files(run)), self.publishers):
             page, command = self.store.files(run) / PAGE / "index.html", f'workshop published {run.repo}/{run.key} {name_of(left[0])} "<link>"'
-            self._wait(run, f"Publish `{left[0]}` from the Lead tab?\nOn your go, the Lead publishes {page} and the files beside it as a private artifact.\nIt then runs `{command}`, and the run goes on. If you drop the run, the ticket never gets the report.", "gate")
+            self._wait(run, f"Publish `{left[0]}` from the Principal?\nOn your go, the Principal publishes {page} and the files beside it as a private artifact.\nIt then runs `{command}`, and the run goes on. If you drop the run, the work item never gets the report.", "gate")
             return False
         posted = "".join(f"\n- {found['place']}: {found['link']}" for found in links) + "".join(f"\n- {place}: not posted, as no publisher is called {place.partition(':')[0].strip()}" for place in missed)
         summary += f"\n\nPosted to:{posted}" if posted else ""
-        source, ticket = owner(self.source_for(run), run.key)
+        source, work_item = owner(self.source_for(run), run.key)
         if attach := getattr(source, "attach", None):  # Jira's, as a comment there can't fold text away
             try:
-                attach(ticket, report.name, text)
+                attach(work_item, report.name, text)
             except STOPS as failed:
                 raise Park(f"Attaching {report.name} to {run.key} failed: {failed}. Retry posts it again.", "broken") from failed
             body = f"{summary}\n\nThe whole report is in the attachment {report.name}."
@@ -673,7 +673,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return True
 
     def _publish(self, run: Run, text: str) -> tuple[list[dict[str, str]], list[str]]:
-        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest. A place for the Lead is left for it."""
+        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest. A place for the Principal is left for it."""
         files = self.store.files(run)
         report = files / "published.md"  # the report as readers get it
         report.write_text(text, encoding="utf-8")
@@ -694,42 +694,42 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return links_of(files), missed
 
     def _wait_for_github(self, run: Run, limit: Limited) -> None:
-        """The run stays `running` in its phase, and holds its slot."""
+        """The run stays `working` in its phase, and holds its slot."""
         run.github_until = max(limit.until, self.clock())
         run.hold_back(f"GitHub's hourly limit holds it, until {datetime.fromtimestamp(run.github_until):%H:%M} at the latest.", "github")
-        self.store.event(run, "held", reason=run.held, reason_code=run.reason_code)
+        self.store.event(run, "limit", reason=run.held, reason_code=run.reason_code)
 
     def _end_github_wait(self, run: Run) -> None:
         """Ends the whole wait, as each way off a step must. A stop keeps the owed ci command: features/github_limit.md."""
         if run.held or run.github_until:  # or `status` would give the wait over why it stopped
             run.github_until = 0.0
             run.hold_back("")
-            self.store.event(run, "held", reason="", reason_code="")
+            self.store.event(run, "limit", reason="", reason_code="")
         run.head_owed, run.ci_owed = "", False
 
     def _park(self, run: Run, reason: str, code: str, yours: bool = False) -> None:
         checked(code)  # before anything changes
-        # Reported once: a parked run waits for a person, it never retries by itself.
+        # Reported once: a held run waits for a person, it never retries by itself.
         self._end_wait(run)
         owed = run.ci_owed
         self._end_github_wait(run)
         run.ci_owed = owed  # its push is out, so your retry still runs it: features/github_limit.md
-        run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.stands, run.reason, run.deadline_from, run.stalled, run.your_turn = "stop", reason, 0.0, False, False
         run.restarted = []  # so your retry is never taken for the rule's: docs/reference/lead-agent.md
         run.stopped_by(code)
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
-        self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, reason_code=code, round_cap=is_cap(reason, code), yours=yours)  # a rule can hold the command it denied
+        self.store.event(run, "stop", reason=spoken(run.said_outside) or reason, reason_code=code, round_cap=is_cap(reason, code), yours=yours)  # a rule can hold the command it denied
         self._tell(run, f"Workshop stopped: {spoken(run.said_outside) or reason}")
         self._block(run)
         self._maybe_quarantine(run)
 
     def _wait(self, run: Run, reason: str, code: str) -> None:
         run.stopped_by(code)
-        run.status, run.reason, run.deadline_from, run.stopped_at = "waiting", reason, 0.0, self.clock()
+        run.stands, run.reason, run.deadline_from, run.stopped_at = "wait", reason, 0.0, self.clock()
         run.said_outside = self._outward(run)
-        self.store.event(run, "waiting", reason=spoken(run.said_outside) or reason, reason_code=code)
-        asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record
+        self.store.event(run, "wait", reason=spoken(run.said_outside) or reason, reason_code=code)
+        asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the work item keeps the record
         self._tell(run, spoken(run.said_outside) or ("Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}"))
 
     def ask_again(self, run: Run, brief: str, code: str) -> None:

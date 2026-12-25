@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop.stats import stats, stats_data  # noqa: E402
 
 
@@ -18,7 +19,7 @@ def done(key):
 
 
 def back(key, by, verdict):
-    return {"type": "sent_back", "repo": "a", "key": key, "step": "build", "by": by, "verdict": verdict}
+    return {"type": "sent_to", "repo": "a", "key": key, "step": "build", "sender": by, "verdict": verdict}
 
 
 def rejected(key):
@@ -47,7 +48,7 @@ LOG = [
 def at(kind, key, day, hour, minute=0, **fields):
     """An event at a local time in November 2026, where the 9th is a Monday, stamped as the log stamps it."""
     stamp = datetime(2026, 11, day, hour, minute).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"at": stamp, "type": kind, "repo": "a", "key": key, **fields}
+    return {"at": stamp, **logged_as(kind), "repo": "a", "key": key, **fields}
 
 
 def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
@@ -74,7 +75,7 @@ class SecurityRounds(unittest.TestCase):
 
 class Corrections(unittest.TestCase):
     def test_open_proposals_are_listed_by_repo_and_the_rest_counted(self):
-        events = [at("correction", "sweep-learn-1", 9, 10, correction=key, state=state, **fields) for key, state, fields in (("stop:ci", "proposed", {}), ("qa:a.py", "approved", {"ticket": "42"}), ("qa:b.py", "approved", {"ticket": "43"}), ("qa:c.py", "rejected", {}), ("qa:d.py", "approved", {"ticket": "44"}))]
+        events = [at("correction", "sweep-learn-1", 9, 10, correction=key, state=state, **fields) for key, state, fields in (("stop:ci", "proposed", {}), ("qa:a.py", "approved", {"work_item": "42"}), ("qa:b.py", "approved", {"work_item": "43"}), ("qa:c.py", "rejected", {}), ("qa:d.py", "approved", {"work_item": "44"}))]
         events.append(at("landed", "43", 10, 10, state="merged"))
         events.append(at("dropped", "44", 10, 11, reason="Not now"))
         self.assertEqual(stats_data(events)["corrections"], {"a": {"open": {"qa:a.py": "approved as 42, not landed", "stop:ci": "waiting for you"}, "landed": 1, "rejected": 1, "released": 1}})
@@ -125,7 +126,7 @@ class Data(unittest.TestCase):
         self.assertIn(f"First pass by the machine: {found['first_pass_machine']} of {found['tickets_finished']}", text)
         self.assertEqual(set(found["cost_per_ticket"]), {"total", "delivery", "prepare"})
         self.assertIn(f"${found['cost_per_ticket']['total']:.2f} ", text)
-        self.assertIn(f"Rounds per ticket: {found['rounds_per_ticket']:.2f}", text)
+        self.assertIn(f"Rounds per work item: {found['rounds_per_ticket']:.2f}", text)
         for who, n in found["sent_back"].items():
             self.assertIn(f"  {who}: {n}", text)
         self.assertEqual(found["sent_back"]["you"], 3)
@@ -139,7 +140,7 @@ class Data(unittest.TestCase):
         self.assertEqual((found["by_step"]["build"]["usd"], found["by_step"]["build"]["unpriced"]), (0.5, True))
 
     def test_stops_and_interventions_are_counted(self):
-        log = [at("parked", "1", 1, 9, reason="CI hasn't finished"), acted("1", 1, 10), at("rule_retried", "1", 1, 11, rule="lint")]
+        log = [at("stop", "1", 1, 9, reason="CI hasn't finished"), acted("1", 1, 10), at("rule_retried", "1", 1, 11, rule="lint")]
         found = stats_data(log)
         self.assertEqual(found["stops"], {"CI": 1})
         self.assertEqual(found["retried_by_rule"], {"lint": 1})
@@ -148,39 +149,39 @@ class Data(unittest.TestCase):
 
 
 class Interventions(unittest.TestCase):
-    def test_per_ticket_and_where_with_the_top_five(self):
-        kinds = [("approve", "tasks-ok")] * 6 + [("answer", "implement")] * 5 + [("retry", "qa")] * 4 + [("self-review", "")] * 3 + [("talk", "ci")] * 2 + [("drop", "qa")]
+    def test_per_work_item_and_where_with_the_top_five(self):
+        kinds = [("approve", "tasks-ok")] * 6 + [("answer", "build")] * 5 + [("retry", "qa")] * 4 + [("your-review", "")] * 3 + [("talk", "ci")] * 2 + [("drop", "qa")]
         events = [spent("1", "build"), *(acted("1", 9, 10, what=what, step=step) for what, step in kinds), spent("prep-1", "design"), spent("2", "build")]
         text = stats(events)
-        self.assertIn("Interventions per ticket: 10.50 (21 in all)", text)
-        self.assertIn("Where you stepped in:\n  6 x approve at tasks-ok\n  5 x answer at implement\n  4 x retry at qa\n  3 x self-review\n  2 x talk at ci\nBy step:", text)
+        self.assertIn("Interventions per work item: 10.50 (21 in all)", text)
+        self.assertIn("Where you stepped in:\n  6 x approve at tasks-ok\n  5 x answer at build\n  4 x retry at qa\n  3 x your-review\n  2 x talk at ci\nBy step:", text)
 
-    def test_tickets_over_before_recording_began_dont_dilute_it(self):
+    def test_work_items_over_before_recording_began_dont_dilute_it(self):
         old = [spent(f"old-{n}", "build") for n in range(60)]
         new = [e for n in range(10) for e in (spent(str(n), "build"), *(acted(str(n), 9, 10) for _ in range(3)))]
-        self.assertIn("Interventions per ticket: 3.00 (30 in all)", stats([*old, *new]))
+        self.assertIn("Interventions per work item: 3.00 (30 in all)", stats([*old, *new]))
 
-    def test_a_ticket_under_way_counts_if_you_only_acted_on_it(self):
+    def test_a_work_item_under_way_counts_if_you_only_acted_on_it(self):
         events = [spent("1", "build"), spent("2", "build"), acted("1", 9, 10), acted("2", 9, 11), spent("3", "build")]
-        self.assertIn("Interventions per ticket: 0.67 (2 in all)", stats(events))
+        self.assertIn("Interventions per work item: 0.67 (2 in all)", stats(events))
 
-    def test_a_look_for_standing_decisions_is_no_ticket(self):
-        events = [spent("1", "build"), acted("1", 9, 10), back("1", "ai-review", "CHANGES_NEEDED"), spent("lead", "lead", repo="workshop")]
+    def test_a_look_for_standing_decisions_is_no_work_item(self):
+        events = [spent("1", "build"), acted("1", 9, 10), back("1", "ai-review", "CHANGES_NEEDED"), spent("lead", "operator", repo="workshop")]
         text = stats(events)
-        self.assertIn("Interventions per ticket: 1.00 (1 in all)", text)
-        self.assertIn("ai-review: 1 (1.00 per ticket)", text)
+        self.assertIn("Interventions per work item: 1.00 (1 in all)", text)
+        self.assertIn("ai-review: 1 (1.00 per work item)", text)
 
     def test_the_median_wait_is_in_working_time(self):
         events = [
             spent("1", "build"),
-            at("parked", "1", 9, 10, reason="x"),
+            at("stop", "1", 9, 10, reason="x"),
             acted("1", 9, 10, 20),
             acted("1", 9, 15),  # the same stop, so it counts once
-            at("waiting", "2", 6, 17, 30, reason="x"),
+            at("wait", "2", 6, 17, 30, reason="x"),
             acted("2", 9, 8, 10),  # 40 working minutes over a weekend
             at("finished", "3", 7, 10),
             acted("3", 7, 12),  # a Saturday
-            at("parked", "4", 9, 9, reason="x"),
+            at("stop", "4", 9, 9, reason="x"),
             at("lead_retried", "4", 9, 9, 5),
             acted("4", 9, 16),
             at("finished", "5", 9, 9),
@@ -190,11 +191,11 @@ class Interventions(unittest.TestCase):
         self.assertIn("Median wait on you: 20 min of working time, over 3 stops, 1 of them wholly out of hours", stats(events))
 
     def test_your_hours_set_the_clock(self):
-        events = [spent("1", "build"), at("parked", "1", 7, 10, reason="x"), acted("1", 7, 12)]
+        events = [spent("1", "build"), at("stop", "1", 7, 10, reason="x"), acted("1", 7, 12)]
         self.assertIn("120 min of working time, over 1 stops, 0 of them", stats(events, {"sat": (8, 18)}))
 
     def test_a_log_from_before_shows_none_of_it(self):
-        text = stats([spent("1", "build"), at("parked", "1", 9, 10, reason="x"), done("1")])
+        text = stats([spent("1", "build"), at("stop", "1", 9, 10, reason="x"), done("1")])
         for line in ("Interventions", "stepped in", "wait on you"):
             self.assertNotIn(line, text)
 
@@ -222,7 +223,7 @@ def shadow(key, verdict="passes", step="handover", source="ticket", head="h"):
 
 
 def then(kind, key, **fields):
-    return {"at": "2026-11-09T10:00:00Z", "type": kind, "repo": "a", "key": key, **fields}
+    return {"at": "2026-11-09T10:00:00Z", **logged_as(kind), "repo": "a", "key": key, **fields}
 
 
 def merged(key, head="h"):
@@ -236,7 +237,7 @@ def did(key, what, step=""):
 class ShadowVerdicts(unittest.TestCase):
     LOG = [
         spent("1", "build"),
-        shadow("1"), did("1", "self-review"), merged("1"),  # passed, unchanged
+        shadow("1"), did("1", "your-review"), merged("1"),  # passed, unchanged
         shadow("2"), merged("2", "other"),  # passed, a moved branch
         shadow("3", "asks"), merged("3"),  # asked, unchanged
         shadow("4", "asks", source="docs"), then("rework", "4"), shadow("4", source="docs"), merged("4"),  # asked, reworked
@@ -261,10 +262,10 @@ class ShadowVerdicts(unittest.TestCase):
         self.assertIn("Shadow handovers left out, as a restack moved the head: 1", text)
 
     def test_interventions_a_passing_verdict_would_have_saved(self):
-        self.assertIn("Interventions an automatic approval would have saved: 3\n  2 x approve at approve\n  1 x self-review", stats(self.LOG))
+        self.assertIn("Interventions an automatic approval would have saved: 3\n  2 x approve at approve\n  1 x your-review", stats(self.LOG))
 
     def test_an_asking_verdict_saves_nothing(self):
-        events = [spent("1", "build"), shadow("1", "asks", "approve"), did("1", "approve", "approve"), shadow("1", "asks"), did("1", "self-review")]
+        events = [spent("1", "build"), shadow("1", "asks", "approve"), did("1", "approve", "approve"), shadow("1", "asks"), did("1", "your-review")]
         self.assertNotIn("would have saved", stats(events))
 
     def test_a_restart_is_judged_as_its_own_attempt(self):
@@ -290,7 +291,7 @@ class PrepareBySize(unittest.TestCase):
         start = lines.index(title) + 1
         return [line.strip() for line in lines[start : start + next((n for n, line in enumerate(lines[start:]) if not line.startswith("  ")), len(lines))]]
 
-    def test_each_size_has_its_tickets_cost_and_blocked_count(self):
+    def test_each_size_has_its_work_items_cost_and_blocked_count(self):
         events = [
             sized("1", "S"), spent("1", "tasks", usd=9.0), tasks("1", "BLOCKED"), tasks("1", "BLOCKED"),
             sized("2", "S"), spent("prep-2", "size", usd=0.5),
@@ -298,24 +299,24 @@ class PrepareBySize(unittest.TestCase):
             spent("prep-4", "design", usd=2.0),
         ]
         self.assertEqual(self.block(events), [
-            "S: 2 tickets, $0.25 each, 1 with tasks BLOCKED",
-            "M: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
-            "unsized: 1 tickets, $2.00 each, 0 with tasks BLOCKED",
+            "S: 2 work items, $0.25 each, 1 with tasks BLOCKED",
+            "M: 1 work items, $4.00 each, 0 with tasks BLOCKED",
+            "unsized: 1 work items, $2.00 each, 0 with tasks BLOCKED",
         ])
 
-    def test_drafted_tickets_are_shown_apart_from_talked_ones(self):
+    def test_drafted_work_items_are_shown_apart_from_talked_ones(self):
         running = {"type": "step", "repo": "a", "key": "prep-3", "step": "draft-plan", "state": "running"}
         events = [sized("1", "M"), spent("prep-1", "grill-plan", usd=4.0), sized("2", "M"), spent("prep-2", "draft-plan", usd=1.0), sized("3", "M"), running]
         self.assertEqual(self.block(events), [
-            "M: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
-            "M, drafted: 2 tickets, $0.50 each, 0 with tasks BLOCKED",
+            "M: 1 work items, $4.00 each, 0 with tasks BLOCKED",
+            "M, drafted: 2 work items, $0.50 each, 0 with tasks BLOCKED",
         ])
 
     def test_a_draft_that_became_a_talk_is_counted_on_its_own(self):
         events = [sized("1", "M"), spent("prep-1", "draft-plan", usd=1.0), sized("2", "M"), spent("prep-2", "draft-plan", usd=1.0), spent("prep-2", "grill-plan", usd=3.0)]
         self.assertEqual(self.block(events), [
-            "M, drafted: 1 tickets, $1.00 each, 0 with tasks BLOCKED",
-            "M, drafted then talked: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
+            "M, drafted: 1 work items, $1.00 each, 0 with tasks BLOCKED",
+            "M, drafted then talked: 1 work items, $4.00 each, 0 with tasks BLOCKED",
         ])
 
     def test_old_and_new_step_names_give_one_row_for_each_kind(self):
@@ -326,16 +327,16 @@ class PrepareBySize(unittest.TestCase):
         for key, steps in enumerate((*talks, *drafts, *both)):
             events += [sized(str(key), "M"), *(spent(f"prep-{key}", step, usd=2.0 / len(steps)) for step in steps)]
         self.assertEqual(self.block(events), [
-            "M: 4 tickets, $2.00 each, 0 with tasks BLOCKED",
-            "M, drafted: 3 tickets, $2.00 each, 0 with tasks BLOCKED",
-            "M, drafted then talked: 4 tickets, $2.00 each, 0 with tasks BLOCKED",
+            "M: 4 work items, $2.00 each, 0 with tasks BLOCKED",
+            "M, drafted: 3 work items, $2.00 each, 0 with tasks BLOCKED",
+            "M, drafted then talked: 4 work items, $2.00 each, 0 with tasks BLOCKED",
         ])
 
-    def test_staged_tickets_are_shown_apart_from_talked_ones(self):
+    def test_staged_work_items_are_shown_apart_from_talked_ones(self):
         events = [sized("1", "L"), spent("prep-1", "requirements", usd=4.0), spent("prep-1", "design", usd=4.0), sized("2", "L"), spent("prep-2", "outline", usd=1.0), spent("prep-2", "explore-2", usd=2.0), spent("prep-2", "join", usd=3.0)]
         self.assertEqual(self.block(events), [
-            "L: 1 tickets, $8.00 each, 0 with tasks BLOCKED",
-            "L, staged: 1 tickets, $6.00 each, 0 with tasks BLOCKED",
+            "L: 1 work items, $8.00 each, 0 with tasks BLOCKED",
+            "L, staged: 1 work items, $6.00 each, 0 with tasks BLOCKED",
         ])
 
     def test_each_sub_topic_depth_has_its_cost_and_minutes_per_sub_topic(self):
@@ -397,7 +398,7 @@ class RatedRisk(unittest.TestCase):
             self.assertEqual(stats_data(events)["risk_review"], {"rated": {}, "by_default": {}, "not_reviewed": 0})
         self.assertNotIn("Rated risk", stats([spent("1", "build"), reviewed("1", "low")]))
 
-    def test_a_ticket_is_compared_once_by_its_last_rating_and_review(self):
+    def test_a_work_item_is_compared_once_by_its_last_rating_and_review(self):
         events = [
             spent("1", "build"), rated("1", "high"), rated("1", "medium"),
             then("claimed", "1"), reviewed("1", "low"), then("rework", "1"), reviewed("1", "high"),
@@ -405,7 +406,7 @@ class RatedRisk(unittest.TestCase):
         ]
         self.assertEqual(self.block(events), ["  medium: 1 compared, 1 matched, 0 rated too low, 0 rated too high"])
 
-    def test_a_rated_ticket_review_never_rated_is_counted_apart(self):
+    def test_a_rated_work_item_review_never_rated_is_counted_apart(self):
         events = [
             spent("1", "build"),
             rated("1", "low"), reviewed("1", None),
@@ -427,7 +428,7 @@ class RatedRisk(unittest.TestCase):
 
 def on(kind, key, month, day, hour, minute=0, repo="a", **fields):
     """An event at a UTC time in 2026."""
-    return {"at": f"2026-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z", "type": kind, "repo": repo, "key": key, **fields}
+    return {"at": f"2026-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z", **logged_as(kind), "repo": repo, "key": key, **fields}
 
 
 def utc(month, day, hour, minute=0):
@@ -483,18 +484,18 @@ class Outcomes(unittest.TestCase):
             "  2026-10: 2 PRs merged, $5.00 each",
             "    Merged unchanged: 1 of 2, the rest by a median of 40 lines",
             "    Lead time, medians: queued to draft 3.0 h, draft to ready 2.0 h, ready to merged 2.0 h, in all 7.0 h",
-            "    After merge: 1 of 1 failed their checks, 1 tickets reopened, 1 followed by a fix, 0 reverted",
+            "    After merge: 1 of 1 failed their checks, 1 work items reopened, 1 followed by a fix, 0 reverted",
             "  2026-11: 3 PRs merged, $3.33 each plus unpriced",
             "    Merged unchanged: 0 of 2, the rest by a median of 20 lines, 1 not measured",
             "    Lead time, medians: queued to draft 2.0 h, in all 6.0 h",
-            "    After merge: 0 of 1 failed their checks, 0 tickets reopened, 0 followed by a fix, 1 reverted",
+            "    After merge: 0 of 1 failed their checks, 0 work items reopened, 0 followed by a fix, 1 reverted",
         ])
 
     def test_a_line_from_before_changes_were_counted_is_not_unchanged(self):
         events = [spent("1", "build"), on("merged", "1", 11, 2, 9, by="me", approved=True, head="h")]
-        self.assertEqual(self.block(events)[1:], ["  2026-11: 1 PRs merged, $0.50 each", "    Merged unchanged: 1 not measured", "    After merge: 0 of 0 failed their checks, 0 tickets reopened, 0 followed by a fix, 0 reverted"])
+        self.assertEqual(self.block(events)[1:], ["  2026-11: 1 PRs merged, $0.50 each", "    Merged unchanged: 1 not measured", "    After merge: 0 of 0 failed their checks, 0 work items reopened, 0 followed by a fix, 0 reverted"])
 
-    def test_a_ticket_that_merged_twice_splits_its_spend_by_when(self):
+    def test_a_work_item_that_merged_twice_splits_its_spend_by_when(self):
         events = [
             cost("1", 10, 4, 3.0), *delivery("1", 10, 5, pr="7"),
             cost("prep-1", 11, 1, 1.0), cost("1", 11, 1, 4.0), *delivery("1", 11, 2, pr="8"),
@@ -514,14 +515,14 @@ class Outcomes(unittest.TestCase):
 class SendBacksPerMerged(unittest.TestCase):
     LOG = [
         # Week of 9 November: 1 is clean, and 2 was sent back three times, once on an attempt before this one.
-        on("claimed", "2", 11, 9, 1), on("sent_back", "2", 11, 9, 2, by="qa", verdict="FAILED"),
+        on("claimed", "2", 11, 9, 1), on("sent_to", "2", 11, 9, 2, sender="qa", verdict="FAILED"),
         *delivery("1", 11, 10),
-        on("claimed", "2", 11, 10, 1), on("sent_back", "2", 11, 10, 2, by="ai-review", verdict="CHANGES_NEEDED"), on("sent_back", "2", 11, 10, 3, by="ci", verdict="FAILED"),
-        on("sent_back", "2", 11, 10, 4, by="approve", verdict="REJECTED"), on("rework", "2", 11, 10, 5),
+        on("claimed", "2", 11, 10, 1), on("sent_to", "2", 11, 10, 2, sender="ai-review", verdict="CHANGES_NEEDED"), on("sent_to", "2", 11, 10, 3, sender="ci", verdict="FAILED"),
+        on("sent_to", "2", 11, 10, 4, sender="approve", verdict="REJECTED"), on("rework", "2", 11, 10, 5),
         *delivery("2", 11, 11),
         # Week of 16 November. 4 never merged.
-        on("claimed", "3", 11, 16, 1), on("sent_back", "3", 11, 16, 2, by="proof", verdict="FAILED"), *delivery("3", 11, 17),
-        on("claimed", "4", 11, 16, 1), on("sent_back", "4", 11, 16, 2, by="qa", verdict="FAILED"),
+        on("claimed", "3", 11, 16, 1), on("sent_to", "3", 11, 16, 2, sender="proof", verdict="FAILED"), *delivery("3", 11, 17),
+        on("claimed", "4", 11, 16, 1), on("sent_to", "4", 11, 16, 2, sender="qa", verdict="FAILED"),
     ]
     WEEKS = {"2026-11-09": {"merged": 2, "send_backs": 3, "per_ticket": 1.5}, "2026-11-16": {"merged": 1, "send_backs": 1, "per_ticket": 1.0}}
 
@@ -530,13 +531,13 @@ class SendBacksPerMerged(unittest.TestCase):
 
     def test_the_text_has_the_same(self):
         lines = stats([spent("1", "build"), *self.LOG]).splitlines()
-        start = lines.index("Send-backs per merged ticket, by week merged:")
+        start = lines.index("Send-backs per merged work item, by week merged:")
         self.assertEqual(lines[start + 1 : start + 3], ["  2026-11-09: 1.50 (3 over 2 merged)", "  2026-11-16: 1.00 (1 over 1 merged)"])
 
-    def test_a_ticket_that_merged_twice_splits_its_send_backs_by_when(self):
+    def test_a_work_item_that_merged_twice_splits_its_send_backs_by_when(self):
         events = [
-            on("sent_back", "1", 11, 9, 1, by="qa", verdict="FAILED"), *delivery("1", 11, 10, pr="7"),
-            on("sent_back", "1", 11, 16, 1, by="qa", verdict="FAILED"), *delivery("1", 11, 17, pr="8"),
+            on("sent_to", "1", 11, 9, 1, sender="qa", verdict="FAILED"), *delivery("1", 11, 10, pr="7"),
+            on("sent_to", "1", 11, 16, 1, sender="qa", verdict="FAILED"), *delivery("1", 11, 17, pr="8"),
         ]
         self.assertEqual([n["send_backs"] for n in stats_data(events)["send_backs_per_merged"].values()], [1, 1])
 
@@ -549,18 +550,18 @@ class Stats(unittest.TestCase):
         events = [spent("1", "build"), spent("1", "verify"), {"type": "finished", "repo": "a", "key": "1"}]
         events += [spent("2", "build", repo="b"), spent("2", "verify", repo="b"), spent("2", "build", repo="b"), {"type": "finished", "repo": "b", "key": "2"}]
         text = stats(events)
-        self.assertIn("Tickets finished: 2", text)
+        self.assertIn("Work items finished: 2", text)
         self.assertIn("First pass: 1 of 2", text)
         self.assertIn("build: 3 rounds, 300 tokens in, 30 out, 3.0 min, $1.50", text)
         self.assertIn("  b: 3 rounds", text)
-        self.assertIn("Average cost per ticket (API-equivalent USD): $1.25", text)
+        self.assertIn("Average cost per work item (API-equivalent USD): $1.25", text)
 
     def test_a_budget_stop_is_its_own_kind(self):
-        events = [spent("1", "build"), {"type": "waiting", "repo": "a", "key": "1", "reason": "It has spent $23.10 of its $20.00 budget: build $23.10."}]
+        events = [spent("1", "build"), {"type": "held", "held_as": "wait", "repo": "a", "key": "1", "reason": "It has spent $23.10 of its $20.00 budget: build $23.10."}]
         self.assertIn("Why runs stopped:\n  1 x budget", stats(events))
 
     def test_an_expired_login_is_its_own_kind(self):
-        events = [spent("1", "build"), {"type": "parked", "repo": "a", "key": "1", "reason": "login: preflight failed, so qa didn't run. See /x/qa.md."}]
+        events = [spent("1", "build"), {"type": "held", "held_as": "stop", "repo": "a", "key": "1", "reason": "login: preflight failed, so qa didn't run. See /x/qa.md."}]
         self.assertIn("Why runs stopped:\n  1 x login", stats(events))
 
     def test_spend_by_model_for_tuning_choices(self):
@@ -568,12 +569,12 @@ class Stats(unittest.TestCase):
         self.assertIn("  claude-haiku-5-5: 1 rounds", text)
         self.assertIn("  not recorded: 1 rounds", text)
 
-    def test_preparing_counts_towards_its_ticket(self):
+    def test_preparing_counts_towards_its_work_item(self):
         events = [spent("prep-1", "design"), spent("1", "build"), {"type": "finished", "repo": "a", "key": "1"}, {"type": "prepared", "repo": "a", "key": "prep-1"}]
         text = stats(events)
         self.assertIn("  a/1: 2 rounds, 200 tokens in, 20 out, 2.0 min, $1.00", text)
-        self.assertIn("Tickets finished: 1", text)
-        self.assertIn("Average cost per ticket (API-equivalent USD): $1.00", text)
+        self.assertIn("Work items finished: 1", text)
+        self.assertIn("Average cost per work item (API-equivalent USD): $1.00", text)
 
     def test_a_round_that_stopped_to_ask_isnt_rework(self):
         events = [{**spent("1", "plan"), "asked": True}, spent("1", "plan"), {"type": "finished", "repo": "a", "key": "1"}]
@@ -581,11 +582,11 @@ class Stats(unittest.TestCase):
 
     def test_an_unfinished_run_counts_in_spend_only(self):
         text = stats([spent("1", "plan")])
-        self.assertIn("Tickets finished: 0", text)
+        self.assertIn("Work items finished: 0", text)
         self.assertNotIn("First pass", text)
 
     def test_an_unknown_model_is_flagged_and_why_runs_stopped_is_listed(self):
-        text = stats([spent("1", "plan", usd=None), {"type": "parked", "repo": "a", "key": "1", "reason": "Agent gone"}])
+        text = stats([spent("1", "plan", usd=None), {"type": "held", "held_as": "stop", "repo": "a", "key": "1", "reason": "Agent gone"}])
         self.assertIn("plus unpriced", text)
         self.assertIn("1 x other", text)
 
@@ -595,31 +596,31 @@ class Stats(unittest.TestCase):
 
     def test_first_pass_by_the_machine_leaves_your_feedback_out(self):
         text = stats(LOG)
-        self.assertIn("Tickets finished: 7", text)
+        self.assertIn("Work items finished: 7", text)
         self.assertIn("First pass: 2 of 7", text)  # only 1 and 7 ran no step twice
         self.assertIn("First pass by the machine: 3 of 7", text)  # 1, the gate rejection and the rework
 
     def test_send_backs_are_counted_by_sender_and_a_rejection_only_once(self):
         lines = stats(LOG).splitlines()
         for who in ("ai-review", "qa", "ci", "copilot"):
-            self.assertIn(f"  {who}: 1 (0.14 per ticket)", lines)
-        self.assertIn("  you: 3 (0.43 per ticket)", lines)  # two rejected gates, one by ci, and a rework
-        self.assertIn("Rounds per ticket: 1.71", lines)
+            self.assertIn(f"  {who}: 1 (0.14 per work item)", lines)
+        self.assertIn("  you: 3 (0.43 per work item)", lines)  # two rejected gates, one by ci, and a rework
+        self.assertIn("Rounds per work item: 1.71", lines)
 
     def test_prepare_is_shown_apart_from_delivery(self):
-        self.assertIn("Average cost per ticket (API-equivalent USD): $1.00 (delivery $0.86, prepare $0.14)", stats(LOG))
+        self.assertIn("Average cost per work item (API-equivalent USD): $1.00 (delivery $0.86, prepare $0.14)", stats(LOG))
 
     def test_cost_splits_into_rounds_tokens_and_price(self):
         text = stats(LOG)
-        self.assertIn("  build: 1.71 rounds per ticket × 110 tokens per round × $4545.45 per million tokens\n", text)
-        self.assertIn("  design: 0.14 rounds per ticket × 110 tokens per round × $9090.91 per million tokens", text)
+        self.assertIn("  build: 1.71 rounds per work item × 110 tokens per round × $4545.45 per million tokens\n", text)
+        self.assertIn("  design: 0.14 rounds per work item × 110 tokens per round × $9090.91 per million tokens", text)
 
     def test_unpriced_and_empty_rounds_in_the_split(self):
         events = [spent("1", "plan"), spent("1", "plan", usd=None), spent("1", "build", usd=None), {**spent("1", "idle", usd=0), "tokens_in": 0, "tokens_out": 0}]
         text = stats([*events, done("1")])
         self.assertIn("$4545.45 per million tokens, plus unpriced", text)
-        self.assertIn("  build: 1.00 rounds per ticket × 110 tokens per round × unpriced", text)
-        self.assertIn("  idle: 1.00 rounds per ticket × 0 tokens per round × $0.00 per million tokens", text)
+        self.assertIn("  build: 1.00 rounds per work item × 110 tokens per round × unpriced", text)
+        self.assertIn("  idle: 1.00 rounds per work item × 0 tokens per round × $0.00 per million tokens", text)
 
     def test_cache_writes_and_setup_cover_only_rounds_that_record_them(self):
         new = {**spent("1", "ai-review"), "cache_write_5m": 10, "cache_write_1h": 30, "setup_tokens": 20_000}
@@ -658,12 +659,12 @@ class Stats(unittest.TestCase):
             "Copilot hasn't reviewed the draft after 20 minutes. Retry asks it again.",
             "copilot failed: gh api failed",
             "Agent ws-a is waiting for an answer in its pane: Allow Copilot?",
-            "The ticket needs clarifying before it can be built. See /tasks.md.",
+            "The work item needs clarifying before it can be built. See /tasks.md.",
             "open-pr failed: HTTP 502",
             "GitHub didn't request a Copilot review, so Copilot isn't on for this repo.",
         ]
-        events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
-        events += [{"type": "waiting", "repo": "a", "key": "1", "reason": r} for r in ("tasks asks: Which colour?", "Are these the right tasks to build?", "It's in prod, and it has release steps to do by hand.")]
+        events = [spent("1", "build"), *({"type": "held", "held_as": "stop", "repo": "a", "key": "1", "reason": r} for r in reasons)]
+        events += [{"type": "held", "held_as": "wait", "repo": "a", "key": "1", "reason": r} for r in ("tasks asks: Which colour?", "Are these the right tasks to build?", "It's in prod, and it has release steps to do by hand.")]
         listed = stats(events).split("Why runs stopped:\n")[1].splitlines()
         self.assertCountEqual(listed, ["  4 x CI", "  3 x question", "  3 x round cap", "  3 x Copilot", "  1 x agent gone", "  1 x time limit", "  1 x quiet", "  1 x deadline", "  1 x tool error"])
 
@@ -677,26 +678,26 @@ class Stats(unittest.TestCase):
             "fix-conflict failed: herdr agent failed",
             "login: preflight failed, so qa didn't run. See /qa.md.",
         ]
-        events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
+        events = [spent("1", "build"), *({"type": "held", "held_as": "stop", "repo": "a", "key": "1", "reason": r} for r in reasons)]
         self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  3 x conflict", "  2 x watch", "  1 x login", "  1 x question"])
 
     def test_words_quoted_in_a_reason_dont_decide_its_kind(self):
         asked = ("What should show when CI still fails?", "Retry a step that ran past its time limit?", "If the agent has gone, so what?")
-        events = [spent("1", "build"), *({"type": "waiting", "repo": "a", "key": "1", "reason": f"tasks asks: {q}"} for q in asked)]
-        parked = (
+        events = [spent("1", "build"), *({"type": "held", "held_as": "wait", "repo": "a", "key": "1", "reason": f"tasks asks: {q}"} for q in asked)]
+        held = (
             'Agent ws-a is waiting for an answer in its pane: Bash(grep "ran past its time limit" engine.py) Allow?',
             "Rejected at approve: Handle the Copilot case too",
             "Rejected at tasks-ok: this needs clarifying",
             "open-pr failed: CI still fails. No checks ran",
         )
-        events += [{"type": "parked", "repo": "a", "key": "1", "reason": r} for r in parked]
+        events += [{"type": "held", "held_as": "stop", "repo": "a", "key": "1", "reason": r} for r in held]
         self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  4 x question", "  2 x rejected", "  1 x tool error"])
 
 
 
 class Analysis(unittest.TestCase):
-    def test_an_analysis_run_is_counted_apart_from_the_tickets(self):
-        log = [spent("1", "implement", 2.0), done("1"), spent("2", "write-up", 1.0), {**done("2"), "pipeline": "analysis", "pr": ""}]
+    def test_an_analysis_run_is_counted_apart_from_the_work_items(self):
+        log = [spent("1", "build", 2.0), done("1"), spent("2", "write-up", 1.0), {**done("2"), "pipeline": "analysis", "pr": ""}]
         found = stats_data(log)
         self.assertEqual((found["tickets_finished"], found["cost_per_ticket"]["total"]), (1, 2.0))
         self.assertEqual(found["analysis"], {"finished": 1, "cost_per_run": 1.0})

@@ -46,11 +46,11 @@ class Lead(Case):
     def open(self):
         return workstream_lead.open_session(self.engine, CFG, "DE-1")
 
-    def spend(self, usd, step="workstream-lead", key="DE-1"):
+    def spend(self, usd, step="lead", key="DE-1"):
         self.store.note("repo", key, "spent", step=step, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1, usd=usd)
 
     def turns(self, *ids, at=900):
-        """Assistant lines in the transcript of the workstream lead's folder."""
+        """Assistant lines in the transcript of the Lead's folder."""
         folder = transcripts.transcripts(workstream_lead._home(self.engine, self.name))
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "s.jsonl").open("a") as out:
@@ -59,7 +59,7 @@ class Lead(Case):
                 out.write(json.dumps({"type": "assistant", "timestamp": stamp, "message": {"id": f"m{n}", "model": "claude-opus-5-5", "usage": {"input_tokens": 1000, "output_tokens": 100}}}) + "\n")
 
     def events(self):
-        return [e for e in self.store.history() if e["type"] == "spent" and e["step"] == "workstream-lead"]
+        return [e for e in self.store.history() if e["type"] == "spent" and e["step"] == "lead"]
 
 
 class Switch(Lead):
@@ -68,12 +68,12 @@ class Switch(Lead):
             self.open()
         workstreams.split(self.store, "repo", [("DE-7", ""), ("DE-8", "DE-7")], "Other.")
         self.on()
-        self.assertEqual(self.open(), "Opened the workstream lead for repo--DE-1.")
+        self.assertEqual(self.open(), "Opened the Lead for repo--DE-1.")
         with self.assertRaisesRegex(ToolError, "is off"):
             workstream_lead.open_session(self.engine, CFG, "DE-7")
         self.assertEqual(len(self.opened), 1)
 
-    def test_a_ticket_in_no_workstream_starts_nothing(self):
+    def test_a_work_item_in_no_workstream_starts_nothing(self):
         with self.assertRaisesRegex(ToolError, "in no workstream"):
             workstream_lead.open_session(self.engine, CFG, "DE-9")
         self.assertEqual(self.opened, [])
@@ -88,7 +88,7 @@ class Switch(Lead):
 
 class Throttle(Lead):
     def test_a_run_holding_an_answer_for_a_slot_takes_none(self):
-        self.store.save(Run(repo="repo", key="DE-5", repo_path=str(self.root), base="main", pipeline={}, status="running", queued_at=1.0))
+        self.store.save(Run(repo="repo", key="DE-5", repo_path=str(self.root), base="main", pipeline={}, stands="working", queued_at=1.0))
         self.on()
         self.open()
         self.assertEqual(self.counted, [0])
@@ -159,8 +159,8 @@ class Spend(Lead):
 
     def test_only_its_own_spend_counts_and_a_claim_does_not_clear_it(self):
         self.on(1.0)
-        self.spend(5.0, step="implement")
-        self.spend(5.0, step="lead")
+        self.spend(5.0, step="build")
+        self.spend(5.0, step="operator")
         self.open()  # the parent's own build and lead spend leave it able to start
         self.alive["p1"] = False
         self.spend(1.0)
@@ -181,10 +181,10 @@ class Spend(Lead):
 
     def test_does_not_use_up_a_runs_budget(self):
         run = Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline={})
-        self.spend(9.0, step="implement")
+        self.spend(9.0, step="build")
         self.spend(50.0)
         self.assertEqual(total(self.store.events(run)), 9.0)
-        self.assertIn("workstream-lead", cost.by_step(self.store.events(run)))  # still shown where the spend is
+        self.assertIn("lead", cost.by_step(self.store.events(run)))  # still shown where the spend is
 
 
 class Holds(Lead):

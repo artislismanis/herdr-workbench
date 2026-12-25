@@ -30,7 +30,7 @@ GOOD = [{"line": 1, "files": ["tests/test_lock.py"], "test": "tests/test_lock.py
 
 class Written(Case):
     def writing(self, pipeline=None):
-        pipeline = pipeline or expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")
+        pipeline = pipeline or expand({"steps": ["tasks", "acceptance-tests", "build"]}, "x")
         run = self.engine.start("repo", "DE-1", self.root, "main", validate(pipeline), self.source)
         return self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
 
@@ -52,7 +52,7 @@ class Written(Case):
         self.assertIn("`test` command, which gets one test's id as `$TEST`: none is set", prompt)
         self.leave(GOOD)
         run = self.finish(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
 
     def test_a_rejected_plan_is_revised_and_approved_before_tests_are_written(self):
         empty = self.root / "none"
@@ -73,9 +73,9 @@ class Written(Case):
     def test_the_prompt_names_each_test_command_and_no_other_prompt_is_filled(self):
         folder = self.root / "mine"
         folder.mkdir()
-        (folder / "implement.md").write_text("Say f'{test}'.\n", encoding="utf-8")
+        (folder / "build.md").write_text("Say f'{test}'.\n", encoding="utf-8")
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(folder)}):
-            run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")), self.source, commands={"test": ["pytest $TEST", "bats t"]})
+            run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "acceptance-tests", "build"]}, "x")), self.source, commands={"test": ["pytest $TEST", "bats t"]})
             run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
             self.assertIn("as `$TEST`: `pytest $TEST` then `bats t`", self.tools.prompts[-1][1])
             self.leave(GOOD)
@@ -95,7 +95,7 @@ class Written(Case):
 
     def test_a_shared_builder_resumes_refused_after_their_writer_rewrote_the_local_settings(self):
         shared = {key: blocks()["tasks"][key] for key in ("model", "effort", "read_only", "tools")} | {"advisor": "opus", "fresh": False}
-        steps = expand({"steps": ["tasks", "acceptance-tests", "implement"], "step": {"tasks": shared, "implement": shared}}, "x")
+        steps = expand({"steps": ["tasks", "acceptance-tests", "build"], "step": {"tasks": shared, "build": shared}}, "x")
         run = self.writing(steps)
         self.leave(GOOD)
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
@@ -112,10 +112,10 @@ class Written(Case):
         run = self.writing()
         self.leave(GOOD[:1])
         run = self.finish(run)
-        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "acceptance-tests", "prompted"))
+        self.assertEqual((run.stands, run.current["id"], run.phase), ("working", "acceptance-tests", "prompted"))
         self.assertIn("Done line 2 has neither tests nor a reason: The message reads well.", self.tools.prompts[-1][1])
         run = self.finish(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("Done line 2", run.reason)
 
     def test_put_right_after_being_told_it_moves_on(self):
@@ -123,7 +123,7 @@ class Written(Case):
         self.leave(GOOD[:1])
         run = self.finish(run)
         self.leave(GOOD)
-        self.assertEqual(self.finish(run).current["id"], "implement")
+        self.assertEqual(self.finish(run).current["id"], "build")
 
     def test_a_report_with_test_code_in_it_is_not_taken(self):
         run = self.writing()
@@ -131,14 +131,14 @@ class Written(Case):
         run = self.finish(run, f"```\n{CODE.strip()}\n```\n\nVERDICT: READY\n")
         self.assertEqual(run.current["id"], "acceptance-tests")
         self.assertIn("take all test code out", self.tools.prompts[-1][1])
-        self.assertEqual(self.finish(run, f"{CODE}\nVERDICT: READY\n").status, "parked")
+        self.assertEqual(self.finish(run, f"{CODE}\nVERDICT: READY\n").stands, "stop")
 
-    def test_a_test_may_quote_the_ticket_the_builder_reads(self):
+    def test_a_test_may_quote_the_work_item_the_builder_reads(self):
         run = self.writing()
-        ticket = "A locked account stays locked for a day."
-        (self.kept() / "brief.md").write_text(f"# DE-1\n\n{ticket}\n", encoding="utf-8")
-        self.leave(GOOD, code=f'''    """\n    {ticket}\n    """''')
-        self.assertEqual(self.finish(run, f"{ticket}\n\nVERDICT: READY\n").current["id"], "implement")
+        work_item = "A locked account stays locked for a day."
+        (self.kept() / "work-item.md").write_text(f"# DE-1\n\n{work_item}\n", encoding="utf-8")
+        self.leave(GOOD, code=f'''    """\n    {work_item}\n    """''')
+        self.assertEqual(self.finish(run, f"{work_item}\n\nVERDICT: READY\n").current["id"], "build")
 
     def test_a_new_round_starts_without_the_last_ones_tests(self):
         run = self.writing()
@@ -150,7 +150,7 @@ class Written(Case):
     def test_blocked_stops_for_a_person_without_a_word_about_the_format(self):
         run = self.writing()
         run = self.finish(run, "Nothing to test against.\n\nVERDICT: BLOCKED\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("No tests could be written", run.reason)
 
 
@@ -170,11 +170,11 @@ class Problems(Case):
         folder = self.root / "hidden-tests"
         (folder / "tree").mkdir(parents=True)
         (folder / "manifest.json").write_text(json.dumps({"lines": [{"line": 1, "files": ["t.py"], "test": "t"}, {"line": 2, "reason": "r"}]}), encoding="utf-8")
-        ticket = "A locked account stays locked for a day."
-        for line in ("A locked account is refused (high confidence).", "A locked account is refused (high confidence). It stays locked after a restart.", ticket):
+        work_item = "A locked account stays locked for a day."
+        for line in ("A locked account is refused (high confidence).", "A locked account is refused (high confidence). It stays locked after a restart.", work_item):
             with self.subTest(line=line):
                 (folder / "tree" / "t.py").write_text(f'''"""\n{line}\n"""\n''', encoding="utf-8")
-                self.assertEqual(hidden.problems(folder, TASKS, f"1. {line} Has tests.\n", ticket), [])
+                self.assertEqual(hidden.problems(folder, TASKS, f"1. {line} Has tests.\n", work_item), [])
 
     def test_done_lines_are_read_under_the_headings_and_bullets_plans_use(self):
         for heading in ("Done when", "Done looks like", "What done looks like", "Done", "Done when (PR 1)", "Done looks like, and the test that shows each part"):

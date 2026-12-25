@@ -11,9 +11,9 @@ from workshop.store import Run, Store
 MATCHER = re.compile(r'\bticket\s*(=~|!~|!=|=)\s*["`]([^"`]*)["`]')
 
 
-def kept(query, ticket):
+def kept(query, work_item):
     """Whether a request with this `ticket` tag gets past the query's filters on it."""
-    tests = {"=": lambda v: ticket == v, "!=": lambda v: ticket != v, "=~": lambda v: bool(re.fullmatch(v, ticket)), "!~": lambda v: not re.fullmatch(v, ticket)}
+    tests = {"=": lambda v: work_item == v, "!=": lambda v: work_item != v, "=~": lambda v: bool(re.fullmatch(v, work_item)), "!~": lambda v: not re.fullmatch(v, work_item)}
     return all(tests[op](value) for op, value in MATCHER.findall(query))
 
 
@@ -22,14 +22,14 @@ class ReplyOnTheBoard(unittest.TestCase):
         for replies, findings, shown in (("[]", "", ("done", [])), ('[{"comment": 12, "reply": "Yes"}]', "", ("check", ["reply-9"])), ("[]", "- blocking: the token is logged", ("check", ["reply-9"]))):
             with self.subTest(replies=replies, findings=findings), tempfile.TemporaryDirectory() as root:
                 store = Store(Path(root))
-                store.save(Run(repo="r", key="reply-9", repo_path=root, base="main", pipeline={"steps": []}, status="done", replying=True, pr="https://github.com/o/r/pull/9", review_findings=findings))
+                store.save(Run(repo="r", key="reply-9", repo_path=root, base="main", pipeline={"steps": []}, stands="finished", replying=True, pr="https://github.com/o/r/pull/9", review_findings=findings))
                 run = store.load("r", "reply-9")
                 (store.files(run) / "replies.json").write_text(replies)
                 self.assertEqual((doing(run), [w.ref[1] for w in waiting([run], [], lambda r: False, [], 0.0)]), shown)
 
 
 class PrRuns(unittest.TestCase):
-    def test_a_run_from_a_pr_does_not_count_as_one_more_ticket(self):
+    def test_a_run_from_a_pr_does_not_count_as_one_more_work_item(self):
         spend, requests, sql = queries(panels()[10])
         for run in ("rev-12", "pr-12", "reply-12", "ci-12", "conflict-12"):
             with self.subTest(run=run):
@@ -37,4 +37,4 @@ class PrRuns(unittest.TestCase):
                 a = [r for r in sent if kept(spend, r[1])]
                 b = [("S-medium", float(sum(kept(requests, r[1]) for r in sent)))]
                 rows = run_sql(sql, A=(("repo", "ticket", "cell", "__value__"), a), B=(("cell", "__value__"), b))
-                self.assertEqual(rows[0]["Tickets"], 1)
+                self.assertEqual(rows[0]["Work items"], 1)

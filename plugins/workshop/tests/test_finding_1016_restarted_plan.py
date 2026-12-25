@@ -20,12 +20,12 @@ class RestartedPlan(Case):
 
     def test_a_restart_on_a_fresh_branch_holds_nothing_at_its_gate(self):
         self.tools.ahead_count = 0
-        run = self.engine.approve(self.planned(self.begin("DE-1", "tasks", "approve", "implement")))
+        run = self.engine.approve(self.planned(self.begin("DE-1", "tasks", "approve", "build")))
         run = self.engine.drop(self.park_gone(run))
         self.assertEqual(run.worktree, "")
-        first = self.planned(self.begin("DE-1", "tasks", "approve", "implement", restart=True))
-        self.assertEqual((first.status, first.current["id"]), ("waiting", "approve"))
-        second = self.planned(self.begin("DE-2", "tasks", "implement"))
+        first = self.planned(self.begin("DE-1", "tasks", "approve", "build", restart=True))
+        self.assertEqual((first.stands, first.current["id"]), ("wait", "approve"))
+        second = self.planned(self.begin("DE-2", "tasks", "build"))
         self.assertEqual(second.waits_on, "")
 
 

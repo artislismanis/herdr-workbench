@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import causes  # noqa: E402
 from workshop.__main__ import suggest_cause  # noqa: E402
 from workshop.engine_base import STOPS  # noqa: E402
@@ -16,7 +17,7 @@ import test_engine_send_back as base  # noqa: E402
 
 
 def ev(kind, key="1", **fields):
-    return {"at": "2026-12-06T00:00:00Z", "type": kind, "repo": "a", "key": key, **fields}
+    return {"at": "2026-12-06T00:00:00Z", **logged_as(kind), "repo": "a", "key": key, **fields}
 
 
 def spent(key="1"):
@@ -50,21 +51,21 @@ class Reading(unittest.TestCase):
 class Counting(unittest.TestCase):
     LOG = [
         spent(),
-        ev("rework"), ev("send_back_cause", source="self-review", causes=["tests", "docs"]),
+        ev("rework"), ev("send_back_cause", source="your-review", causes=["tests", "docs"]),
         ev("rework"),  # logged with no cause, or before causes were
-        ev("sent_back", step="build", by="ai-review", verdict="CHANGES_NEEDED"), ev("send_back_cause", source="ai-review", causes=["wrong approach"]),
-        ev("sent_back", step="build", by="copilot", verdict="COMMENTS"), ev("send_back_cause", source="copilot", causes=["other"]),
-        ev("sent_back", step="build", by="approve", verdict="REJECTED"),
+        ev("sent_to", step="build", sender="ai-review", verdict="CHANGES_NEEDED"), ev("send_back_cause", source="ai-review", causes=["wrong approach"]),
+        ev("sent_to", step="build", sender="copilot", verdict="COMMENTS"), ev("send_back_cause", source="copilot", causes=["other"]),
+        ev("sent_to", step="build", sender="approve", verdict="REJECTED"),
     ]
 
     def test_stats_counts_each_source_by_cause_and_the_rest_as_unset(self):
         found = stats_data(self.LOG, {})["send_back_causes"]
-        self.assertEqual(found, {"ai-review": {"wrong approach": 1}, "copilot": {"other": 1}, "self-review": {"tests": 1, "docs": 1, "unset": 1}})
-        self.assertIn("  self-review: tests 1, docs 1, unset 1", stats(self.LOG, {}).splitlines())
+        self.assertEqual(found, {"ai-review": {"wrong approach": 1}, "copilot": {"other": 1}, "your-review": {"tests": 1, "docs": 1, "unset": 1}})
+        self.assertIn("  your-review: tests 1, docs 1, unset 1", stats(self.LOG, {}).splitlines())
 
     def test_a_log_from_before_causes_counts_every_send_back_as_unset_and_still_works(self):
-        old = [spent(), ev("rework"), ev("sent_back", step="build", by="copilot", verdict="COMMENTS")]
-        self.assertEqual(stats_data(old, {})["send_back_causes"], {"copilot": {"unset": 1}, "self-review": {"unset": 1}})
+        old = [spent(), ev("rework"), ev("sent_to", step="build", sender="copilot", verdict="COMMENTS")]
+        self.assertEqual(stats_data(old, {})["send_back_causes"], {"copilot": {"unset": 1}, "your-review": {"unset": 1}})
         self.assertEqual(stats_data([spent()], {})["send_back_causes"], {})
 
     def test_the_share_holds_counts_and_none_of_the_note(self):
@@ -73,22 +74,22 @@ class Counting(unittest.TestCase):
         found = build(log, "", "2026-12-20", None, None)
         self.assertNotIn(marker, json.dumps(found))
         rows = {(r["source"], r["cause"]): r["count"] for r in found["send_back_causes"]}
-        self.assertEqual(rows[("self-review", "tests")], 1)
-        self.assertEqual(rows[("self-review", "unset")], 2)
+        self.assertEqual(rows[("your-review", "tests")], 1)
+        self.assertEqual(rows[("your-review", "unset")], 2)
         self.assertEqual(rows[("other", "other")], 1)
 
 
 class Recording(base.SendBack):
-    def test_a_self_review_send_back_takes_the_cause_you_chose_once(self):
+    def test_a_your_review_send_back_takes_the_cause_you_chose_once(self):
         run = self.delivered()
         run = self.engine.reject(run, "Wrong approach", to="tasks")
         self.assertEqual(self.events("rework")[-1]["type"], "rework")
         self.engine.cause(run, "tests, docs")
-        caused = [e for e in self.events("send_back_cause") if e["source"] == "self-review"]
+        caused = [e for e in self.events("send_back_cause") if e["source"] == "your-review"]
         self.assertEqual([e["causes"] for e in caused], [["tests", "docs"]])
         with self.assertRaisesRegex(KeyError, "lacks a cause"):
             self.engine.cause(run, "tests")
-        self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["self-review"], {"tests": 1, "docs": 1})
+        self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["your-review"], {"tests": 1, "docs": 1})
 
     def test_the_suggestion_takes_only_an_exact_cause_and_a_failed_read_leaves_the_choice_open(self):
         run = self.engine.reject(self.delivered(), "Add a test for the edge", to="tasks")
@@ -100,9 +101,9 @@ class Recording(base.SendBack):
 
     def test_a_send_back_with_no_cause_runs_as_before(self):
         run = self.engine.reject(self.delivered(), "No cause given", to="tasks")
-        self.assertEqual((run.current["id"], run.status), ("tasks", "running"))
+        self.assertEqual((run.current["id"], run.stands), ("tasks", "working"))
         self.assertIn("No cause given", (self.kept() / "feedback.md").read_text())
-        self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["self-review"], {"unset": 1})
+        self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["your-review"], {"unset": 1})
 
     def test_the_reviewers_send_back_takes_its_findings_cause_and_never_wrong_approach(self):
         self.delivered()
@@ -113,7 +114,7 @@ class Recording(base.SendBack):
         run = self.delivered()
         step = {"id": "copilot", "kind": "copilot", "stage": "ci"}
         run.pipeline["steps"].append(step)
-        self.engine._follow(run, step, {"goto": "implement", "max": 1}, "COMMENTS", "")
+        self.engine._follow(run, step, {"goto": "build", "max": 1}, "COMMENTS", "")
         self.assertEqual([(e["source"], e["causes"]) for e in self.events("send_back_cause")][-1], ("copilot", ["other"]))
 
 

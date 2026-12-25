@@ -1,4 +1,4 @@
-"""A dropped ticket has no merged or closed PR, so a Lead question that names it holds it up."""
+"""A dropped work item has no merged or closed PR, so a Principal question that names it holds it up."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -17,10 +17,10 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 
 PIPELINE = {"name": "x", "steps": [{"id": "plan", "kind": "agent", "prompt": "tasks.md"}]}
-CARD = "Ask: Start it again?\nWhy now: It was dropped.\nOption 1: Start it.\nOption 2: Leave it.\nRecommendation: 1, the ticket is open.\nHolds up: r/1\n"
+CARD = "Ask: Start it again?\nWhy now: It was dropped.\nOption 1: Start it.\nOption 2: Leave it.\nRecommendation: 1, the work item is open.\nHolds up: r/1\n"
 
 
-class DroppedTicket(unittest.TestCase):
+class DroppedWorkItem(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -40,8 +40,8 @@ class DroppedTicket(unittest.TestCase):
         self.assertEqual(code, 0, err.getvalue())
         return out.getvalue()
 
-    def test_a_named_dropped_ticket_counts(self):
-        self.store.save(Run("r", "1", "/x", "main", PIPELINE, status="done", landed="dropped", reason="Started too early."))
+    def test_a_named_dropped_work_item_counts(self):
+        self.store.save(Run("r", "1", "/x", "main", PIPELINE, stands="finished", landed="dropped", reason="Started too early."))
         (self.tmp / "card.md").write_text(CARD, encoding="utf-8")
         self.run_main("ask", str(self.tmp / "card.md"))
         (one,) = json.loads(self.run_main("needs-you", "--json"))["decisions"]

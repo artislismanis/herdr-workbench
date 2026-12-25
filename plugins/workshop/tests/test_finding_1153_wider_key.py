@@ -15,7 +15,7 @@ class WiderKey(unittest.TestCase):
         for key in files:
             self.engine.store.note("r", key, "reverted", pr=f"https://x/pull/{key}", commit=f"c{key}")
         run = self.swept(self.guard("a.py"), self.guard("b.py"))
-        self.assertEqual(run.reason, "1 of 2: Create a ticket: Guard a.py?")
+        self.assertEqual(run.reason, "1 of 2: Create a work item: Guard a.py?")
 
 
 if __name__ == "__main__":

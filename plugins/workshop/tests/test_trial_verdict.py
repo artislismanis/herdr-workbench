@@ -20,7 +20,7 @@ from workshop.store import Store  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
 SETTINGS = {"model": "opus", "effort": "medium", "share": 50}
-STEP = {"id": "implement", "model": "sonnet", "effort": "high"}
+STEP = {"id": "build", "model": "sonnet", "effort": "high"}
 
 
 def ev(kind, key, **fields):
@@ -43,7 +43,7 @@ def run(key, arm, usd=10.0, bugs=0, red=0, checked=True, ended=True, rounds=1, o
     on, pr = on or drawn(arm), f"https://github.com/o/r/pull/{key}"
     found = [ev("claimed", key)]
     for n in range(rounds):
-        found += [ev("step", key, step="implement", state="running", **on), ev("spent", key, step="implement", usd=None if usd is None else usd / rounds, minutes=2.0, tokens_in=1, tokens_out=1), ev("step", key, step="implement", state="done", verdict="", **on)]
+        found += [ev("step", key, step="build", state="running", **on), ev("spent", key, step="build", usd=None if usd is None else usd / rounds, minutes=2.0, tokens_in=1, tokens_out=1), ev("step", key, step="build", state="done", verdict="", **on)]
     found += [ev("step", key, step="open-pr", state="done", pr=pr), *(ev("step", key, step="ci", state="done", verdict="FAILED") for _ in range(red))]
     if ended:
         found.append(ev("finished", key, pr=pr))
@@ -162,7 +162,7 @@ class Verdicts(unittest.TestCase):
 
     def test_a_run_that_changed_arm_counts_in_neither(self):
         log = [*run("1", "main"), *run("2", "trial")]
-        moved = [ev("claimed", "3"), ev("step", "3", step="implement", state="running", **drawn("trial")), ev("step", "3", step="implement", state="running", **drawn("main")), ev("finished", "3", pr="")]
+        moved = [ev("claimed", "3"), ev("step", "3", step="build", state="running", **drawn("trial")), ev("step", "3", step="build", state="running", **drawn("main")), ev("finished", "3", pr="")]
         one = judged(log + moved)
         self.assertEqual((one["main_runs"], one["trial_runs"], one["moved"]), (1, 1, 1))
 
@@ -183,9 +183,9 @@ class Trials(unittest.TestCase):
         self.assertEqual([(one["main_runs"], one["trial_runs"]) for one in verdict.trials([*mains, *other])], [(10, 1)])
 
     def test_two_trials_with_no_hash_have_a_name_each_and_the_newest_run_ranks_first(self):
-        other = [e | ({"step": "ai-review"} if e.get("step") == "implement" else {}) for e in run("2", "main", on=old("main"))]
+        other = [e | ({"step": "ai-review"} if e.get("step") == "build" else {}) for e in run("2", "main", on=old("main"))]
         found = {one["trial_name"]: one["rank"] for one in map(verdict.logged, verdict.trials([*run("1", "main", on=old("main")), *other]))}
-        self.assertEqual(found, {"implement, no hash": 2, "ai-review, no hash": 1})
+        self.assertEqual(found, {"build, no hash": 2, "ai-review, no hash": 1})
 
     def test_what_makes_a_new_trial(self):
         base = {"model": "opus", "effort": "low", "prompt": "a.md", "again": "b.md", "share": 50}
@@ -279,7 +279,7 @@ class Printed(unittest.TestCase):
         self.assertEqual([{name: e[name] for name in fields} for e in lines[-2:]], [{name: one[name] for name in fields} for one in found["trials"]])
         sent = {one["key"] for one in otel.record(lines[0], event_table.table(), 0)["attributes"]}
         self.assertLessEqual({"step", "trial", "verdict", "decides", "gap", "low", "high", "main_runs", "trial_runs", "runs_to_come"}, sent)
-        table = text.partition("Trial on implement")[2].splitlines()
+        table = text.partition("Trial on build")[2].splitlines()
         self.assertIn("main on sonnet at high, trial on opus at medium", table[0])
         for name in verdict.PAIRED:  # the event, the JSON and the print agree on both arms
             row = next(row for row in table if row.strip().startswith(verdict.SAID[name]))

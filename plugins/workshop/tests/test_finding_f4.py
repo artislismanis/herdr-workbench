@@ -17,7 +17,7 @@ class Finding(unittest.TestCase):
     run_main, listed, only, decided = base.Listed.run_main, base.Listed.listed, base.Listed.only, base.Listed.decided
 
     def test_a_capital_yes_does_not_reject_the_gate(self):
-        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
         with mock.patch("workshop.engine.Engine.reject") as rejected, mock.patch("workshop.engine.Engine.approve"), mock.patch("workshop.engine.Engine.explain", return_value=""):
             self.run_main("decide", number, "Yes")

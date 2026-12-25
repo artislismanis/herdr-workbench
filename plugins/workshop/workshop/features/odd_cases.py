@@ -81,7 +81,7 @@ def stats_lines(events: list[dict[str, Any]]) -> list[str]:
 EVENTS = {
     "odd_cases": Event(
         "2026-12-24",
-        "A plan that was given the list of odd cases ended. A ticket in cell `S-low` gets no list, and logs none.",
+        "A plan that was given the list of odd cases ended. A work item in cell `S-low` gets no list, and logs none.",
         {"cases": Field("how many bullets of the plan carry the mark of a case", mark=NUMBER)},
     )
 }

@@ -1,3 +1,3 @@
-# A large ticket in parts: a short talk splits it into sub-topics, each gets a draft, a talk or nothing as its depth
-# says, and a last talk joins them into one design. A ticket that's already designed gets the queue step. A repo opts in.
+# A large work item in parts: a short talk splits it into sub-topics, each gets a draft, a talk or nothing as its depth
+# says, and a last talk joins them into one design. A work item that's already designed gets the queue step. A repo opts in.
 steps = ["outline", "join", "queue"]

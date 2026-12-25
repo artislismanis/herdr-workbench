@@ -1,4 +1,4 @@
-"""A merged ticket whose checks are stopped in a later week brings no spend from before that week to the share."""
+"""A merged work item whose checks are stopped in a later week brings no spend from before that week to the share."""
 
 import isolation  # noqa: F401
 import sys

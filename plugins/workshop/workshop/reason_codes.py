@@ -84,13 +84,13 @@ KINDS = (
     ("agent gone", r"Agent \S+ has gone, so"),
     ("quiet", r"Agent \S+ showed nothing new for"),
     ("deadline", r"\S+ passed its deadline of"),
-    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
+    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The \S+( item)? needs clarifying|The AI review needs your call"),
     ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
     ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
     ("setup", r"Set git user|no prompt called|\S+ has gone, and \S+ with it|\S+ is checked out in|The worktree (may|still) hold|Putting the change's files back|The diff you said yes to may be only partly applied|\S+ is blocked at Claude Code's trust prompt|\S+ has changed since the last review|\S+ holds no work, and workshop can't"),
     ("stack", r"The PR for \S+ below it|\S+ has commits of its own on|Moving onto"),
     ("safety", r"\S+ (went against|ended, but) the diff rules|\S+ committed what looks like a secret|\S+ adds or changes hooks|The hooks in|\S+ changed (lockfiles|tracked files)|\S+ left processes running|\S+ is read-only but changed|The agreed glossary and ADRs look like|The clone at .+ has a (tag|local branch) named"),
-    ("commit refused", r"origin/\S+ isn't merged into|Merging the PR's head|Couldn't move|The agreed glossary and ADRs weren't written|The ticket's design has a glossary"),
+    ("commit refused", r"origin/\S+ isn't merged into|Merging the PR's head|Couldn't move|The agreed glossary and ADRs weren't written|The \S+( item)?'s design has a glossary"),
     ("push refused", r"Someone else pushed|The PR's head is|The PR is \S+, so workshop won't push|Its checkout is at|The worktree is on|The fixes in|GitHub has"),
     ("report", r"\S+ finished without writing|\S+ gave no valid verdict|\S+ left (hidden tests|a report)|\S+ showed nothing:|\S+ has nothing to check|\S+ needs (branch|a title)|The line `OWNS:|PR \d+ and PR \d+ both own|A HANDOFF line|PR \d+'s size wasn't set|The report's glossary|\S+ is missing, so there is nothing to post|You approved proposal|\S+ has no readable|\S+ says .* with no blocking finding|This TOPIC line in|\S+ lists no sub-topics"),
     ("proof", r"The proof's|A hidden test's run|The hidden tests go where|A finding's test run would write|The check says a hidden test"),
@@ -209,7 +209,7 @@ def caps(events: list[dict[str, Any]]) -> dict[int, str]:
         if e["type"] == "step":
             last = e["step"]
             logged.add(last)
-        elif e["type"] == "parked" and _capped(e):
+        elif e.get("held_as") == "stop" and _capped(e):
             first = e["reason"].partition(" ")[0]
             found[at] = first if first in logged or CAPPED.match(e["reason"]) else last
     return found

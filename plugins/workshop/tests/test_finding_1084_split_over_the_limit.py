@@ -25,10 +25,10 @@ class SplitOverTheLimit(test_engine_planning.Prepare):
             with mock.patch("workshop.sources.run", gh), mock.patch("workshop.sources.run_json", lambda *argv, **kwargs: (gh(*argv), {"id": 1})[1]):
                 return github.add_part("7", "7" if blocker else "", title, body)
 
-        self.ticket.add_part = add_part
+        self.work_item.add_part = add_part
         run = self.agree(self.start())
         run = self.agree(run, "design", "### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
-        self.assertEqual((run.status, len(met)), ("running", 1), run.reason)
+        self.assertEqual((run.stands, len(met)), ("working", 1), run.reason)
         self.engine.advance(run)
         self.assertEqual(filed, ["Docs"])
 

@@ -24,10 +24,10 @@ class SharedRow(unittest.TestCase):
         engine = Engine(tools, store, lambda run: None, FakeThrottle())
         at = datetime(2026, 11, 9, 2)
         for key, extra in (("DE-71", {}), ("rv-5", {"replying": True})):
-            run = make(key, "parked", reason="It broke.", pr=URL, **extra)
+            run = make(key, "stop", reason="It broke.", pr=URL, **extra)
             store.save(run)
             with mock.patch("workshop.store.now", return_value=at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")):
-                store.event(run, "parked", reason=run.reason)
+                store.event(run, "stop", reason=run.reason)
         for minutes in (35, 40, 180):
             with mock.patch.object(tick.time, "time", return_value=at.timestamp() + minutes * 60):
                 tick.look_after(engine, {"repos": {}})

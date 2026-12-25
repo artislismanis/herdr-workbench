@@ -24,7 +24,7 @@ class UnreadCommits(Case):
         run = self.refused()
         with mock.patch.object(self.tools, "secrets_committed", side_effect=ToolError("git log timed out")):
             run = self.finish(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.engine.restack(run)
         self.assert_unmoved()
 
@@ -32,7 +32,7 @@ class UnreadCommits(Case):
         run = self.refused()
         with mock.patch.object(self.tools, "secrets_committed", side_effect=ToolError("git log timed out")):
             run = self.engine.accept(self.finish(run))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.engine.restack(run)
         self.assert_unmoved()
 
@@ -40,7 +40,7 @@ class UnreadCommits(Case):
         run = self.refused()
         with mock.patch.object(self.tools, "agent_status", return_value="gone"):
             run = self.engine.advance(run)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assert_unmoved()
 
 

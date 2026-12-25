@@ -45,10 +45,10 @@ A trial sends some runs to each arm over the same weeks. Name your figures in th
 
 ### Compare a change to code by date
 
-For figures on tickets, make two exports. Each prints the path of its JSON file. [Field stats](../reference/field-stats.md) explains the fields.
+For figures on work items, make two exports. Each prints the path of its JSON file. [Field stats](../reference/field-stats.md) explains the fields.
 
 1. Before your workshop takes the change, run `workshop stats --share --since <first day to count>`. Copy the file elsewhere, as another export that day replaces it.
-2. Let all runs that began on the old code finish. A ticket counts on the day it finishes, with all its spend.
+2. Let all runs that began on the old code finish. A work item counts on the day it finishes, with all its spend.
 3. Some weeks later, run `workshop stats --share --since <day after the last old run finished>`.
 4. Compare the field that holds your measure.
 
@@ -72,4 +72,4 @@ For anything with passes or rounds, test 0, 1 and 2 of them. Keep the lowest cou
 Put the figures and the call in the PR that keeps or drops the change. A lasting finding also gets a page in `docs/explanation/`, listed in its `index.md`.
 
 - Kept: [Review on Sonnet outside the high-risk cells](https://github.com/artislismanis/herdr-workshop/pull/740). Its PR holds the offline figures and what to watch.
-- Dropped: [a hook for big tool output](../explanation/tool-output.md). It saved about 5% of the cost of `implement`. The bar was 10%, set before the runs.
+- Dropped: [a hook for big tool output](../explanation/tool-output.md). It saved about 5% of the cost of `build`. The bar was 10%, set before the runs.

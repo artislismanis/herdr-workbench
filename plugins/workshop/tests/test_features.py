@@ -118,7 +118,7 @@ class Checks(unittest.TestCase):
 
 class OnTheEngine(Case):
     def test_a_tick_ended_that_raises_leaves_the_others_and_the_tick_finishes(self):
-        names = ("advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "watch_prs", "check_outcomes", "start_reviews", "check_chat", "start_ready", "start_sweeps", "note_herdr")
+        names = ("advance_all", "ask_lead", "check_work_items", "check_approvals", "finish_merges", "watch_prs", "check_outcomes", "start_reviews", "check_chat", "start_ready", "start_sweeps", "note_herdr")
         good = "def tick_ended(engine, cfg):\n    cfg['ran'] = True\n"
         cfg = {"repos": {}}
         with contextlib.ExitStack() as stack:
@@ -132,7 +132,7 @@ class OnTheEngine(Case):
     def test_a_pr_opened_that_raises_still_records_the_pr(self):
         with added(abad=broken("pr_opened")), redirect_stdout(io.StringIO()):
             run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertNotEqual(run.status, "parked")
+        self.assertNotEqual(run.stands, "stop")
         self.assertTrue(run.pr)
         self.assertEqual(run.counted_pr, run.pr)
         self.assertIn("features/abad.py pr_opened failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
@@ -145,8 +145,8 @@ class OnTheEngine(Case):
                 with added(abad=broken(hook), zgood=good), redirect_stdout(io.StringIO()):
                     run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
                     self.assertTrue(features.having(hook)["zgood"].CALLS)
-                self.assertNotEqual(run.status, "parked")
-                self.assertEqual(run.current["id"], "implement")
+                self.assertNotEqual(run.stands, "stop")
+                self.assertEqual(run.current["id"], "build")
                 self.assertIn(f"features/abad.py {hook} failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
 
 
@@ -317,7 +317,7 @@ def consult(engine, cfg):
 def settle(engine, found):
     SEEN.append(("settle", free(engine), found))
 """
-        stubs = [mock.patch(f"workshop.tick.{name}", return_value=None) for name in ("name_check", "read_limits", "warm_tickets", "look_outcomes", "check_chat", "poll", "sync_checkouts", "score")]
+        stubs = [mock.patch(f"workshop.tick.{name}", return_value=None) for name in ("name_check", "read_limits", "warm_work_items", "look_outcomes", "check_chat", "poll", "sync_checkouts", "score")]
         with added(worker=work, quiet="def consult(engine, cfg):\n    return 'unsettled'\n"):
             for stub in [*stubs, mock.patch("workshop.tick.warm_watched", return_value=set())]:
                 stub.start()

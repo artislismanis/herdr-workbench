@@ -200,7 +200,7 @@ _ensure_workshop() {
     esac
   fi
   ensure_symlink "$dir/bin/workshop" "$WORKSHOP_CLI"
-  # The tick is installed, never enabled: turning it on starts tickets unattended.
+  # The tick is installed, never enabled: turning it on starts work items unattended.
   for unit in "${WORKSHOP_UNITS[@]}"; do
     install_file "$dir/systemd/$unit" "$SYSTEMD_USER/$unit" 644
   done

@@ -41,12 +41,12 @@ class Waits(Case):
         sweep.setUp()
         sweep.tools.denials, sweep.tools.denied_text = [("a", "Bash", "bash_rule")], {"a": COMMAND}
         run = sweep.swept([{**Sweeps.CREATE, "title": f"Allow {COMMAND}"}])
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         self.assertNotIn(PLAIN, (sweep.engine.store.root / "events.jsonl").read_text(encoding="utf-8") + remind.asked(run))
 
     def test_the_event_for_what_the_lead_agent_says(self):
         run = self.denied()
-        run.status, run.reason = "parked", "tasks failed: a test hung"
+        run.stands, run.reason = "stop", "tasks failed: a test hung"
         self.tools.replies = [json.dumps({"retry": False, "why": f"It needs {COMMAND}"})]
         lead.look_stopped(self.engine, run, {})
         self.assertNotIn(PLAIN, self.log())

@@ -8,13 +8,13 @@
 - The next `ai-review` and `security` prompts hold each note given to the run. A review that passed before the builder read the note runs again.
 - The reviews can pass with a note still unread. The run then goes back to the builder, which uses up no round.
 
-Where your note and the findings of a review differ, the builder follows yours. The text goes to the agents and to `answers.md` in the run folder. It never goes on the ticket or in `events.jsonl`.
+Where your note and the findings of a review differ, the builder follows yours. The text goes to the agents and to `answers.md` in the run folder. It never goes on the work item or in `events.jsonl`.
 
 `workshop status` marks a run whose note still waits for a builder. In `--json` the mark is `unread_note`. Both the note and the mark stay when you run `workshop start --restart`.
 
-## The Lead leaves notes too
+## The Principal leaves notes too
 
-The Lead is the [lead agent](../../../../docs/reference/lead-agent.md). It leaves a note for a run that loses [a clash of two plans](plan_clash.md). Each prompt with that note says no person decided it, and so does `answers.md`. The builder follows it, but it rules out no review finding. Its `note_left` event has `by` as `lead`.
+The Principal is the [Operator](../../../../docs/reference/lead-agent.md). It leaves a note for a run that loses [a clash of two plans](plan_clash.md). Each prompt with that note says no person decided it, and so does `answers.md`. The builder follows it, but it rules out no review finding. Its `note_left` event has `by` as `lead`.
 
 ## `--stop` ends the step
 
@@ -26,7 +26,7 @@ Workshop treats this as a stop you made. It starts no agent and retries nothing.
 
 ## `--stop` ends a check or a review
 
-`--stop` also ends a running [second check](second_check.md) or independent review. No verdict is recorded and nothing goes on the ticket or PR. No agent gets your text, as a checker takes no word from a person.
+`--stop` also ends a running [second check](second_check.md) or second AI review. No verdict is recorded and nothing goes on the work item or PR. No agent gets your text, as a checker takes no word from a person.
 
 `workshop retry` starts it again and `workshop drop` ends it. A dropped check starts none on that commit, but a new commit gets one. A dropped review gets no new one. A merge that waited for a check or review still waits for you.
 

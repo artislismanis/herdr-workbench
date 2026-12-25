@@ -19,7 +19,7 @@ from .pipeline import EFFORTS, PREPARES, RISKS, SHIPPED, SIZES, blocks
 from .reason_codes import KINDS
 from .events import came_back
 from .shell import ToolError, run
-from .stats import _by, _causes, _count, _drafted, _staged, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
+from .stats import _by, _causes, _count, _drafted, _staged, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _work_item_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
 
 SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, nearest-rank 90th percentile and largest
@@ -46,9 +46,9 @@ FIELDS = {
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
-NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
-WHAT = {"answer", "retry", "rethink", "pass", "drop", "resume", "approve", "reject", "talk", "override", "restart", "self-review"}
-STEPS = {*blocks(), *PREPARES, "lead", "lead-stops", "lead-chat", "workstream-lead", "score", "self-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
+NOT_A_WORK_ITEM = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
+WHAT = {"answer", "retry", "rethink", "override", "drop", "resume", "approve", "reject", "talk", "over-cap", "restart", "your-review"}
+STEPS = {*blocks(), *PREPARES, "principal", "lead", "operator", "score", "your-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)
@@ -57,7 +57,7 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 WEEK = re.compile(r"\d{4}-W\d{2}")
 VERSION = re.compile(r"[0-9a-f]{12}")  # as features/versions.py makes it
 KINDS = {"blocking", "note", "needs you", "pre-existing"}
-STYLES = ("drafted", "talked", "staged")  # how a ticket was prepared, in the order its rows come at each size
+STYLES = ("drafted", "talked", "staged")  # how a work item was prepared, in the order its rows come at each size
 STEPS |= {step for path in SHIPPED.glob("*.toml") for step in tomllib.loads(path.read_text(encoding="utf-8"))["steps"]}
 
 
@@ -112,14 +112,14 @@ def _read(pattern: str, *argv: str) -> str | None:
     return found[0] if found else None
 
 
-def _tickets(events: list[dict[str, Any]], numbers: dict[str, str], since: str) -> tuple[set[tuple[str, str]], int, set[tuple[str, str]]]:
-    """The ticket deliveries that finished in the window, how many other runs did (on a PR, a review or a sweep), and the analysis runs, counted apart."""
+def _work_items(events: list[dict[str, Any]], numbers: dict[str, str], since: str) -> tuple[set[tuple[str, str]], int, set[tuple[str, str]]]:
+    """The work item deliveries that finished in the window, how many other runs did (on a PR, a review or a sweep), and the analysis runs, counted apart."""
     finished = {(e["repo"], e["key"]): e["at"][:10] for e in events if e["type"] == "finished" and e["repo"] in numbers}
-    paid = {(e["repo"], e["key"]) for e in events if e["type"] == "spent" and not e.get("scorer")}  # a grade alone makes no ticket
+    paid = {(e["repo"], e["key"]) for e in events if e["type"] == "spent" and not e.get("scorer")}  # a grade alone makes no work item
     found = {run for run in finished.keys() & paid if finished[run] >= since}
     analysis = found & analysed(events)
-    tickets = {run for run in found if not NOT_A_TICKET.fullmatch(run[1])} - analysis
-    return tickets, len(found) - len(tickets) - len(analysis), analysis
+    work_items = {run for run in found if not NOT_A_WORK_ITEM.fullmatch(run[1])} - analysis
+    return work_items, len(found) - len(work_items) - len(analysis), analysis
 
 
 def _listed(counts: dict[str, int], allowed: set[str], name: str, count: str = "count") -> list[dict[str, Any]]:
@@ -167,8 +167,8 @@ def _shadow(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     return [{"source": name, "judged": n["judged"], "matched": n["matched"], "false_approvals": n["false"], "missed_savings": n["missed"], "restacked": n["restacked"], "agreement": round(n["matched"] / n["judged"], 4) if n["judged"] else None} for name, n in sorted(judged.items())]
 
 
-def _splits(events: list[dict[str, Any]], inside: list[dict[str, Any]], by_ticket: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    """A split's spend and wall time cover the original ticket and its parts, once each has finished."""
+def _splits(events: list[dict[str, Any]], inside: list[dict[str, Any]], by_work_item: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """A split's spend and wall time cover the original work item and its parts, once each has finished."""
     began: dict[tuple[str, str], float] = {}
     ended: dict[tuple[str, str], float] = {}
     for e in events:
@@ -182,7 +182,7 @@ def _splits(events: list[dict[str, Any]], inside: list[dict[str, Any]], by_ticke
             runs = [(e["repo"], key) for key in [e["key"].removeprefix("prep-"), *e["parts"]]]
             parts.append(len(runs))
             if all(run in ended for run in runs):
-                rows = [e for repo, key in runs for e in by_ticket[f"{repo}/{key}"]]
+                rows = [e for repo, key in runs for e in by_work_item[f"{repo}/{key}"]]
                 if any(e["usd"] is not None for e in rows):  # a split with no priced round is left out, not costed at 0
                     spend.append(_totals(rows)["usd"])
                 wall.append((max(ended[run] for run in runs) - min(began[run] for run in runs)) / 60)
@@ -194,31 +194,31 @@ def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     style = dict.fromkeys(_drafted(events), "drafted") | dict.fromkeys(_staged(events), "staged")
     sized: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     signed: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    prep: dict[tuple[str, str], float] = {}  # only for tickets with a priced preparing round
+    prep: dict[tuple[str, str], float] = {}  # only for work items with a priced preparing round
     for e in events:
-        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        work_item = (e["repo"], e["key"].removeprefix("prep-"))
         if e["type"] == "sized" and e["key"].startswith("prep-"):
-            sized[ticket].append(e)
+            sized[work_item].append(e)
         elif e["type"] == "signed_off":
-            signed[ticket].append(e)
+            signed[work_item].append(e)
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
             if e["usd"] is not None:
-                prep[ticket] = prep.get(ticket, 0) + e["usd"]
+                prep[work_item] = prep.get(work_item, 0) + e["usd"]
     found: dict[tuple[str, str], tuple[list[float], list[float]]] = {(size, kind): ([], []) for size in SIZES for kind in STYLES}
-    for ticket, chosen in sized.items():
-        if ticket in signed and chosen[-1]["size"] in SIZES and signed[ticket][-1]["at"][:10] >= since:  # the last size chosen, and the whole of the time to sign off
-            costs, minutes = found[chosen[-1]["size"], style.get(ticket, "talked")]
-            if ticket in prep:
-                costs.append(prep[ticket])
-            minutes.append((spent_at(signed[ticket][-1]) - spent_at(chosen[0])) / 60)
+    for work_item, chosen in sized.items():
+        if work_item in signed and chosen[-1]["size"] in SIZES and signed[work_item][-1]["at"][:10] >= since:  # the last size chosen, and the whole of the time to sign off
+            costs, minutes = found[chosen[-1]["size"], style.get(work_item, "talked")]
+            if work_item in prep:
+                costs.append(prep[work_item])
+            minutes.append((spent_at(signed[work_item][-1]) - spent_at(chosen[0])) / 60)
     return [{"size": size, "style": kind, "cost_usd": spread(found[size, kind][0]), "minutes": spread(found[size, kind][1])} for size in SIZES for kind in STYLES]
 
 
-def _first_pass(events: list[dict[str, Any]], tickets: set[tuple[str, str]]) -> dict[str, int]:
-    """The first two lines of `stats`, over the tickets in the window only."""
-    mine = [e for e in events if (e["repo"], e["key"]) in tickets]
+def _first_pass(events: list[dict[str, Any]], work_items: set[tuple[str, str]]) -> dict[str, int]:
+    """The first two lines of `stats`, over the work items in the window only."""
+    mine = [e for e in events if (e["repo"], e["key"]) in work_items]
     head, _, _ = _headline(mine, [e for e in mine if e["type"] == "spent"])
-    return {"tickets": len(tickets), "first_pass": head["first_pass"], "first_pass_machine": head["first_pass_machine"]}
+    return {"tickets": len(work_items), "first_pass": head["first_pass"], "first_pass_machine": head["first_pass_machine"]}
 
 
 def _findings(inside: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -276,12 +276,12 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
             numbers.setdefault(e["repo"], f"repo-{len(numbers) + 1}")
     inside = [e for e in events if e["at"][:10] >= since]
     spent = [e for e in events if e["type"] == "spent" and e["repo"] in numbers]
-    by_ticket = _by(spent, _ticket_of)  # preparing a ticket is part of what it cost
-    tickets, other_runs, analysis = _tickets(events, numbers, since)
+    by_work_item = _by(spent, _work_item_of)  # preparing a work item is part of what it cost
+    work_items, other_runs, analysis = _work_items(events, numbers, since)
     cells = {(e["repo"], e["key"]): word(e["cell"] or "none", CELLS) for e in events if e["type"] == "profiled"}  # the last one a run got
 
     def figures(runs: list[tuple[str, str]]) -> dict[str, Any]:
-        rows = [by_ticket[f"{repo}/{key}"] for repo, key in runs]
+        rows = [by_work_item[f"{repo}/{key}"] for repo, key in runs]
         return {"cost_usd": spread([_totals(some)["usd"] for some in rows if any(e["usd"] is not None for e in some)]), "rounds": spread([_count([e for e in some if not e["key"].startswith("prep-")]) for some in rows]), "minutes": spread([_totals(some)["minutes"] for some in rows])}
 
     days = sorted(e["at"][:10] for e in inside)
@@ -300,10 +300,10 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "workshop_version": workshop,
         "claude_code_version": claude,
         "models": _listed(models, MODELS, "model", "rounds"),
-        "tickets": {"finished": len(tickets), "other_runs_finished": other_runs, "unpriced": sum(_totals(by_ticket[f"{repo}/{key}"])["unpriced"] for repo, key in tickets), **figures(sorted(tickets))},
+        "tickets": {"finished": len(work_items), "other_runs_finished": other_runs, "unpriced": sum(_totals(by_work_item[f"{repo}/{key}"])["unpriced"] for repo, key in work_items), **figures(sorted(work_items))},
         "analysis": {"finished": len(analysis), "cost_usd": figures(sorted(analysis))["cost_usd"]},
-        "cells": [{"cell": cell, "tickets": len(runs), **figures(runs)} for cell in sorted({cells.get(run, "none") for run in tickets}) for runs in [sorted(run for run in tickets if cells.get(run, "none") == cell)]],
-        "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in tickets if run[0] == repo)]],
+        "cells": [{"cell": cell, "tickets": len(runs), **figures(runs)} for cell in sorted({cells.get(run, "none") for run in work_items}) for runs in [sorted(run for run in work_items if cells.get(run, "none") == cell)]],
+        "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in work_items if run[0] == repo)]],
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
         "self_review_reworks": sum(e["type"] == "rework" for e in inside),
         "send_back_causes": _cause_counts(inside),
@@ -313,10 +313,10 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "steps": steps,
         "arms": _arms(events, since),
         "versions": _by_version(events, since),
-        "splits": _splits(events, inside, by_ticket),
+        "splits": _splits(events, inside, by_work_item),
         "shadow": _shadow(events, since),
         "prepare": _prepare(events, since),
-        "first_pass": _first_pass(events, tickets),
+        "first_pass": _first_pass(events, work_items),
         "findings": _findings(inside),
         "scores": _scores(events, inside, numbers),
         "acceptance_tests": {

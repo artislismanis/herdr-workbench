@@ -18,6 +18,6 @@ class NewerCopy(unittest.TestCase):
         ):
             source = mock.Mock(comments=lambda key, since, today=today: today)
             with self.subTest(name), mock.patch.object(test_escaped.escaped, "make_source", return_value=source):
-                (self.folder / "brief.md").write_text(f"# 7: Count\n\n{brief}\n")
+                (self.folder / "work-item.md").write_text(f"# 7: Count\n\n{brief}\n")
                 (self.folder / "ticket.json").write_text(json.dumps({"ticket": {"key": "7", "title": "Count", "body": copied}, "decided": []}))
-                self.assertEqual((self.made() / "run" / "brief.md").read_text(), test_escaped.escaped.LEFT_OUT)
+                self.assertEqual((self.made() / "run" / "work-item.md").read_text(), test_escaped.escaped.LEFT_OUT)

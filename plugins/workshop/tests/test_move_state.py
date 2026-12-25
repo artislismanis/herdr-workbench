@@ -163,19 +163,19 @@ class Moves(State):
 
     def test_a_run_in_each_state_moves_with_its_code(self):
         cases = (
-            ({"status": "running"}, ("working", "", "")),
-            ({"status": "running", "held": "5h limit", "reason_code": "usage"}, ("working", "usage", "")),
-            ({"status": "parked", "reason": "Broke.", "reason_code": "broken"}, ("held", "broken", "Broke.")),
-            ({"status": "parked", "reason": "Broke."}, ("held", "unknown", "Broke.")),
-            ({"status": "waiting", "reason": "Which?"}, ("held", "unknown", "Which?")),
-            ({"status": "running", "your_turn": True}, ("held", "unknown", "")),
-            ({"status": "done", "your_turn": True}, ("finished", "", "")),
+            ({"status": "running"}, ("working", "", "", "")),
+            ({"status": "running", "held": "5h limit", "reason_code": "usage"}, ("working", "", "usage", "")),
+            ({"status": "parked", "reason": "Broke.", "reason_code": "broken"}, ("held", "stop", "broken", "Broke.")),
+            ({"status": "parked", "reason": "Broke."}, ("held", "stop", "unknown", "Broke.")),
+            ({"status": "waiting", "reason": "Which?"}, ("held", "wait", "unknown", "Which?")),
+            ({"status": "running", "your_turn": True}, ("held", "", "unknown", "")),
+            ({"status": "done", "your_turn": True}, ("finished", "", "", "")),
         )
         for n, (old, _) in enumerate(cases):
             self.write(f"runs/shop--K-{n}.json", run(f"K-{n}", **old))
         self.apply()
         found = [self.read(f"runs/shop--K-{n}.json") for n in range(len(cases))]
-        self.assertEqual([(one["state"], one["reason_code"], one["reason"]) for one in found], [new for _, new in cases])
+        self.assertEqual([(one["state"], one.get("held_as", ""), one["reason_code"], one["reason"]) for one in found], [new for _, new in cases])
         self.assertEqual([one["your_turn"] for one in found], [False] * 5 + [True] * 2)
         self.assertEqual({one["format"] for one in found}, {2})
         self.assertFalse(any("status" in one for one in found))
@@ -231,6 +231,9 @@ class Moves(State):
             (event("held", reason="", reason_code=""), {"held_as": "limit"}),
             (event("files_held", reason="x"), {}),
             (event("intervened", what="self-review", step="implement"), {"what": "your-review", "step": "build"}),
+            (event("intervened", what="pass", step="qa"), {"what": "override"}),
+            (event("intervened", what="override", step=""), {"what": "over-cap"}),
+            (event("scored", what="pass"), {}),
             (event("send_back_cause", source="self-review", causes=["tests"]), {"source": "your-review"}),
             (event("scored", target="implement", label="implement"), {"target": "build"}),
             (event("independent_review", delivery="K-1", pr="u"), {"type": "second_ai_review"}),
@@ -534,6 +537,7 @@ class Refusals(State):
             (23, "the Lead", ("claude", "--settings", f"{state}/lead/.claude/settings.flag.json"), "/"),
             (24, "the Lead", ("claude", "--resume", "x"), f"{state}/lead"),
             (27, "the Lead", ("claude", "--name", "Lead"), "/"),
+            (28, "the Lead", ("claude", "--name", "Principal"), "/"),
             (25, "an agent, shop--K-1", ("claude", "--add-dir", f"{state}/runs/shop--K-1", "--model", "opus"), "/"),
             (26, "an agent, /trees/shop/k-2/src", ("node", "/bin/claude", "--resume", "x"), "/trees/shop/k-2/src"),
         ):
@@ -654,18 +658,7 @@ class Named(State):
 
 
 class Loads(State):
-    def test_the_swapped_code_loads_a_run_in_each_state_with_every_field(self):
-        words, package = script("rename_words"), self.temp / "swapped" / "workshop"
-        shutil.copytree(Path(isolation.__file__).parents[1] / "workshop", package, ignore=shutil.ignore_patterns("__pycache__"))
-        tables, faults = words.load(sorted(words.TABLES.glob("*.toml")))
-        self.assertEqual(faults, [])
-        for path in package.glob("*.py"):
-            text = words.swap(path.read_text(encoding="utf-8"), True, tables)
-            if path.name == "store.py":  # what the swap leaves to a person
-                text = text.replace("status: str", "state: str").replace("self.status", "self.state").replace("FORMAT = 1 ", "FORMAT = 2 ")
-            path.write_text(text, encoding="utf-8")
-            if path.stem in tables["files"]:
-                path.rename(path.with_stem(tables["files"][path.stem][0]))
+    def test_the_code_loads_a_run_in_each_state_with_every_field(self):
         more = {"loops": {"implement#": 1}, "brief_changed": True, "sent_back": "implement", "prompted_with": ["", "self-review", self.at("implement.md")], "held": "", "hold_reason": "", "landed": "", "outcome": ""}
         states = {"K-1": run("K-1", "running"), "K-2": run("K-2", "parked", reason=CAP), "K-3": run("K-3", "waiting", reason="Which?", reason_code="question"),
                   "K-4": run("K-4", "running", your_turn=True), "K-5": run("K-5", "done", landed="merged", outcome="merged")}
@@ -682,13 +675,13 @@ from workshop.store import Run, Store, run_from
 known = {field.name for field in fields(Run)} | {"format"}
 for path in sorted(Path(sys.argv[2], "runs").glob("*.json")):
     saved, run = json.loads(path.read_text()), run_from(path.read_text(), path)
-    print(json.dumps([sorted(set(saved) - known), run.state == saved["state"], saved["state"], saved["reason_code"], run.your_turn, run.current["id"], run.work_item_changed]))
+    print(json.dumps([sorted(set(saved) - known), run.state == saved["state"], saved["state"], run.stands, saved["reason_code"], run.your_turn, run.current["id"], run.work_item_changed]))
 """
-        said = subprocess.run([sys.executable, "-B", "-c", load, str(package.parent), str(self.root)], capture_output=True, text=True)
+        said = subprocess.run([sys.executable, "-B", "-c", load, str(Path(isolation.__file__).parents[1]), str(self.root)], capture_output=True, text=True)
         self.assertEqual(said.returncode, 0, said.stderr)
         self.assertEqual([json.loads(line) for line in said.stdout.splitlines()], [
-            [[], True, "working", "", False, "build", True], [[], True, "held", "unknown", False, "build", True], [[], True, "held", "question", False, "build", True],
-            [[], True, "held", "unknown", True, "build", True], [[], True, "finished", "", False, "build", True]])
+            [[], True, "working", "working", "", False, "build", True], [[], True, "held", "stop", "unknown", False, "build", True], [[], True, "held", "wait", "question", False, "build", True],
+            [[], True, "held", "working", "unknown", True, "build", True], [[], True, "finished", "finished", "", False, "build", True]])
         self.assertEqual(self.put_back(), before)
 
 
@@ -735,8 +728,8 @@ class Rules(State):
             self.apply()
             for n, old in enumerate(runs):
                 new = self.read(f"runs/shop--K-{n}.json")
-                self.assertEqual(["state" if key == "status" else key for key in old], list(new), seed)
-                self.assertEqual(shape(old), shape(new), seed)
+                self.assertEqual(["state" if key == "status" else key for key in old] + ["held_as"] * (old["status"] in marks), list(new), seed)
+                self.assertEqual(shape(old), shape({key: value for key, value in new.items() if key != "held_as"}), seed)
             after = self.read("events.jsonl")
             self.assertEqual(len(after), len(events))
             for old, new, line in zip(events, after, (self.root / "events.jsonl").read_text().splitlines()):

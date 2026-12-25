@@ -101,21 +101,21 @@ class Dashboard(unittest.TestCase):
         for rnd, folded in (("0", False), ("3", False), ("4", True), ("9", True), ("12", True)):
             self.assertEqual(bool(re.search(fold.group(1), rnd)), folded, rnd)
 
-    def test_size_and_risk_reads_one_series_a_ticket_and_the_requests_of_each_cell(self):
+    def test_size_and_risk_reads_one_series_a_work_item_and_the_requests_of_each_cell(self):
         spend, requests, _ = queries(panels()[10])
         self.assertIn("sum by (repo, ticket, cell) (sum_over_time(", spend)
         self.assertIn("sum by (cell) (count_over_time(", requests)
         for q in (spend, requests):
             self.assertIn(f'| cell=~".+-.+" | ticket!="" | ticket!~"{PR_RUN}"', q)
 
-    def test_size_and_risk_works_out_what_a_ticket_costs(self):
+    def test_size_and_risk_works_out_what_a_work_item_costs(self):
         spend = [("S-low", c) for c in (10.0, 1.0, 3.0, 2.0)] + [("S-medium", c) for c in (100.0, 10.0, 16.0, 12.0, 14.0)]
         rows = run_sql(queries(panels()[10])[2], A=(("cell", "__value__"), spend), B=(("cell", "__value__"), [("S-low", 6.0), ("S-medium", 5.0)]))
         self.assertEqual(
             rows,
             [
-                {"Size": "S", "Risk": "medium", "Tickets": 5, "Spend": 152, "Spend per ticket": 30.4, "Middle ticket": 14, "Dearest ticket": 100, "Requests per ticket": 1, "Note": ""},
-                {"Size": "S", "Risk": "low", "Tickets": 4, "Spend": 16, "Spend per ticket": 4, "Middle ticket": 2.5, "Dearest ticket": 10, "Requests per ticket": 1.5, "Note": "fewer than 5 tickets"},
+                {"Size": "S", "Risk": "medium", "Work items": 5, "Spend": 152, "Spend per work item": 30.4, "Middle work item": 14, "Dearest work item": 100, "Requests per work item": 1, "Note": ""},
+                {"Size": "S", "Risk": "low", "Work items": 4, "Spend": 16, "Spend per work item": 4, "Middle work item": 2.5, "Dearest work item": 10, "Requests per work item": 1.5, "Note": "fewer than 5 work items"},
             ],
         )
 
@@ -129,14 +129,14 @@ class Dashboard(unittest.TestCase):
         rows = run_sql(share, A=(("kind", "__value__"), [("one-shot", 1.0), ("lead", 5.0)]), B=(("__value__",), [(20.0,)]))
         self.assertEqual(rows, [{"Kind": "lead", "Spend": 5, "Share of total": 0.25}, {"Kind": "one-shot", "Spend": 1, "Share of total": 0.05}])
 
-    def test_lead_spend_is_over_distinct_merged_tickets(self):
+    def test_lead_spend_is_over_distinct_merged_work_items(self):
         panel = panels()[15]
-        self.assertEqual((panel["title"], panel["type"]), ("Lead spend per merged ticket", "stat"))
-        spend, tickets = queries(panel)[0].split(" / ")
-        self.assertIn('| role="lead" | unwrap cost_usd', spend)
-        self.assertTrue(tickets.startswith('count(count by (repo, ticket) (count_over_time({service_name="workshop"} | type="merged"'), tickets)
+        self.assertEqual((panel["title"], panel["type"]), ("Lead spend per merged work item", "stat"))
+        spend, work_items = queries(panel)[0].split(" / ")
+        self.assertIn('| role=~"principal|lead" | unwrap cost_usd', spend)
+        self.assertTrue(work_items.startswith('count(count by (repo, ticket) (count_over_time({service_name="workshop"} | type="merged"'), work_items)
 
-    def test_more_tickets_than_loki_allows_is_an_error_and_not_a_cut_list(self):
+    def test_more_work_items_than_loki_allows_is_an_error_and_not_a_cut_list(self):
         limit = int(re.search(r"(?m)^  max_query_series: (\d+)", LOKI.read_text(encoding="utf-8"))[1])
         cap = int(re.match(r"topk\((\d+),", queries(panels()[10])[0])[1])
         self.assertGreater(limit, 500)
@@ -182,7 +182,7 @@ class GapNames(unittest.TestCase):
     def test_each_split_names_a_lead_and_your_own_session(self):
         for pid, label, template in self.templates():
             with self.subTest(panel=pid, label=label):
-                self.assertIn('{{ else if eq .role "lead" }}lead', template)
+                self.assertIn('{{ else if or (eq .role "principal") (eq .role "lead") (eq .role "operator") }}{{ .role }}', template)
                 self.assertIn("{{ else if not (or .repo .ticket .step .role .cell .round) }}own session", template)
 
     def test_each_split_but_host_names_a_one_shot_call(self):
@@ -192,7 +192,7 @@ class GapNames(unittest.TestCase):
 
     def test_doc_explains_each_gap_name(self):
         doc = DOC.read_text(encoding="utf-8")
-        for name in ("lead", "own session", "one-shot", "no host", "no ticket", "none", "untagged"):
+        for name in ("principal", "lead", "operator", "own session", "one-shot", "no host", "no work item", "none", "untagged"):
             with self.subTest(name=name):
                 self.assertRegex(doc, rf"(?m)^- `{name}`: ")
 
@@ -307,7 +307,7 @@ class StepCosts(unittest.TestCase):
     def test_a_blank_step_gets_the_gap_name_of_the_other_panels(self):
         cases = {
             "qa": {"step": "qa", "role": "run", "repo": "r"},
-            "lead": {"role": "lead", "repo": "r"},
+            **{role: {"role": role, "repo": "r"} for role in ("principal", "lead", "operator")},
             "own session": {},
             "one-shot": {"repo": "r", "ticket": "1"},
             "untagged": {"role": "run", "repo": "r", "ticket": "1"},
@@ -321,7 +321,7 @@ class StepCosts(unittest.TestCase):
                         gap = ";".join(tags.get(label, "") for label in re.findall(r"\w+", joined))
                         step = tags.get("step", "")
                         for value, pattern in rules:
-                            step = value if re.fullmatch(pattern, gap) else step
+                            step = found.expand(value.replace("$", "\\")) if (found := re.fullmatch(pattern, gap)) else step
                         self.assertEqual(step, name)
 
     def test_each_chart_marks_a_new_version_and_a_new_main_model(self):

@@ -1,4 +1,4 @@
-"""The card for a finding on a merged PR takes a typed answer: docs/reference/workflow.md, "The path of a ticket"."""
+"""The card for a finding on a merged PR takes a typed answer: docs/reference/workflow.md, "The path of a work item"."""
 
 import isolation  # noqa: F401
 import contextlib

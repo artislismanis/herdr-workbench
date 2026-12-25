@@ -26,7 +26,7 @@ PER_TICK = 2  # so a lifted hold or a batch of handovers doesn't burst
 TIMEOUT = 180
 TOOLS = ["Read", "Grep", "Glob"]
 # Characters. Together they keep a prompt well under the tokens past which Haiku costs more (cost.HAIKU_LONG).
-RUBRIC_ROOM, TICKET_ROOM, REPORTS_ROOM, DIFF_ROOM = 20_000, 20_000, 60_000, 120_000
+RUBRIC_ROOM, WORK_ITEM_ROOM, REPORTS_ROOM, DIFF_ROOM = 20_000, 20_000, 60_000, 120_000
 RNG = random.Random()
 
 
@@ -164,7 +164,7 @@ def grade(engine: Engine, cfg: dict[str, Any], scorer: Scorer, delivery: Deliver
         labels="\n".join(f"- {label}" for label in scorer.labels),
         rubric=_cut(rubric, RUBRIC_ROOM),
         folder=files,
-        ticket=_cut((files / "brief.md").read_text(encoding="utf-8", errors="replace"), TICKET_ROOM),
+        ticket=_cut((files / "work-item.md").read_text(encoding="utf-8", errors="replace"), WORK_ITEM_ROOM),
         reports=_reports(engine, run, scorer.target, delivery) or "None.",
         diff=_cut(engine.tools.patch(checkout, finished["fork"], finished["head"]), DIFF_ROOM),
     )
@@ -175,7 +175,7 @@ def grade(engine: Engine, cfg: dict[str, Any], scorer: Scorer, delivery: Deliver
     label = reply["result"].strip()
     if label not in scorer.labels:
         raise ToolError(f"its reply isn't one of the labels: {label[:200]!r}")
-    built = "implement" if scorer.target == "run" else scorer.target
+    built = "build" if scorer.target == "run" else scorer.target
     step_model = next((e.get("model", "") for e in reversed(delivery.before) if e["type"] == "spent" and e["step"] == built and not e.get("check")), "")
     year, week, _ = datetime.fromtimestamp(spent_at(finished), UTC).isocalendar()
     score = scorer.labels[label]

@@ -16,10 +16,10 @@ class AnswerOverTheLimit(test_engine_keeping.FixingCi):
 
         self.tools.checks = refused
         run = self.engine.retry(run, "Go on.")
-        self.assertEqual(run.status, "running", run.reason)
+        self.assertEqual(run.stands, "working", run.reason)
         self.tools.checks = checks
         run = self.later(run)
-        self.assertNotEqual(run.status, "parked", run.reason)
+        self.assertNotEqual(run.stands, "stop", run.reason)
 
 
 for name in [name for name in dir(test_engine_keeping.FixingCi) if name.startswith("test_")]:

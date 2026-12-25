@@ -13,7 +13,7 @@ class StaleReview(landing.Replied):
     def stop_the_review(self):
         for _ in range(6):
             (review,) = landing.independent(self)
-            if review.status != "running":
+            if review.stands != "working":
                 return
             self.report("nothing useful")
         self.fail("the review never stopped")

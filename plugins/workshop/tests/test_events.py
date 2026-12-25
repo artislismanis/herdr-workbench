@@ -69,7 +69,7 @@ class Events(unittest.TestCase):
         for where, kind, given, more in calls():
             with self.subTest(where):
                 self.assertIsInstance(kind, str, "write the type out, so it can be checked")
-                self.assertIn(kind, events.table())
+                self.assertIn(events.logged_as(kind)["type"], events.table())
                 if more:
                     spread.add(kind)
                 else:
@@ -86,9 +86,7 @@ class Events(unittest.TestCase):
         logged["step"] |= {"arm", "model", "share", "effort", "trial", "decides", "guards", "later"}  # the store adds these, and `step` below, for a step on trial
         logged["trial_verdict"] |= verdict.logged(verdict._judged(verdict.Trial("qa", "a1"))).keys()
         logged["week_figure"] |= week_figures.rows([], 0, WORK)[0].keys()
-        logged["parked"].add("step")
-        logged["waiting"].add("step")
-        logged["sent_back"] = {"step", "by", "verdict"}  # on older lines only, before `sent_to`
+        logged["held"] = {"held_as", "step"}.union(*(logged.pop(kind) for kind in events.HELD_AS))
         self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())
         for line in (self.store.history()[-1], self.spent_by_one_call()):
             logged["spent"] |= line.keys() - events.COMMON.keys()
@@ -105,12 +103,12 @@ class Events(unittest.TestCase):
     def test_a_missing_field_is_refused_and_nothing_is_written(self):
         self.store.event(self.run_, "approved")
         before = self.log.read_text()
-        with self.assertRaisesRegex(events.Refused, "a sent_back event needs by, verdict"):
-            self.store.note("r", "1", "sent_back", step="qa")
+        with self.assertRaisesRegex(events.Refused, "a sent_to event needs by, sender, verdict"):
+            self.store.note("r", "1", "sent_to", step="qa")
         self.assertEqual(self.log.read_text(), before)
 
     def test_an_empty_value_counts_as_there(self):
-        self.store.event(self.run_, "held", reason="")
+        self.store.event(self.run_, "limit", reason="")
         self.assertEqual(self.store.history()[-1]["reason"], "")
 
     def test_older_lines_read_back_as_they_are(self):

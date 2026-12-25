@@ -33,7 +33,7 @@ ASKED = "Workshop reads the `Breaks:` line, and turns a `pre-existing` finding t
 LABEL = r"\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*(?:{})[*_`]*\s*:"
 BREAKS = re.compile(LABEL.format("Breaks") + r"(.*)", re.IGNORECASE)
 LABELLED = re.compile(LABEL.format("Breaks|Test|Files"), re.IGNORECASE)
-UNTITLED = "its title is left out, as this repo is public and the ticket isn't an issue here"
+UNTITLED = "its title is left out, as this repo is public and the work item isn't an issue here"
 CLOSES = re.compile(r"\b(?:(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+)+(?=\S*(?:#|/issues/|GH-)\d)", re.IGNORECASE)
 
 
@@ -70,7 +70,7 @@ def asked(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
 
 
 def checked(engine: Engine, run: Run, step: dict[str, Any], text: str, saved: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """The report with each `pre-existing` finding that doesn't stand as `blocking`, and the answers not yet in `saved`. One turned stays so for the round, whatever the reviewer writes over it. One with a ticket stays until its `Breaks:` line names something."""
+    """The report with each `pre-existing` finding that doesn't stand as `blocking`, and the answers not yet in `saved`. One turned stays so for the round, whatever the reviewer writes over it. One with a work item stays until its `Breaks:` line names something."""
     old = [] if run.reviewing else [f for f in findings(text) or [] if f["kind"] == "pre-existing"]
     if not old:
         return text, []
@@ -82,7 +82,7 @@ def checked(engine: Engine, run: Run, step: dict[str, Any], text: str, saved: li
         name = finding["id"], finding["summary"]
         answer = settled.get(name)
         if answer and not answer["said"] and asks and _breaks(blocks[finding["id"]]):
-            answer = None  # a ticket gives way to the line, whichever turn it came in
+            answer = None  # a work item gives way to the line, whichever turn it came in
         answer = answer or dict(zip(("id", "summary"), name)) | _decided(engine, run, step, finding, blocks[finding["id"]], saved, asks, public)
         if answer["said"]:
             why[finding["id"]] = answer["said"]
@@ -132,24 +132,24 @@ def _decided(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, 
             return answer(BY_LINE, why)
         ours = {d.get("note") for d in saved} - {None, ""}  # whole, as a reviewer can start a line with the same words
         block = "\n".join(line for line in block.splitlines() if line not in ours and not LABELLED.match(line))
-        if ticket := _ticket(engine, run, step, finding, block):
-            return answer(BY_TEST, note=f"Workshop has {ticket['link']} for this, so it keeps its label.")
+        if work_item := _work_item(engine, run, step, finding, block):
+            return answer(BY_TEST, note=f"Workshop has {work_item['link']} for this, so it keeps its label.")
         shown, note = _shown(engine, run, step, finding, block, saved)
         if shown == "new":
             return answer(BY_TEST, note)
         if shown == "old":
             place, test = finding["location"] or ", ".join(places(finding, block)), _run_of(saved, finding)
             try:
-                ticket = followups.file_old(engine, run, step, finding, place, "\n".join(block.splitlines()[1:]).strip(), test["test"], test["files"])
+                work_item = followups.file_old(engine, run, step, finding, place, "\n".join(block.splitlines()[1:]).strip(), test["test"], test["files"])
             except (*STOPS, TypeError, AttributeError) as failed:
-                return answer(BY_TEST, f"its test fails where the branch began too, and workshop has no ticket for it: {failed}", failed=f"no ticket: {failed}")
-            return answer(BY_TEST, note=f"Workshop has {ticket['link']} for this, as its test fails where the branch began too.")
+                return answer(BY_TEST, f"its test fails where the branch began too, and workshop has no work item for it: {failed}", failed=f"no work item: {failed}")
+            return answer(BY_TEST, note=f"Workshop has {work_item['link']} for this, as its test fails where the branch began too.")
     lines, touched, failed = _look(engine, run, places(finding, block))
     return answer(lines, f"the branch changed {', '.join(f'`{place}`' for place in touched)}" if touched else "", note, failed)
 
 
-def _ticket(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, str], block: str) -> dict[str, Any] | None:
-    """The ticket an earlier look has for this finding. One in other words takes a judge, as a reviewer can use an id again."""
+def _work_item(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, str], block: str) -> dict[str, Any] | None:
+    """The work item an earlier look has for this finding. One in other words takes a judge, as a reviewer can use an id again."""
     key = ledger.key(step["id"], finding["id"])
     held = [d for d in followups.old_faults(engine, run) if d["finding"] == key]
     return next((d for d in reversed(held) if d["summary"] == finding["summary"] or engine._judge(run, step, "same-finding.md", old=d["summary"], new=block)[0] == "SAME"), None)
@@ -196,7 +196,7 @@ def begins(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
     blocks = finding_blocks(text)
     due = [f for f in findings(text) or [] if f["id"] in named and (f["id"], f["summary"]) not in answered and not _breaks(blocks[f["id"]])]
     public = _exposed(run, step, due)
-    due = [f for f in due if not (public and _is_fault(step, f)) and not _ticket(engine, run, step, f, blocks[f["id"]])]
+    due = [f for f in due if not (public and _is_fault(step, f)) and not _work_item(engine, run, step, f, blocks[f["id"]])]
     if not due or step.get("read_only") and engine._kept_edits(run, step) and not _only_new_files(engine, run):
         return False
     started: list[bool] = []
@@ -263,13 +263,13 @@ def ran(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
     return True
 
 
-def tickets(engine: Engine, run: Run, step: dict[str, Any]) -> dict[str, str]:
-    """By id, what the handover says in place of `candidate follow-up` for a finding with a ticket."""
+def work_items(engine: Engine, run: Run, step: dict[str, Any]) -> dict[str, str]:
+    """By id, what the handover says in place of `candidate follow-up` for a finding with a work item."""
     return {d["id"]: f"pre-existing, in {d['link']}" for d in followups.old_faults(engine, run) if d["step"] == step["id"]}
 
 
 def lines(engine: Engine, run: Run) -> dict[str, str]:
-    """A line of the PR text for each ticket, by the start that marks it as workshop's. No word in it has GitHub close the ticket."""
+    """A line of the PR text for each work item, by the start that marks it as workshop's. No word in it has GitHub close the work item."""
     return {start: f"{start} {CLOSES.sub('', d['title']) or UNTITLED}" for d in followups.old_faults(engine, run) if (start := f"- {d['link']}:")}
 
 
@@ -306,7 +306,7 @@ def turned(saved: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
 
 
 def handover(engine: Engine, run: Run, events: list[dict[str, Any]]) -> list[str]:
-    """A line for each finding still `pre-existing` on the reviewer's word alone, and for each of `ai-review` that has a ticket. Those of `security` are in its own lines."""
+    """A line for each finding still `pre-existing` on the reviewer's word alone, and for each of `ai-review` that has a work item. Those of `security` are in its own lines."""
     last: dict[tuple[str, str], str] = {}
     for event in events:
         if event["type"] == "claimed":
@@ -333,7 +333,7 @@ EVENTS = {
             UNCHECKED: Field("the ids whose lines workshop couldn't check, which keep their kind", mark=ID),
         },
         {
-            BY_TEST: Field("the ids their test decided, or a ticket from an earlier round", "2026-12-25", mark=ID),
+            BY_TEST: Field("the ids their test decided, or a work item from an earlier round", "2026-12-25", mark=ID),
             BY_LINE: Field("the ids their `Breaks:` line turned `blocking`", "2026-12-25", mark=ID),
             BY_PUBLIC: Field("the ids of the security faults that became `blocking`, as the repo is public", "2026-12-25", mark=ID),
         },

@@ -34,12 +34,12 @@ WAITS = {"approved": "a1", "from": "a1", "base": "b1", "branch": "main", "checks
 
 
 class Merges(Case):
-    """A run's PR, green and not approved, in a repo with `merge = "admin"`. Its ticket started as S-low and has those labels."""
+    """A run's PR, green and not approved, in a repo with `merge = "admin"`. Its work item started as S-low and has those labels."""
 
     def setUp(self):
         super().setUp()
         self.run_ = self.to_verify()
-        self.run_.pr, self.run_.cell, self.run_.status = URL, "S-low", "done"
+        self.run_.pr, self.run_.cell, self.run_.stands = URL, "S-low", "finished"
         self.engine.save(self.run_)
         self.tools.pr = {"isDraft": False, "reviewDecision": "REVIEW_REQUIRED", "baseRefName": "main"}
         self.tools.heads, self.tools.ci_head, self.tools.ci = ["a1"], "a1", [{"name": "ci", "state": "SUCCESS", "link": ""}]
@@ -48,12 +48,12 @@ class Merges(Case):
         self.tools.merge = lambda url, admin, sha: self.merged.append(admin)
         self.tools.approve = lambda url, body: self.approved.append(url)
         self.labels("size-s", "risk-low")
-        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(self.ticket, {})), cli_patch("repo_of", return_value=("repo", "9"))):
+        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(self.work_item, {})), cli_patch("repo_of", return_value=("repo", "9"))):
             patch.start()
             self.addCleanup(patch.stop)
 
     def labels(self, *names):
-        self.ticket = mock.Mock(**{"labels.return_value": list(names)})
+        self.work_item = mock.Mock(**{"labels.return_value": list(names)})
 
     def cfg(self, table, act=("merge",)):
         return {"lead": {"act": list(act)}, "repos": {"repo": {"path": str(self.root), "merge": "admin"} | ({"without_me": table} if table else {})}}
@@ -119,7 +119,7 @@ class Merges(Case):
         self.engine.save(self.run_)
         self.refuses("DE-1 is L-low")
 
-    def test_a_ticket_with_no_size_or_no_risk_waits_for_a_person(self):
+    def test_a_work_item_with_no_size_or_no_risk_waits_for_a_person(self):
         for labels in ((), ("size-s",), ("risk-low",)):
             with self.subTest(labels=labels):
                 self.labels(*labels)
@@ -128,12 +128,12 @@ class Merges(Case):
     def test_no_merge_in_act_waits_too(self):
         self.refuses("leaves out merge", act=())
 
-    def test_a_pr_no_run_opened_takes_the_highest_of_the_tickets_it_closes(self):
+    def test_a_pr_no_run_opened_takes_the_highest_of_the_work_items_it_closes(self):
         self.run_.pr = ""
         self.engine.save(self.run_)
         small, medium, unrated = ["size-s", "risk-low"], ["size-m", "risk-low"], ["size-s"]
-        for tickets, why in (({}, "closes no ticket, which has no size"), ({"5": small, "6": unrated}, "has no size or no risk"), ({"5": medium, "6": ["size-s", "risk-high"]}, "is M-high")):
-            self.tools.closes = lambda url: tickets
+        for work_items, why in (({}, "closes no work item, which has no size"), ({"5": small, "6": unrated}, "has no size or no risk"), ({"5": medium, "6": ["size-s", "risk-high"]}, "is M-high")):
+            self.tools.closes = lambda url: work_items
             self.refuses(why)
         self.tools.closes = lambda url: {"5": small, "6": medium}
         self.refuses("isn't approved")
@@ -260,7 +260,7 @@ class Reads(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.ask("review_asked", "main", rules_branches_main=[], protection=ToolError("HTTP 403"), branches_main=on)
 
-    def test_the_tickets_a_pr_closes(self):
+    def test_the_work_items_a_pr_closes(self):
         def pr(author="OWNER", repo="o/r", total=1):
             nodes = [{"number": 5, "repository": {"nameWithOwner": repo}, "labels": {"nodes": [{"name": "size-s"}]}}]
             return {"data": {"resource": {"authorAssociation": author, "baseRepository": {"nameWithOwner": "o/r"}, "closingIssuesReferences": {"totalCount": total, "nodes": nodes}}}}
@@ -271,7 +271,7 @@ class Reads(unittest.TestCase):
 
 
 
-class Tickets:
+class WorkItems:
     """A GitHub-like source: its labels, and `ai` as the way into the queue."""
 
     label = "ai"
@@ -305,9 +305,9 @@ class Queue(Case):
         return {"repos": {"repo": {"path": str(self.root), "source": "github"} | ({"without_me": table} if table else {})}}
 
     def on(self, *labels, person=False):
-        self.engine.person, self.tickets = person, Tickets(*labels)
+        self.engine.person, self.work_items = person, WorkItems(*labels)
         for name in ("workshop.launch.make_source", "workshop.features.without_me.prepare_source", "workshop.without_me.prepare_source"):
-            patch = mock.patch(name, side_effect=(lambda *_: self.tickets) if name.endswith("make_source") else (lambda *_: PrepareSource(self.tickets, {})))
+            patch = mock.patch(name, side_effect=(lambda *_: self.work_items) if name.endswith("make_source") else (lambda *_: PrepareSource(self.work_items, {})))
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -319,16 +319,16 @@ class Queue(Case):
                 if why:
                     with self.assertRaisesRegex((ToolError, Park), why):
                         ask(self.cfg(table))
-                    self.assertEqual(self.tickets.held, list(labels))
+                    self.assertEqual(self.work_items.held, list(labels))
                 else:
                     ask(self.cfg(table))
                 self.on(*labels, person=True)
                 ask(self.cfg(table))
 
     def test_queue_takes_only_what_the_repo_lists(self):
-        self.each(lambda cfg: self.assertEqual((queue(self.engine, cfg, "repo/7"), "ai" in self.tickets.held), ("Queued repo/7.", True)))
+        self.each(lambda cfg: self.assertEqual((queue(self.engine, cfg, "repo/7"), "ai" in self.work_items.held), ("Queued repo/7.", True)))
 
-    def test_a_start_of_a_ticket_not_queued_is_held_to_the_same_list(self):
+    def test_a_start_of_a_work_item_not_queued_is_held_to_the_same_list(self):
         self.each(lambda cfg: start_check(self.engine, cfg, "repo", "7"))
         self.on("size-l", "risk-high", "ai")  # someone queued it
         start_check(self.engine, self.cfg(None), "repo", "7")
@@ -337,15 +337,15 @@ class Queue(Case):
         self.on("size-s", "risk-low")
         with self.assertRaisesRegex(Park, "allows no queueing"):
             begin_prepare(self.engine, self.cfg(None), "repo/7")
-        self.assertEqual(self.tickets.held, ["size-s", "risk-low"])
+        self.assertEqual(self.work_items.held, ["size-s", "risk-low"])
 
     def split(self, *part, person=False):
-        """Ticket 7 with a part, 8, filed at its sign-off."""
+        """Work item 7 with a part, 8, filed at its sign-off."""
         self.on("size-s", "risk-low", person=person)
-        held = {"7": self.tickets.held, "8": list(part)}
-        self.tickets.labels = lambda key: list(held[key])
-        self.tickets.tag = lambda key, label: held[key].append(label)
-        self.tickets.untag = lambda key, label: held[key].remove(label)
+        held = {"7": self.work_items.held, "8": list(part)}
+        self.work_items.labels = lambda key: list(held[key])
+        self.work_items.tag = lambda key, label: held[key].append(label)
+        self.work_items.untag = lambda key, label: held[key].remove(label)
         self.engine.store.note("repo", "prep-7", "part_filed", part="8")
         return held
 
@@ -354,16 +354,16 @@ class Queue(Case):
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7, repo/8.")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, True])
 
-    def test_queue_takes_no_ticket_named_in_the_run_folder(self):
+    def test_queue_takes_no_work_item_named_in_the_run_folder(self):
         self.on("size-s", "risk-low", person=True)
         noted = self.engine.store.root / "runs" / "repo--prep-7"
         noted.mkdir(parents=True, exist_ok=True)
         (noted / "parts.json").write_text('["99"]', encoding="utf-8")
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
 
-    def test_queue_refuses_a_closed_ticket(self):
+    def test_queue_refuses_a_closed_work_item(self):
         held = self.split("size-s", "risk-low", person=True)
-        self.tickets.closed = lambda key: key == "7"
+        self.work_items.closed = lambda key: key == "7"
         with self.assertRaisesRegex(ToolError, "7 is closed, so nothing was queued"):
             queue(self.engine, self.cfg(None), "repo/7")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
@@ -377,8 +377,8 @@ class Queue(Case):
     def test_the_lead_cant_queue_a_parent_with_an_unlisted_labelled_part_outside_the_queue(self):
         held = self.split("size-l", "risk-high", "ai")
         moved = []
-        self.tickets.ready = lambda: []
-        self.tickets.move = lambda key, to: moved.append(key)
+        self.work_items.ready = lambda: []
+        self.work_items.move = lambda key, to: moved.append(key)
         with self.assertRaisesRegex(ToolError, "7 waits for you: 8 is L-high"):
             queue(self.engine, self.cfg(self.TABLE), "repo/7")
         self.assertEqual((moved, "ai" in held["7"]), ([], False))
@@ -386,26 +386,26 @@ class Queue(Case):
     def test_queue_leaves_a_part_in_delivery_alone(self):
         held = self.split("size-s", "risk-low", person=True)
         moved = []
-        self.tickets.move = lambda key, to: moved.append(key)
+        self.work_items.move = lambda key, to: moved.append(key)
         self.engine.store.path("repo", "8").write_text("{}", encoding="utf-8")
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
         self.assertEqual((moved, "ai" in held["8"]), (["7"], False))
 
-    def test_queue_on_a_queued_ticket_takes_the_parts_left_out(self):
+    def test_queue_on_a_queued_work_item_takes_the_parts_left_out(self):
         held = self.split("size-s", "risk-low", person=True)
         moved = []
-        self.tickets.ready = lambda: ["7"]
-        self.tickets.move = lambda key, to: moved.append(key)
+        self.work_items.ready = lambda: ["7"]
+        self.work_items.move = lambda key, to: moved.append(key)
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/8.")
         self.assertEqual((moved, "ai" in held["8"]), (["8"], True))
-        self.tickets.ready = lambda: ["7", "8"]
+        self.work_items.ready = lambda: ["7", "8"]
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "7 is already queued.")
 
-    def test_the_lead_is_refused_on_a_queued_ticket_by_the_name_of_the_part_left_out(self):
+    def test_the_lead_is_refused_on_a_queued_work_item_by_the_name_of_the_part_left_out(self):
         held = self.split("size-l", "risk-high")
         moved = []
-        self.tickets.ready = lambda: ["7"]
-        self.tickets.move = lambda key, to: moved.append(key)
+        self.work_items.ready = lambda: ["7"]
+        self.work_items.move = lambda key, to: moved.append(key)
         with self.assertRaisesRegex(ToolError, "^8 waits for you: it is L-high"):
             queue(self.engine, self.cfg(self.TABLE), "repo/7")
         self.assertEqual((moved, "ai" in held["8"]), ([], False))
@@ -417,7 +417,7 @@ class Queue(Case):
             if key == "8":
                 raise ToolError("no such move")
 
-        self.tickets.move = move
+        self.work_items.move = move
         with self.assertRaisesRegex(ToolError, "no such move"):
             queue(self.engine, self.cfg(None), "repo/7")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
@@ -443,10 +443,10 @@ class Queue(Case):
 
     def test_a_move_that_fails_leaves_no_label(self):
         self.on("size-s", "risk-low")
-        self.tickets.move = mock.Mock(side_effect=ToolError("no such move"))
+        self.work_items.move = mock.Mock(side_effect=ToolError("no such move"))
         with self.assertRaisesRegex(ToolError, "no such move"):
             queue(self.engine, self.cfg(self.TABLE), "repo/7")
-        self.assertNotIn("ai", self.tickets.held)
+        self.assertNotIn("ai", self.work_items.held)
 
 
 class WhoAsked(unittest.TestCase):
@@ -482,7 +482,7 @@ class Config(unittest.TestCase):
     def test_doctor_says_what_each_repo_allows_high_risk_first(self):
         table = {"queue": ["S-low"], "merge": ["S-low", "M-low", "S-high"], "admin": ["S-low"]}
         said = [r.note for r in doctor({"lead": {"act": ["merge"]}, "repos": {"a": {"merge": "admin", "without_me": table}, "b": {}}})]
-        self.assertEqual(said, ["talks and the lead queue S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
+        self.assertEqual(said, ["talks and the Principal queue S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
         self.assertIn("once `[lead] act` has merge", doctor({"repos": {"a": {"without_me": table}}})[0].note)
 
 
@@ -497,7 +497,7 @@ LABELLING = (  # test_label_check.py runs these in a shell too
 
 class LeadTab(unittest.TestCase):
     def test_no_other_command_merges_or_passes_for_you(self):
-        files, brief = opened(lambda tools, home: tools.open_lead(home, tickets="[ai]"))
+        files, brief = opened(lambda tools, home: tools.open_lead(home, work_items="[ai]"))
         for command in (
             "gh pr merge", "gh pr merge 9 --admin", "gh -R o/r pr merge 9", "gh pr -R o/r merge 9", "gh stack merge 9 --yes", "/usr/bin/gh pr merge 9", "env gh pr merge 9", "GH_HOST=x gh pr merge 9", "cd /x && gh pr merge 9",
             "bash -c 'gh pr merge 9'", "sh -c 'gh api -X PUT repos/o/r/pulls/9/merge'", "bash -c 'gh api graphql -f query=x'", "gh -R o/r api -X PUT x",

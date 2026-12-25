@@ -33,8 +33,8 @@ class FindingTestReports(Case):
 
 class CiReports(Case):
     writes_notes = True
-    RED, GREEN = keeping.TicketCi.RED, keeping.TicketCi.GREEN
-    start, at_ci, later = keeping.TicketCi.start, keeping.TicketCi.at_ci, keeping.TicketCi.later
+    RED, GREEN = keeping.WorkItemCi.RED, keeping.WorkItemCi.GREEN
+    start, at_ci, later = keeping.WorkItemCi.start, keeping.WorkItemCi.at_ci, keeping.WorkItemCi.later
 
     def test_a_second_red_ci_names_both_reports(self):
         self.tools.replies = list(OTHER)
@@ -42,11 +42,11 @@ class CiReports(Case):
         self.tools.ci = self.RED
         run = self.later(run)
         (self.kept() / "premise.md").write_text("PREMISE: one\n")
-        run = self.finish_agent(run, run.step_agent or "ws-fd420d-de-1", "implement", "done\n")
+        run = self.finish_agent(run, run.step_agent or "ws-fd420d-de-1", "build", "done\n")
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
         self.tools.ci = self.RED
         run = self.later(run)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         sent = self.tools.prompts[-1][1]
         for name in ("ci.md", "ci-1.md"):
             self.assertIn(str(self.kept() / name), sent)

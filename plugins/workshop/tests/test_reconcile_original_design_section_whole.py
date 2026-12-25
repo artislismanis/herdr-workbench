@@ -30,7 +30,7 @@ class OriginalDesignSectionWhole(Reconcile):
         self.check(LISTED, prepared("Add a table.", "Design", LISTED, "h2. ", wiki), wiki(OLD))
 
     def test_a_jira_summary_with_a_numbered_list_is_cut_whole(self):
-        # PrepareSource.publish, Jira with a summary: the summary on the ticket, the design attached
+        # PrepareSource.publish, Jira with a summary: the summary on the work item, the design attached
         self.check(SUMMARY_LISTED, prepared("Add a table.", "Design", f"{summary_of(SUMMARY_LISTED)}\n\nThe full design is in the attachment design.md.", "h2. ", wiki), wiki(OLD))
 
     def test_a_github_design_with_a_comment_in_its_code_is_cut_whole(self):

@@ -34,7 +34,7 @@ def delivered(case, reviewed=True):
     pipeline["steps"] = [s for s in pipeline["steps"] if s["id"] != "ai-review"]
     run = case.engine.start("repo", "DE-1", case.root, "main", pipeline, case.source)
     run = case.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-    return case.finish_agent(run, run.step_agent or run.agent, "implement")
+    return case.finish_agent(run, run.step_agent or run.agent, "build")
 
 
 class Tick(unittest.TestCase):
@@ -59,11 +59,11 @@ class Tick(unittest.TestCase):
         self.tools.conflict, self.tools.ancestor = False, True
         self.tools.heads, self.tools.ci_head = [head], head
         run = self.case.finish_agent(run, run.step_agent, "restack", says)
-        if run.status == "parked":
+        if run.stands == "stop":
             run = self.engine.accept(run)
         self.engine.restack(run)
         run = self.load()
-        self.assertEqual((run.status, run.below, run.pushed), ("done", "", head))
+        self.assertEqual((run.stands, run.below, run.pushed), ("finished", "", head))
         self.case.run_ = run
         return run
 
@@ -134,7 +134,7 @@ class Tick(unittest.TestCase):
 
     def test_it_merges_only_where_no_agents_fix_is_unread(self):
         self.draft()
-        self.engine.save(Run(repo="repo", key="reply-9", repo_path=str(self.case.root), base="main", pipeline=to_draft(), pr=lands.URL, status="done", replying=True))
+        self.engine.save(Run(repo="repo", key="reply-9", repo_path=str(self.case.root), base="main", pipeline=to_draft(), pr=lands.URL, stands="finished", replying=True))
         ops = ("restack", "fix-conflict", "ai-review", "reply review", "clean move", "independent")
         for seed in range(200):
             rng = random.Random(seed)
@@ -163,7 +163,7 @@ class Tick(unittest.TestCase):
 
 class ClashAtCi(unittest.TestCase):
     def clashed(self, *files):
-        self.case = keeping.TicketCi("test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh")
+        self.case = keeping.WorkItemCi("test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh")
         self.addCleanup(self.case.doCleanups)
         self.case.setUp()
         run = self.case.clashing()
@@ -208,7 +208,7 @@ def own_fix(root, name):
 
 class OwnStepName(unittest.TestCase):
     def test_a_clash_fixed_at_ci_under_the_repos_own_name_is_told(self):
-        case = keeping.TicketCi("test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh")
+        case = keeping.WorkItemCi("test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh")
         self.addCleanup(case.doCleanups)
         case.setUp()
         own_fix(case.root, "fix-conflict")
@@ -253,7 +253,7 @@ class GaveUp(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         case.setUp()
         run = case.restacked("VERDICT: FAILED\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         case.tools.conflict, case.tools.ancestor = False, True
         case.engine.accept(run)
         case.assert_stops_for_you()

@@ -9,22 +9,22 @@ status: draft
 
 ## What never gets out
 
-Repo names, ticket keys, titles, branches, paths, URLs, people, prompts and free text. Each text value is from a list that ships with workshop, or is a `repo-N`, a `scorer-N`, a day, an ISO week, a version or a commit hash. Anything else reads as `other`. That covers a step of a repo's own pipeline, a repo's own sweep, the kind given to a finding, and a model that isn't in workshop's price list. A scorer's spend shows under the `score` step, and its name nowhere. The `chat` and `workshop` pseudo-repos get no number and no row of their own. The file can also hold the hash of each [version](../../plugins/workshop/workshop/features/versions.md). It stands for the pipeline, profile cell, prompts and `workflow.md` a run starts with. It holds none of their text.
+Repo names, work item keys, titles, branches, paths, URLs, people, prompts and free text. Each text value is from a list that ships with workshop, or is a `repo-N`, a `scorer-N`, a day, an ISO week, a version or a commit hash. Anything else reads as `other`. That covers a step of a repo's own pipeline, a repo's own sweep, the kind given to a finding, and a model that isn't in workshop's price list. A scorer's spend shows under the `score` step, and its name nowhere. The `chat` and `workshop` pseudo-repos get no number and no row of their own. The file can also hold the hash of each [version](../../plugins/workshop/workshop/features/versions.md). It stands for the pipeline, profile cell, prompts and `workflow.md` a run starts with. It holds none of their text.
 
-Read the file before you share it. A group with one ticket in it shows that ticket's cost, so the file gives the count and hides nothing.
+Read the file before you share it. A group with one work item in it shows that work item's cost, so the file gives the count and hides nothing.
 
 ## How the figures are worked out
 
-- A **ticket** is a finished ticket delivery. Runs on a PR (CI, conflict and reply fixes), reviews and sweeps also finish, and are counted apart as `tickets.other_runs_finished`. So are analysis runs, which end in a report and no PR, under `analysis`. A ticket counts when it finished on or after `--since`, with all its spend, whenever it was spent. Stops, send-backs, interventions, per-step rounds and the shadow verdicts count by their own day. Days are UTC days, and the file holds no times.
-- **Cost** is API-equivalent dollars, preparing included, as `stats` counts it. A round with no price is left out of a figure, as `stats` prints "plus unpriced" for it. A ticket, split or preparation with no priced round at all is left out of its spread, so `n` shows the gap, and `tickets.unpriced` counts the tickets that are partly or wholly unpriced. **Rounds** are delivery rounds only. **Minutes** are agent minutes, preparing included, not wall time.
+- A **work item** is a finished work item delivery. Runs on a PR (CI, conflict and reply fixes), reviews and sweeps also finish, and are counted apart as `tickets.other_runs_finished`. So are analysis runs, which end in a report and no PR, under `analysis`. A work item counts when it finished on or after `--since`, with all its spend, whenever it was spent. Stops, send-backs, interventions, per-step rounds and the shadow verdicts count by their own day. Days are UTC days, and the file holds no times.
+- **Cost** is API-equivalent dollars, preparing included, as `stats` counts it. A round with no price is left out of a figure, as `stats` prints "plus unpriced" for it. A work item, split or preparation with no priced round at all is left out of its spread, so `n` shows the gap, and `tickets.unpriced` counts the work items that are partly or wholly unpriced. **Rounds** are delivery rounds only. **Minutes** are agent minutes, preparing included, not wall time.
 - A **spread** is `{n, median, p90, max}`. `n` is how many values it rests on. The p90 is the nearest-rank 90th percentile: sort the `n` values and take the one at place `ceil(0.9 * n)`. With no values, every figure but `n` is null, never 0.
-- A **cell** is the size and risk cell from the run's `profiled` event, such as `M-low`. A ticket with none is in the `none` row, and one whose cell isn't one of workshop's is in `other`.
+- A **cell** is the size and risk cell from the run's `profiled` event, such as `M-low`. A work item with none is in the `none` row, and one whose cell isn't one of workshop's is in `other`.
 - **Repo numbers** follow each repo's first appearance in the whole log, not the window, so `repo-1` is the same repo in later exports from that machine for as long as the log is kept.
 - **Workshop's version** is the commit of the checkout it runs from, as the plugin's own version has stayed at `0.1.0`. Both versions are as of the export, as the log doesn't hold them for each run. One that can't be read is null.
-- **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/explanation/parallel-parts.md`).
+- **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original work item and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/explanation/parallel-parts.md`).
 - **Shadow.** What an automatic approval would have decided, against what you did. `matched` is where they agreed, `false_approvals` where it would have passed and you changed it, `missed_savings` where it asked and you changed nothing. A verdict a restack moved the head under counts as `restacked`, and not as judged. `agreement` is `matched` over `judged`.
-- **Prepare.** For each size, tickets prepared by a draft or by `prepare-staged` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
-- **First pass** follows the first two lines of `stats`, over the tickets in the window. `first_pass` is a ticket where no step ran twice. `first_pass_machine` is a ticket that no step sent back, so a send-back by you doesn't count against it.
+- **Prepare.** For each size, work items prepared by a draft or by `prepare-staged` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only work items that were signed off are in it.
+- **First pass** follows the first two lines of `stats`, over the work items in the window. `first_pass` is a work item where no step ran twice. `first_pass_machine` is a work item that no step sent back, so a send-back by you doesn't count against it.
 - **Findings** are what became of each finding of `ai-review` and `security`, by the day it was settled. `fixed_share` is the share fixed. `noise_share` is the share disputed or dropped. A finding with no model reads `not recorded`.
 - **Arms** are the runs of a step on trial, summed for each arm and model. A restart counts as a second run. Runs with no arm are left out. So is a run that the [risk rule of a trial](../../plugins/workshop/workshop/features/trial.md) refused, for that step. `second_checks`, `second_check_bugs` and `follow_up_fixes` count for the run that had last built the PR by then. If that run has no arm, no arm counts them.
 - **Versions** sum the runs of each version hash. A restart counts as a second run. Runs with no hash stay out. With `--since`, a run counts if its start or a round of it falls on that day or later. `first_day` is the earliest such day of any run in the row.
@@ -46,31 +46,31 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `claude_code_version` | Claude Code's version, null if it can't be read |
 | `models[].model` | a model in workshop's price list, or `other` |
 | `models[].rounds` | the rounds it ran, as `stats` counts them: no checks of a review's findings or scorer grades, and no chat. A model used only for checks is listed with 0 |
-| `tickets.finished` | ticket deliveries that finished in the window |
+| `tickets.finished` | work item deliveries that finished in the window |
 | `tickets.other_runs_finished` | runs on a PR, reviews and sweeps that finished in the window |
 | `analysis.finished` | analysis runs that finished in the window, which no `tickets` figure includes |
 | `analysis.cost_usd` | a spread, over each analysis run's cost, preparing included |
-| `tickets.unpriced` | tickets with a round that has no price, so their cost reads too low or is left out |
-| `tickets.cost_usd` | a spread, over each ticket's cost, with no ticket that has no priced round |
-| `tickets.rounds` | a spread, over each ticket's delivery rounds |
-| `tickets.minutes` | a spread, over each ticket's agent minutes |
+| `tickets.unpriced` | work items with a round that has no price, so their cost reads too low or is left out |
+| `tickets.cost_usd` | a spread, over each work item's cost, with no work item that has no priced round |
+| `tickets.rounds` | a spread, over each work item's delivery rounds |
+| `tickets.minutes` | a spread, over each work item's agent minutes |
 | `cells[].cell` | a size and risk cell, `none` or `other` |
-| `cells[].tickets` | tickets in it |
+| `cells[].tickets` | work items in it |
 | `cells[].cost_usd` | a spread, as for `tickets` |
 | `cells[].rounds` | a spread, as for `tickets` |
 | `cells[].minutes` | a spread, as for `tickets` |
 | `repos[].repo` | `repo-1`, `repo-2` and so on |
-| `repos[].tickets` | tickets of that repo |
+| `repos[].tickets` | work items of that repo |
 | `repos[].cost_usd` | a spread, as for `tickets` |
-| `send_backs[].by` | the step that sent work back, `you` for your rejections and self-review rework, or `other` |
+| `send_backs[].by` | the step that sent work back, `you` for your rejections and your-review rework, or `other` |
 | `send_backs[].count` | how many times |
-| `self_review_reworks` | your self-reviews that sent work back |
-| `send_back_causes[].source` | who sent work back: `self-review`, `ai-review` or `copilot`, or `other` |
+| `self_review_reworks` | your reviews that sent work back |
+| `send_back_causes[].source` | who sent work back: `your-review`, `ai-review` or `copilot`, or `other` |
 | `send_back_causes[].cause` | why, from the fixed list `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, or `unset` where none was chosen. `ai-review` has its own list: `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`. A word on neither list is `other`. Only these names and counts are exported, never a note |
 | `send_back_causes[].count` | how many send-backs. You can choose several causes for one, so a source's counts can add up to more than its send-backs |
 | `finding_causes[].cause` | what caused a `blocking` finding, from the list `ai-review` has under `send_back_causes[].cause`. Any other word is `other` |
 | `finding_causes[].count` | how many `blocking` findings. Those logged before causes existed are left out |
-| `interventions[].what` | what you did to a run: `answer`, `retry`, `pass`, `drop`, `resume`, `approve`, `reject`, `talk`, `override`, `restart` or `self-review` |
+| `interventions[].what` | what you did to a run: `answer`, `retry`, `override`, `drop`, `resume`, `approve`, `reject`, `talk`, `over-cap`, `restart` or `your-review` |
 | `interventions[].count` | how many times |
 | `stops[].kind` | why a run stopped, as `stats` groups them |
 | `stops[].count` | how many times |
@@ -88,9 +88,9 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].verdicts` | rounds that ended with a verdict other than `APPROVE`, `COMMENT` or `REQUEST_CHANGES` |
 | `arms[].passed` | of those, `PASS`, `READY`, `DONE`, `FIXED`, `REPLIED`, `REWORK`, `TALK`, `TALK_LARGE` or `RERUN` |
 | `arms[].pass_rate` | `passed` over `verdicts`, null with none |
-| `arms[].stops` | questions, parks and round caps that waited for you |
+| `arms[].stops` | questions, stops and round caps that waited for you |
 | `arms[].failed_starts` | times a run left the trial for `main`, after failed starts or a refused model |
-| `arms[].second_checks` | PRs of the arm that an independent review or a second check read |
+| `arms[].second_checks` | PRs of the arm that a second AI review or a second check read |
 | `arms[].second_check_bugs` | its `blocking` and `needs you` findings on those PRs |
 | `arms[].ci_failures` | times the `ci` step of a run in the arm ended `FAILED` |
 | `arms[].follow_up_fixes` | later fixes merged for PRs of the arm |
@@ -128,9 +128,9 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `prepare[].style` | `drafted`, `talked` or `staged` |
 | `prepare[].cost_usd` | a spread, over what preparing cost |
 | `prepare[].minutes` | a spread, over the minutes from `sized` to `signed_off` |
-| `first_pass.tickets` | tickets finished in the window |
-| `first_pass.first_pass` | of those, tickets where no step ran twice |
-| `first_pass.first_pass_machine` | of those, tickets no step sent back |
+| `first_pass.tickets` | work items finished in the window |
+| `first_pass.first_pass` | of those, work items where no step ran twice |
+| `first_pass.first_pass_machine` | of those, work items no step sent back |
 | `findings.by_kind[].kind` | `blocking`, `note`, `needs you`, `pre-existing` or `other` |
 | `findings.by_kind[].total` | findings in the row |
 | `findings.by_kind[].fixed` | how many ended `fixed` |

@@ -8,7 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cli_patch import cli_patch  # noqa: E402
-from fakes import Case, FakeSource, FakeTickets  # noqa: E402
+from fakes import Case, FakeSource, FakeWorkItems  # noqa: E402
 from workshop import launch as cli  # noqa: E402
 from workshop.boardview import doing  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -28,24 +28,24 @@ class Cells(unittest.TestCase):
             self.assertEqual(pipeline["name"], "analysis")
         self.assertEqual(name, "analysis-M")
 
-    def test_a_small_ticket_plans_and_writes_on_sonnet(self):
+    def test_a_small_work_item_plans_and_writes_on_sonnet(self):
         steps = {s["id"]: s for s in analysis("S")[2]["steps"]}
         self.assertEqual((steps["tasks"]["model"], steps["write-up"]["model"], steps["tasks"]["prompt"]), ("sonnet", "sonnet", "analysis-tasks.md"))
 
 
 class Label(unittest.TestCase):
     def test_the_label_can_be_renamed_in_backlog(self):
-        tickets = FakeTickets()
-        tickets.labelled = ["deep-dive"]
-        tickets.labels = lambda key: ["deep-dive"]
-        self.assertTrue(PrepareSource(tickets, {"analysis": "deep-dive"}).analysis("prep-7"))
-        self.assertFalse(PrepareSource(tickets, {}).analysis("prep-7"))
+        work_items = FakeWorkItems()
+        work_items.labelled = ["deep-dive"]
+        work_items.labels = lambda key: ["deep-dive"]
+        self.assertTrue(PrepareSource(work_items, {"analysis": "deep-dive"}).analysis("prep-7"))
+        self.assertFalse(PrepareSource(work_items, {}).analysis("prep-7"))
 
-    def test_an_analysis_ticket_runs_its_own_cell_and_investigate_gets_the_repos_connectors(self):
+    def test_an_analysis_work_item_runs_its_own_cell_and_investigate_gets_the_repos_connectors(self):
         engine = mock.Mock()
         engine.store.sized.return_value = "S"
-        with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
-            tickets.return_value.guard.return_value = ""
+        with cli_patch("make_source") as work_items, cli_patch("prepare_source") as prepared:
+            work_items.return_value.guard.return_value = ""
             prepared.return_value.analysis.return_value = True
             cli.begin(engine, {"repos": {"r": {"path": "/x", "pipeline": "ticket", "stack": True, "analysis_mcp": ["https://api.slite.com/mcp"], "analysis_deny": {"https://api.slite.com/mcp": ["mcp__slite__create-note"], "other": ["mcp__other__x"]}, "analysis_deny_commands": ["Bash(gh pr merge:*)"]}}, "review": {"copilot": True}}, "r", "7")
         steps = {s["id"]: s for s in engine.start.call_args.args[4]["steps"]}
@@ -56,7 +56,7 @@ class Label(unittest.TestCase):
         launched = launch_profile(steps["investigate"], Path("/x"), skills=False)
         self.assertIn("mcp__slite__create-note", with_launch(agent_settings(Path("/x"), steps["investigate"]["mcp"]), launched)["permissions"]["deny"])
         self.assertEqual(engine.store.event.call_args.kwargs["cell"], "analysis-S")
-        tickets.return_value.guard.assert_not_called()  # never stacked on a blocker's PR
+        work_items.return_value.guard.assert_not_called()  # never stacked on a blocker's PR
 
 
 class Moves(unittest.TestCase):
@@ -120,13 +120,13 @@ class Analysing(Case):
 
     def through(self, run, report=REPORT, places=""):
         run = self.to_gate(run, report)
-        return self.engine.approve(run, places) if run.status == "waiting" else run
+        return self.engine.approve(run, places) if run.stands == "wait" else run
 
 
 class Run(Analysing):
-    def test_it_posts_the_report_moves_the_ticket_to_done_and_lands_with_no_pr(self):
+    def test_it_posts_the_report_moves_the_work_item_to_done_and_lands_with_no_pr(self):
         run = self.through(self.start())
-        self.assertEqual((run.status, run.landed, run.pr, self.tools.created), ("done", "done", "", 0))
+        self.assertEqual((run.stands, run.landed, run.pr, self.tools.created), ("finished", "done", "", 0))
         self.assertIn("The cache is never read.", self.source.reports[-1])
         self.assertIn("<details>", self.source.reports[-1])
         self.assertNotIn("VERDICT", self.source.reports[-1])
@@ -149,7 +149,7 @@ class Run(Analysing):
     def test_a_failed_attachment_stops_the_run_before_anything_is_posted(self):
         self.source = FakeJira(fails=True)
         run = self.through(self.start())
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("Attaching report.md", run.reason)
         self.assertNotIn("done", self.source.moves)
 
@@ -162,9 +162,9 @@ class Run(Analysing):
 
 
 class Gate(Analysing):
-    def test_the_gate_shows_the_summary_and_places_and_tells_the_ticket_only_that_it_waits(self):
+    def test_the_gate_shows_the_summary_and_places_and_tells_the_work_item_only_that_it_waits(self):
         run = self.to_gate(self.start())
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "approve"))
         self.assertIn("The cache is never read.", run.reason)
         self.assertIn("- slite: Data/Caching, for the team", run.reason)
         self.assertIn("report.md", run.reason)
@@ -197,7 +197,7 @@ class Gate(Analysing):
 
     def test_a_no_sends_the_report_back_to_write_up(self):
         run = self.engine.reject(self.to_gate(self.start()), "Say what it costs")
-        self.assertEqual((run.status, run.current["id"]), ("running", "write-up"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "write-up"))
         self.assertIn("The report goes back to you", self.tools.prompts[-1][1])
         self.assertIn("feedback.md", self.tools.prompts[-1][1])
         self.assertIn("Say what it costs", (self.engine.store.files(run) / "feedback.md").read_text())
@@ -235,7 +235,7 @@ class Config(unittest.TestCase):
 
 
 class Publish(Analysing):
-    def test_each_place_logs_a_link_and_the_ticket_comment_lists_them_all(self):
+    def test_each_place_logs_a_link_and_the_work_item_comment_lists_them_all(self):
         run = self.through(self.start(), places="wiki: Eng\nslite: Data")
         links = json.loads((self.engine.store.files(run) / "links.json").read_text())
         self.assertEqual([(found["publisher"], found["link"]) for found in links], [("wiki", "https://wiki.test/Eng"), ("slite", "https://slite.test/doc/1")])
@@ -271,7 +271,7 @@ class Publish(Analysing):
         good = self.engine.publishers["wiki"]
         self.engine.publishers["wiki"] = {"name": "wiki", "command": ["/no/such/post"]}
         run = self.through(self.start(), places="slite: Data\nwiki: Eng")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("Publishing to wiki: Eng failed", run.reason)
         self.engine.publishers["wiki"] = good
         run = self.engine.retry(run)

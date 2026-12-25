@@ -21,7 +21,7 @@ from cli_patch import cli_patch  # noqa: E402
 
 
 def item(*labels, queued=False):
-    return Item("1", "A ticket", list(labels), queued)
+    return Item("1", "A work item", list(labels), queued)
 
 
 class Stages(unittest.TestCase):
@@ -68,12 +68,12 @@ class Poll(unittest.TestCase):
         with mock.patch("workshop.backlog.make_source", source), mock.patch("workshop.backlog.fetch", prs):
             return poll(self.cfg, self.store, lambda: at)
 
-    def test_saves_each_repos_tickets_with_their_stage(self):
+    def test_saves_each_repos_work_items_with_their_stage(self):
         self.poll()
         saved = json.loads((self.store.root / SNAPSHOT).read_text(encoding="utf-8"))
-        self.assertEqual(saved["repos"]["a"], {"polled_at": 100.0, "error": "", "items": [{"key": "1", "title": "A ticket", "url": "", "column": "planned"}]})
+        self.assertEqual(saved["repos"]["a"], {"polled_at": 100.0, "error": "", "items": [{"key": "1", "title": "A work item", "url": "", "column": "planned"}]})
 
-    def test_saves_the_one_size_and_risk_each_ticket_is_labelled(self):
+    def test_saves_the_one_size_and_risk_each_work_item_is_labelled(self):
         self.lists["a"] = [item("size-m", "Risk-Low"), item("size-s", "size-l", "risk-high"), item("huge", "scary")]
         self.cfg["backlog"] = {"large": "huge", "high_risk": "scary"}
         found = [(i.get("size"), i.get("risk")) for i in self.poll()["repos"]["a"]["items"]]
@@ -137,7 +137,7 @@ class Jira(unittest.TestCase):
         self.assertNotIn("assignee", call.call_args.args[1])
         self.assertEqual((found[0].key, found[0].queued, found[0].url), ("DE-1", True, "https://x.test/browse/DE-1"))
 
-    def test_queued_tickets_go_by_priority_then_oldest_update_and_the_rest_stay_newest_first(self):
+    def test_queued_work_items_go_by_priority_then_oldest_update_and_the_rest_stay_newest_first(self):
         source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
         newest_first = [("DE-1", "3", ["ai"]), ("DE-2", "", []), ("DE-3", "10001", ["ai"]), ("DE-4", "", ["ai"]), ("DE-5", "3", ["ai"]), ("DE-6", "1", []), ("DE-7", "2", ["ai"])]
         issues = [{"key": key, "fields": {"summary": key, "labels": labels, "priority": {"id": rank} if rank else None}} for key, rank, labels in newest_first]
@@ -147,7 +147,7 @@ class Jira(unittest.TestCase):
         self.assertIn("priority", call.call_args.args[1])
         call.assert_called_once()
 
-    def test_every_open_ticket_has_the_claimed_ones_and_each_page(self):
+    def test_every_open_work_item_has_the_claimed_ones_and_each_page(self):
         source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
         issue = lambda key, *labels: {"key": key, "fields": {"summary": key, "labels": ["etl", *labels]}}  # noqa: E731
         pages = [{"issues": [issue("DE-1")], "nextPageToken": "a+b"}, {"issues": [issue("DE-2", "ai-claimed")], "isLast": True}]
@@ -163,13 +163,13 @@ class Tick(unittest.TestCase):
     def test_a_full_workshop_still_polls_and_only_after_the_lock(self):
         engine = mock.Mock()
         engine.tools.reads = Counter()
-        engine.store.all.return_value = [mock.Mock(status="running", blocked_at=0, worktree="")]
+        engine.store.all.return_value = [mock.Mock(stands="working", blocked_at=0, worktree="")]
         engine.store.read.return_value = {}
         engine.clock.return_value = 0.0
         with tempfile.TemporaryDirectory() as tmp:
             root = engine.store.root = Path(tmp)
             free = []
-            with cli_patch("poll", side_effect=lambda *a: free.append(cli.locked(root, lambda: None))) as polled, cli_patch("read_limits"), cli_patch("warm_tickets"), cli_patch("look_outcomes", return_value=[]), cli_patch("name_check", return_value=False):
+            with cli_patch("poll", side_effect=lambda *a: free.append(cli.locked(root, lambda: None))) as polled, cli_patch("read_limits"), cli_patch("warm_work_items"), cli_patch("look_outcomes", return_value=[]), cli_patch("name_check", return_value=False):
                 cli.timed_tick(engine, {"repos": {}, "max_active": 1}, root)
         polled.assert_called_once()
         self.assertEqual(free, [True])

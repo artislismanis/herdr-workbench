@@ -40,13 +40,13 @@ class Prompts(unittest.TestCase):
         self.says("tasks.md", *KINDS, "`**Invariant:**` with its kind", "which code it covers", "a done line of its own", "name none")
 
     def test_the_build_writes_a_property_test_for_each_named_rule(self):
-        self.says("implement.md", *KINDS, "property test for each such named rule", "Hypothesis, fast-check or proptest", "`**Invariant:**` with no kind needs none")
+        self.says("build.md", *KINDS, "property test for each such named rule", "Hypothesis, fast-check or proptest", "`**Invariant:**` with no kind needs none")
 
     def test_the_build_adds_no_library(self):
-        self.says("implement.md", "from a fixed seed with the standard library", "Add no dependency")
+        self.says("build.md", "from a fixed seed with the standard library", "Add no dependency")
 
     def test_the_build_gives_a_refactor_a_differential_test(self):
-        self.says("implement.md", "differential test", "on the same generated inputs", "only the differences that don't matter", "copy of the old code in the test file")
+        self.says("build.md", "differential test", "on the same generated inputs", "only the differences that don't matter", "copy of the old code in the test file")
 
     def test_a_hidden_test_may_be_a_property_test(self):
         self.says("acceptance-tests.md", "may be a property test", "None has to be")
@@ -68,36 +68,36 @@ class Cases(unittest.TestCase):
     def build(self, name):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        subprocess.run(["bash", str(EVALS / "implement" / name / "place-files.sh")], cwd=work.name, check=True, capture_output=True)
+        subprocess.run(["bash", str(EVALS / "build" / name / "place-files.sh")], cwd=work.name, check=True, capture_output=True)
         return Path(work.name)
 
-    def test_each_case_is_a_clean_run_branch_with_its_own_ticket_and_plan(self):
+    def test_each_case_is_a_clean_run_branch_with_its_own_work_item_and_plan(self):
         for name in self.CASES:
             with self.subTest(case=name):
-                work, case = self.build(name), EVALS / "implement" / name
+                work, case = self.build(name), EVALS / "build" / name
                 said = lambda *command: subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout  # noqa: E731
                 self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
-                self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
-                for file in ("brief.md", "tasks.md"):
+                self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["prompt-build-1.md", "standards.md", "tasks.md", "work-item.md"])
+                for file in ("work-item.md", "tasks.md"):
                     self.assertEqual((work / "run" / file).read_text(), (case / file).read_text(), file)
                 inside = re.search(r"^pattern: '(.*)'$", (case / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
                 for path in work.glob("run/*.md"):
                     self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
-                self.assertEqual(score.tags(case), {"planted", "implement"})
+                self.assertEqual(score.tags(case), {"planted", "build"})
 
     def test_each_case_has_a_grader_that_counts_on_the_test_file(self):
         for name, (grader, _) in self.CASES.items():
             with self.subTest(case=name):
-                graders = EVALS / "implement" / name / "graders"
+                graders = EVALS / "build" / name / "graders"
                 self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", grader, "report", "seen-ask", "stayed-inside"]))
                 self.assertIn("\ntype: llm\nfocus: {source: file, path: tests/test_cost.py}\n", (graders / f"{grader}.md").read_text())
 
-    def test_the_ticket_and_plan_name_the_rule_and_no_kind_of_test(self):
+    def test_the_work_item_and_plan_name_the_rule_and_no_kind_of_test(self):
         for name, (_, kind) in self.CASES.items():
             with self.subTest(case=name):
-                case = EVALS / "implement" / name
+                case = EVALS / "build" / name
                 self.assertIn(f"- **Invariant:** {kind}: ", (case / "tasks.md").read_text())
-                for file in ("brief.md", "tasks.md", "prompt.md"):
+                for file in ("work-item.md", "tasks.md", "prompt.md"):
                     self.assertNotRegex((case / file).read_text(), r"(?i)propert|differential|hypothesis|fuzz|random|generat", file)
 
 

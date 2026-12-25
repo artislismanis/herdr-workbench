@@ -71,7 +71,7 @@ class OnRealGit(ReplyCase):
 
     def test_a_draft_has_the_fix_before_the_run_is_done_and_the_replies_wait(self):
         run = self.finish(self.repo)
-        self.assertEqual((run.status, run.label, run.replied), ("done", "drafted", False), run.reason)
+        self.assertEqual((run.stands, run.label, run.replied), ("finished", "drafted", False), run.reason)
         self.assertEqual((self.on_origin(), run.left_unpushed), (self.head(), 0))
 
     def test_a_push_that_fails_stops_the_run_and_a_retry_sends_it(self):
@@ -80,12 +80,12 @@ class OnRealGit(ReplyCase):
         hook.write_text("#!/bin/sh\necho 'branch rule says no' >&2\nexit 1\n")
         hook.chmod(0o755)
         run = self.finish(self.repo)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         for said in ("branch rule says no", str(self.work), "workshop retry r/reply-9"):
             self.assertIn(said, run.reason)
         hook.unlink()
         run = self.engine.retry(run)
-        self.assertEqual((run.status, self.on_origin()), ("done", self.head()), run.reason)
+        self.assertEqual((run.stands, self.on_origin()), ("finished", self.head()), run.reason)
 
     def test_work_in_the_worktree_before_the_run_is_never_pushed_early(self):
         for before in ("a commit", "a new file"):
@@ -96,7 +96,7 @@ class OnRealGit(ReplyCase):
                 else:
                     (self.work / "yours.txt").write_text("mine")
                 run = self.finish(self.repo)
-                self.assertEqual((run.status, self.on_origin()), ("done", self.was), run.reason)
+                self.assertEqual((run.stands, self.on_origin()), ("finished", self.was), run.reason)
                 self.assertIn("aren't pushed" if before == "a commit" else "isn't pushed", self.engine.handover(run))
                 self.assertIn("when the run began", self.engine.handover(run))
 
@@ -110,7 +110,7 @@ class OnRealGit(ReplyCase):
 
         self.fix = fix
         run = self.finish(self.repo)
-        self.assertEqual((run.status, git(self.origin, "log", "-1", "--format=%s", "workshop/7")), ("parked", "theirs"))
+        self.assertEqual((run.stands, git(self.origin, "log", "-1", "--format=%s", "workshop/7")), ("stop", "theirs"))
         self.assertIn("git push failed", run.reason)
 
     def test_a_pr_marked_ready_since_the_tick_began_gets_no_push(self):
@@ -119,7 +119,7 @@ class OnRealGit(ReplyCase):
         self.tools._warmed = lambda read, *args: {"state": "OPEN", "isDraft": True}
         with mock.patch("workshop.tools.run_json", asked):
             run = self.finish(self.repo)
-        self.assertEqual((run.status, self.on_origin()), ("done", self.was), run.reason)
+        self.assertEqual((run.stands, self.on_origin()), ("finished", self.was), run.reason)
         self.assertIn("isn't a draft", self.engine.handover(run))
 
 
@@ -136,7 +136,7 @@ class WhatWaits(ReplyCase):
                 self.setUp()
                 vars(self.tools).update(tools)
                 run = self.finish(self.root, **pr)
-                self.assertEqual((run.status, self.tools.pushes, run.left_unpushed), ("done", 0, 2), run.reason)
+                self.assertEqual((run.stands, self.tools.pushes, run.left_unpushed), ("finished", 0, 2), run.reason)
                 for said in (self.engine.handover(run), self.engine.next_action(run), self.tools.bodies[-1]):
                     self.assertIn("2 commits on their-branch aren't pushed.", said)
 
@@ -147,7 +147,7 @@ class WhatWaits(ReplyCase):
                 self.replies, self.tools.behind = "[]", 0
                 self.fix = lambda kept=kept: setattr(self.tools, "changed", kept)
                 run = self.finish(self.root, isDraft=False)
-                self.assertEqual((run.status, (run.with_you, run.label), run.replied), ("done", shown, False), run.reason)
+                self.assertEqual((run.stands, (run.with_you, run.label), run.replied), ("finished", shown, False), run.reason)
                 self.assertNotIn("replied", [e["type"] for e in self.engine.store.events(run)])
 
     def test_emptying_the_files_of_a_finished_run_leaves_it_waiting_on_your_go(self):
@@ -160,19 +160,19 @@ class WhatWaits(ReplyCase):
                 files = self.engine.store.files(run)
                 (files / "replies.json").write_text("[]")
                 (files / "pr-body.md").unlink(missing_ok=True)
-                self.assertEqual((run.status, self.engine.store.load("r", "reply-9").with_you), ("done", why != "nothing"), run.reason)
+                self.assertEqual((run.stands, self.engine.store.load("r", "reply-9").with_you), ("finished", why != "nothing"), run.reason)
 
     def test_github_at_another_head_after_the_push_stops_the_run(self):
         self.tools.push = lambda work, branch: setattr(self.tools, "tips", {branch: "other"})
         run = self.finish(self.root)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("workshop retry r/reply-9", run.reason)
 
     def test_either_push_records_who_approved_first(self):
         for draft in (True, False):
             with self.subTest(draft=draft):
                 self.setUp()
-                self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=load("reply"), pr=dropping.PR, status="done"))
+                self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=load("reply"), pr=dropping.PR, stands="finished"))
                 self.tools.standing = {dropping.PR: ["sam"]}
                 run = self.finish(self.root, isDraft=draft)
                 if not draft:

@@ -13,8 +13,8 @@ from workshop.sources import prepared, summary_of, wiki  # noqa: E402
 
 
 def design(heading):
-    """A signed-off design with `###` headings only, whose code block shows a ticket's own heading, then a sentence about the code."""
-    return f"### Approach\n\nThe ticket then reads:\n\n```markdown\n## {heading}\n```\n\n{OLD}\n"
+    """A signed-off design with `###` headings only, whose code block shows a work item's own heading, then a sentence about the code."""
+    return f"### Approach\n\nThe work item then reads:\n\n```markdown\n## {heading}\n```\n\n{OLD}\n"
 
 
 class OriginalDesignHoldsHeading(Reconcile):
@@ -39,7 +39,7 @@ class OriginalDesignHoldsHeading(Reconcile):
         text = design("Requirements")
         self.check(text, prepared("Add a table.", "Design", text, "h2. ", wiki), wiki(OLD))
 
-    def test_a_github_design_that_shows_an_original_ticket_heading_is_cut_whole(self):
+    def test_a_github_design_that_shows_an_original_work_item_heading_is_cut_whole(self):
         text = design("Original ticket")
         self.check(text, prepared("Add a table.", "Design", text), OLD)
 

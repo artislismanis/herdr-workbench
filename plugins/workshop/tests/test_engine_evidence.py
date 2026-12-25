@@ -24,10 +24,10 @@ def said(rows=SHOWN, verdict="PASS", unseen=UNSEEN):
 
 class AppEvidence(Case):
     def to_evidence(self, *extra, tasks=TASKS, report="done", pipeline=None):
-        pipeline = pipeline or validate(expand({"steps": ["tasks", "implement", *extra, "evidence", "open-pr"]}, "x"))
+        pipeline = pipeline or validate(expand({"steps": ["tasks", "build", *extra, "evidence", "open-pr"]}, "x"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", tasks)
-        return self.finish_agent(run, run.step_agent, "implement", report)
+        return self.finish_agent(run, run.step_agent, "build", report)
 
     def mark(self, run):
         return f"{self.kept()}/{run.step_agent}"
@@ -40,7 +40,7 @@ class AppEvidence(Case):
         return self.engine.advance(run)
 
     def events(self, run, kind):
-        return [e for e in self.engine.store.events(run) if e["type"] == kind]
+        return [e for e in self.engine.store.events(run) if e.get("held_as", e["type"]) == kind]
 
     def test_shown_goes_on_and_the_handover_lists_the_captures(self):
         run = self.to_evidence()
@@ -63,25 +63,25 @@ class AppEvidence(Case):
 
     def test_not_shown_goes_back_to_the_builder_with_the_report(self):
         run = self.finish(self.to_evidence(), said(MISSING, "NOT_SHOWN"), ())
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
         self.assertIn(str(self.kept() / "app-evidence.md"), self.tools.prompts[-1][1])
-        self.assertEqual([(e["step"], e["sender"]) for e in self.events(run, "sent_to")], [("implement", "evidence")])
+        self.assertEqual([(e["step"], e["sender"]) for e in self.events(run, "sent_to")], [("build", "evidence")])
 
     def test_each_round_starts_with_no_captures(self):
         run = self.finish(self.to_evidence(), said(MISSING, "NOT_SHOWN"), ("old.png",))
-        run = self.finish_agent(run, run.step_agent, "implement", "done")
+        run = self.finish_agent(run, run.step_agent, "build", "done")
         self.assertFalse((self.kept() / "captures" / "old.png").exists())
         run = self.finish(run)
         self.assertIn("Captures from the app: 1 in", self.engine.handover(run))
 
     def test_a_cells_rounds_caps_the_send_backs(self):
         built_cell = profiles.build("M-low", {"insert": {"evidence": "proof"}, "rounds": 1})
-        pipeline = built_cell | {"steps": [s for s in built_cell["steps"] if s["id"] in ("tasks", "implement", "proof", "evidence")]}
+        pipeline = built_cell | {"steps": [s for s in built_cell["steps"] if s["id"] in ("tasks", "build", "proof", "evidence")]}
         run = self.to_evidence(pipeline=pipeline, report=built())
         run = self.finish(run, said(MISSING, "NOT_SHOWN"), ())
-        run = self.finish_agent(run, run.step_agent, "implement", built())
+        run = self.finish_agent(run, run.step_agent, "build", built())
         run = self.finish(run, said(MISSING, "NOT_SHOWN"), ())
-        self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "evidence"))
         self.assertIn("after 1 rounds", run.reason)
 
     def test_couldnt_run_stops_and_beats_not_shown(self):
@@ -89,7 +89,7 @@ class AppEvidence(Case):
             with self.subTest(rows=rows):
                 self.setUp()
                 run = self.finish(self.to_evidence(), said(rows, "COULD_NOT_RUN"), ())
-                self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+                self.assertEqual((run.stands, run.current["id"]), ("stop", "evidence"))
                 self.assertIn("couldn't be run", run.reason)
                 self.assertEqual(self.events(run, "sent_to"), [])
 
@@ -98,10 +98,10 @@ class AppEvidence(Case):
             with self.subTest(told=told):
                 self.setUp()
                 run = self.finish(self.to_evidence(), report, ())
-                self.assertEqual((run.status, run.phase), ("running", "prompted"))
+                self.assertEqual((run.stands, run.phase), ("working", "prompted"))
                 self.assertIn(told, self.tools.prompts[-1][1])
                 run = self.finish(run, report, ())
-                self.assertEqual(run.status, "parked")
+                self.assertEqual(run.stands, "stop")
                 self.assertIn(told, run.reason)
 
     def test_a_verdict_that_disagrees_is_told_once_then_the_rows_decide(self):
@@ -114,13 +114,13 @@ class AppEvidence(Case):
         self.assertIn("Couldn't run beats not shown", sent[0][1])
         self.assertNotIn("### F1", sent[0][1])
         run = self.finish(run, said(MISSING, "PASS"), ())
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
 
     def test_a_commit_during_the_step_stops_the_run(self):
         run = self.to_evidence()
         self.tools.heads = ["its own commit"]
         run = self.finish(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("read-only but changed files", run.reason)
 
     def test_a_plan_with_no_done_lines_checks_the_builders_rows(self):
@@ -134,7 +134,7 @@ class AppEvidence(Case):
                 run = self.to_evidence()
                 told = len(self.tools.prompts)
                 run = self.finish(run, said("", verdict, NO_ROWS), ())
-                self.assertEqual(run.status, "parked")  # first, as a run that went on has no current step
+                self.assertEqual(run.stands, "stop")  # first, as a run that went on has no current step
                 self.assertEqual(run.current["id"], "evidence")
                 self.assertIn("1. The button saves.; 2. The API logs it.", run.reason)
                 self.assertEqual(len(self.tools.prompts), told)  # a person settles it, not the agent again
@@ -150,18 +150,18 @@ class AppEvidence(Case):
             with self.subTest(line=line):
                 self.setUp()
                 run = self.finish(self.to_evidence(tasks=f"{line}\n\n{TASKS}"), said("", "PASS", NO_ROWS), ())
-                self.assertEqual(run.status, "parked")
+                self.assertEqual(run.stands, "stop")
 
     def test_a_later_step_cannot_add_the_line(self):
         run = self.to_evidence()
         (self.kept() / "tasks.md").write_text(f"Visible in the app: no\n\n{TASKS}", encoding="utf-8")
-        self.assertEqual(self.finish(run, said("", "PASS", NO_ROWS), ()).status, "parked")
+        self.assertEqual(self.finish(run, said("", "PASS", NO_ROWS), ()).stands, "stop")
 
     def test_only_a_run_with_the_step_asks_the_planner_for_the_line(self):
         self.to_evidence()
         self.assertIn("Visible in the app: no", self.tools.prompts[0][1])
         self.setUp()
-        plain = validate(expand({"steps": ["tasks", "implement", "open-pr"]}, "x"))
+        plain = validate(expand({"steps": ["tasks", "build", "open-pr"]}, "x"))
         self.engine.start("repo", "DE-1", self.root, "main", plain, self.source)
         self.assertNotIn("Visible in the app", self.tools.prompts[0][1])
 
@@ -172,7 +172,7 @@ class AppEvidence(Case):
                 run = self.to_evidence()
                 self.tools.changed = [line]
                 run = self.finish(run)
-                self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+                self.assertEqual((run.stands, run.current["id"]), ("stop", "evidence"))
                 self.assertIn(f"changed lockfiles: {path}. Workshop put them back.", run.reason)
                 self.assertEqual(self.tools.discarded, [path])
 
@@ -202,7 +202,7 @@ class AppEvidence(Case):
         self.tools.left = {self.mark(run): ["41 node vite", "42 chrome --headless"]}
         closed = list(self.tools.closed)
         run = self.finish(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "evidence"))
         self.assertIn("41 node vite; 42 chrome --headless", run.reason)
         self.assertEqual(self.tools.marks, [self.mark(run)])
         self.assertEqual(self.tools.closed, closed)  # closing its pane could end what's named
@@ -225,18 +225,18 @@ class AppEvidence(Case):
                 first = run.step_agent
                 self.tools.changed = []
                 run = self.engine.retry(run)
-                self.assertEqual((run.status, run.current["id"], run.phase), ("running", "evidence", "prompted"))
+                self.assertEqual((run.stands, run.current["id"], run.phase), ("working", "evidence", "prompted"))
                 self.assertNotEqual(run.step_agent, first)
                 self.assertTrue(self.finish(run).pr)
 
     def test_an_evidence_step_on_the_shared_agent_is_refused(self):
         for key in ("fresh", "read_only"):
             with self.subTest(key=key), self.assertRaisesRegex(PipelineError, "fresh = true"):
-                validate(expand({"steps": ["tasks", "implement", "evidence"], "step": {"evidence": {key: False}}}, "x"))
+                validate(expand({"steps": ["tasks", "build", "evidence"], "step": {"evidence": {key: False}}}, "x"))
 
     def test_with_nothing_to_check_the_run_stops(self):
         run = self.to_evidence(tasks="Plan.\n\nVERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "evidence"))
         self.assertIn("nothing to check", run.reason)
 
     def test_proofs_evidence_file_is_left_alone(self):

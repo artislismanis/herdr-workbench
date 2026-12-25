@@ -1,4 +1,4 @@
-"""The Lead can't merge a PR that is due a second check and has no record of one: features/second_check.md."""
+"""The Principal can't merge a PR that is due a second check and has no record of one: features/second_check.md."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -26,7 +26,7 @@ CELLS = [f"S-{risk}" for risk in RISKS]
 
 
 class LeadMerges(checks.Checks):
-    """Each merge here goes through the real rating of the PR, which reads the labels of its ticket."""
+    """Each merge here goes through the real rating of the PR, which reads the labels of its work item."""
 
     listed_merge = checks.Lands.listed_merge
 
@@ -47,9 +47,9 @@ class LeadMerges(checks.Checks):
         self.assertEqual((self.run_().pr, self.run_().branch), ("", BRANCH))
 
     def restart_as_analysis(self):
-        """The real start of a ticket that has the analysis label, which a restart reads again."""
-        ticket = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": True, "size.return_value": "S"})
-        with mock.patch("workshop.launch.prepare_source", return_value=ticket):
+        """The real start of a work item that has the analysis label, which a restart reads again."""
+        work_item = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": True, "size.return_value": "S"})
+        with mock.patch("workshop.launch.prepare_source", return_value=work_item):
             run = begin(self.engine, self.cfg, "repo", "DE-1", restart=True)
         self.assertEqual((run.analysing, run.cell, run.pr, run.branch), (True, "analysis-S", "", BRANCH))
 
@@ -75,12 +75,12 @@ class LeadMerges(checks.Checks):
 
     def restarted(self):
         """Its cell alone gives the listed risk, and its link to the PR has gone."""
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.restart()
 
     def labelled(self):
         """A label alone gives the listed risk."""
-        self.delivery(cell="S-low", status="done")
+        self.delivery(cell="S-low", stands="finished")
         self.label("medium")
 
     def both(self):
@@ -89,7 +89,7 @@ class LeadMerges(checks.Checks):
 
     def analysed(self):
         """Its old cell alone gave the listed risk, and its new one holds none."""
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.restart_as_analysis()
 
     def labelled_and_analysed(self):
@@ -128,7 +128,7 @@ class Refused(LeadMerges):
         self.refused()
 
     def test_a_run_of_the_repos_own_pipeline_restarted_as_an_analysis(self):
-        self.delivery(cell="", risk="medium", status="done")
+        self.delivery(cell="", risk="medium", stands="finished")
         self.restart_as_analysis()
         self.refused()
 
@@ -155,7 +155,7 @@ class Refused(LeadMerges):
             self.assertIn("it has no second check yet", str(answer.call_args_list + asked.call_args_list))
 
     def test_a_dropped_run(self):
-        self.engine.drop(self.delivery(cell="S-low", status="parked"))
+        self.engine.drop(self.delivery(cell="S-low", stands="stop"))
         self.label("high")
         self.refused()
 
@@ -198,7 +198,7 @@ class Refused(LeadMerges):
         self.both()
         self.refused()
         run = self.run_()
-        run.status, run.step = "done", len(run.pipeline["steps"])
+        run.stands, run.step = "finished", len(run.pipeline["steps"])
         self.engine.save(run)
         self.tools.pr = URL  # the branch still has its PR
         self.tick()
@@ -211,7 +211,7 @@ class Merges(LeadMerges):
         for name, restart in (("as it ran", lambda: None), ("restarted", lambda: self.restart("S-low")), ("restarted as an analysis", self.restart_as_analysis)):
             with self.subTest(name):
                 self.setUp()
-                self.delivery(cell="S-low", status="done")
+                self.delivery(cell="S-low", stands="finished")
                 restart()
                 self.merges()
 
@@ -221,7 +221,7 @@ class Merges(LeadMerges):
             self.tools.head_branch = mock.Mock(side_effect=AssertionError("asked GitHub"))
             self.merges()
 
-    def test_a_pr_no_run_builds_for_a_ticket_with_a_run(self):
+    def test_a_pr_no_run_builds_for_a_work_item_with_a_run(self):
         for branch in ("mine", ""):  # nothing for a fork
             with self.subTest(branch):
                 self.setUp()
@@ -270,7 +270,7 @@ class SameAsTheTick(LeadMerges):
 
     def rated(self, cell, label, prepared):
         self.setUp()
-        self.delivery(cell=f"S-{cell}", status="done")
+        self.delivery(cell=f"S-{cell}", stands="finished")
         self.label(label)
         if prepared:
             self.engine.store.note("repo", "prep-DE-1", "rated", risk=prepared, by="you", suggested="")
@@ -296,7 +296,7 @@ class AnyOrder(LeadMerges):
         self.assertEqual({True, False}, set(went))  # both answers came up, or this proves nothing
 
     def twice(self):
-        """A try by the Lead, and a second one where the first is refused, which must change nothing."""
+        """A try by the Principal, and a second one where the first is refused, which must change nothing."""
         checks = self.checks()
         try:
             self.lead()
@@ -308,11 +308,11 @@ class AnyOrder(LeadMerges):
             self.assertEqual((self.saved(), self.checks()), (before, checks))
 
     def play(self, rng):
-        """One mix of moves, with a try by the Lead after each. Says whether a merge went through."""
+        """One mix of moves, with a try by the Principal after each. Says whether a merge went through."""
         self.setUp()
         self.full = rng.random() < 0.5
         cell, label = rng.choice(RISKS), rng.choice(RISKS)
-        self.delivery(cell=f"S-{cell}", status=rng.choice(["done", "parked"]))
+        self.delivery(cell=f"S-{cell}", status=rng.choice(["done", "stop"]))
         self.label(label)
         for _ in range(6):
             move = rng.choice(["restart", "analysis", "drop", "tick", "label", "nothing"])
@@ -323,7 +323,7 @@ class AnyOrder(LeadMerges):
                 self.restart_as_analysis()
             elif move == "drop" and not self.run_().landed:
                 run = self.run_()
-                run.status = "parked"
+                run.stands = "stop"
                 self.engine.save(run)
                 self.engine.drop(run)
             elif move == "tick":

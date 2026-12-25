@@ -20,7 +20,7 @@ class CiGetsNoLeadToken(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GH_TOKEN": LEAD, "GITHUB_TOKEN": LEAD}), mock.patch("workshop.tools.run") as called:
             Tools().start_ci("true", Path("/tmp"), "b")
         env = called.call_args.kwargs.get("env")
-        self.assertIsNotNone(env, "start_ci passes no env, so it inherits the Lead token")
+        self.assertIsNotNone(env, "start_ci passes no env, so it inherits the Principal token")
         self.assertEqual(sorted({"GH_TOKEN", "GITHUB_TOKEN"} & set(env)), [])
         self.assertEqual(env["BRANCH"], "b")
 

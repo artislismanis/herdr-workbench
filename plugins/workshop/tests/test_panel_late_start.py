@@ -22,7 +22,7 @@ class LateStart(Panel):
 
         self.tools.commit_tree = fail_once
         run = self.first_done(report(("blocking", "it breaks")) + "VERDICT: CHANGES_NEEDED\n")
-        run = self.finish_agent(run, run.step_agent or run.agent, "implement")
+        run = self.finish_agent(run, run.step_agent or run.agent, "build")
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual(getattr(self.tools, "reviewers", []), [])
 

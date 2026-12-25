@@ -9,7 +9,7 @@ from workshop.features.protected_edit import STUCK
 from workshop.learn import _kind
 
 PLUGIN = Path(__file__).resolve().parent.parent
-CLI_ONLY = {"launch.py", "__main__.py"}  # their refusals reach the command line and never park a run
+CLI_ONLY = {"launch.py", "__main__.py"}  # their refusals reach the command line and never stop a run
 PLACE = {"Park": 0, "_park": 1, "_stopped": 2}  # where the reason sits among the arguments
 PASSED_ON = {"str(stop)", "reason"}  # a reason raised elsewhere, which is checked there
 DYNAMIC = {
@@ -19,7 +19,7 @@ DYNAMIC = {
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
     "spent": ["watch: three pushes haven't settled CI. See r."],
     "self._three_pushes": ["watch: three pushes haven't settled CI, so workshop won't push a fourth. See r."],
-    'f"{before}{why} `{way}': ["You stopped it at implement with a note. `x` sets it going again.", "Done line 1 is saved, but the run couldn't go back to acceptance-tests: y. `x` sets it going again."],
+    'f"{before}{why} `{way}': ["You stopped it at build with a note. `x` sets it going again.", "Done line 1 is saved, but the run couldn't go back to acceptance-tests: y. `x` sets it going again."],
     '" ".join(said)': ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
     'f"{named} Drop': ["You approved proposal 1, x, but its rework isn't backed: y. Drop the sweep, or put it back."],
     'f"{stop}\\n\\n': ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
@@ -57,7 +57,7 @@ def parks() -> list[str]:
 
 
 def reasons() -> list[tuple[str, str]]:
-    """Each reason the code parks a run for, as (where, text), from `Park(...)`, `_park(...)` and `_stopped(...)`."""
+    """Each reason the code stops a run for, as (where, text), from `Park(...)`, `_park(...)` and `_stopped(...)`."""
     shared = {name: text for file in ("reason_codes", "engine_base") for name, text in constants(ast.parse((PLUGIN / f"workshop/{file}.py").read_text(encoding="utf-8"))).items()}
     found = []
     for path in sources():
@@ -85,7 +85,7 @@ def reasons() -> list[tuple[str, str]]:
 
 
 class StopKinds(unittest.TestCase):
-    def test_every_reason_the_engine_parks_for_has_a_kind(self):
+    def test_every_reason_the_engine_stops_for_has_a_kind(self):
         found = reasons()
         self.assertGreater(len(found), 80)
         self.assertEqual([(where, text[:60]) for where, text in found if _kind(text) == "other"], [])
@@ -100,6 +100,7 @@ class StopKinds(unittest.TestCase):
             "tool error": ["open-pr failed: HTTP 502", "Attaching r.md to 1 failed: x. Retry posts it again."],
             "login": ["login: preflight failed, so qa didn't run. See r."],
             "command died": ["preflight process died without an exit code, so qa never ran."],
+            "question": [f"The {word} needs clarifying: which one?" for word in ("work item", "issue")],  # the log keeps the word of its day
         }
         for kind, texts in groups.items():
             for text in texts:

@@ -1,4 +1,4 @@
-"""A file error quotes its path, so one over a hidden test stays off the ticket at any step."""
+"""A file error quotes its path, so one over a hidden test stays off the work item at any step."""
 
 import isolation  # noqa: F401
 import sys
@@ -16,7 +16,7 @@ from workshop.shell import ToolError  # noqa: E402
 
 class FileError(Hidden):
     def assert_withheld(self, run):
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertNotIn("test_lock", "\n".join(self.source.reports))
         self.assertIn("Permission denied", self.file("hidden-tests/stop-reason.md"))
 
@@ -30,7 +30,7 @@ class FileError(Hidden):
         self.assert_withheld(run)
 
     def test_in_proof_before_the_copies_are_laid(self):
-        run = self.to_implement()
+        run = self.to_build()
         said = f"git hash-object failed: fatal: could not open '{self.copy()}' for reading: Permission denied"
         with mock.patch.object(self.tools, "committed", side_effect=ToolError(said)):
             run = self.build(run)

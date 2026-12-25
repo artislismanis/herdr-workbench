@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from fakes import HOOKS, Case, to_draft
-from test_stop_figures import WAITS, filled, parked
+from test_stop_figures import WAITS, filled, held
 from test_stop_readers import NEW_RULES, OLD_RULES, RAW
 from workshop import lead, rules, stats
 from workshop.engine import STEP_TIMEOUT
@@ -61,7 +61,7 @@ class PlainStops(Case):
         if step != "tasks":
             run = self.finish_agent(run, run.agent, "tasks", "VERDICT: READY\n")
         if step == "qa":
-            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "build")
         self.assertEqual((run.current["id"], run.phase), (step, "prompted"))
         return run
 
@@ -90,24 +90,24 @@ class PlainStops(Case):
         run = self.begin("qa")
         before = self.heard()
         run = self.dies(run)
-        self.assertEqual((run.status, run.reason, run.wake_at, self.heard(), lead.stopped(run)), ("running", "", self.now + 600, before, ""))
+        self.assertEqual((run.stands, run.reason, run.wake_at, self.heard(), lead.stopped(run)), ("working", "", self.now + 600, before, ""))
         self.now += 599
         self.assertEqual(self.engine.advance(run).phase, "")
         self.now += 1
         run = self.engine.advance(run)
         self.assertEqual((run.phase, self.tools.commands), ("prompted", ["x", "x"]))
         self.assertTrue(self.dies(run).reason.startswith("qa process died without an exit code. See "))
-        self.assertEqual((run.status, self.ruled(), stats._rules(self.engine.store.history())), ("parked", [("qa", "process died")], {"process died": 1}))
+        self.assertEqual((run.stands, self.ruled(), stats._rules(self.engine.store.history())), ("stop", [("qa", "process died")], {"process died": 1}))
 
-    def test_a_qa_that_died_and_changed_files_or_cant_be_checked_parks_at_once(self):
+    def test_a_qa_that_died_and_changed_files_or_cant_be_checked_stops_at_once(self):
         for touched in (mock.Mock(return_value=["uv.lock"]), mock.Mock(side_effect=ToolError("a file went away"))):
             self.setUp()
             run = self.begin("qa")
             self.tools.touched = touched
-            self.assertEqual((self.dies(run).status, self.ruled()), ("parked", []))
+            self.assertEqual((self.dies(run).stands, self.ruled()), ("stop", []))
 
     def test_a_step_with_no_report_gets_one_new_agent_told_which_file_is_missing(self):
-        for step in ("tasks", "implement"):
+        for step in ("tasks", "build"):
             with self.subTest(step):
                 self.setUp()
                 run = self.begin(step)
@@ -115,11 +115,11 @@ class PlainStops(Case):
                 self.order.clear()
                 run = self.ends(run)
                 new = run.step_agent or run.agent
-                self.assertEqual((run.status, run.phase, self.heard(), self.order), ("running", "prompted", before, [("close", old), ("start", new)]))
+                self.assertEqual((run.stands, run.phase, self.heard(), self.order), ("working", "prompted", before, [("close", old), ("start", new)]))
                 self.assertIn(f"{NO_REPORT} The missing file is `{self.kept() / step}.md`.", self.tools.prompts[-1][1])
                 self.assertEqual(self.engine.store.load("repo", "DE-1").restarted, [])
                 run = self.ends(run)
-                self.assertEqual((run.status, run.reason, self.ruled()), ("parked", f"{step} finished without writing {step}.md.", [(step, "no report")]))
+                self.assertEqual((run.stands, run.reason, self.ruled()), ("stop", f"{step} finished without writing {step}.md.", [(step, "no report")]))
                 self.assertEqual(len([e for e in self.engine.store.history() if e["type"] == "spent" and e["step"] == step]), 2)
 
     def test_an_agent_herdr_still_lists_after_its_pane_closed_is_not_prompted_again(self):
@@ -143,57 +143,57 @@ class PlainStops(Case):
         run = self.ends(run)
         self.assertEqual((run.current["id"], run.phase, (self.kept() / "tasks.md").exists()), ("tasks", "prompted", False))
 
-    def test_an_implement_out_of_time_goes_on_from_its_work_and_its_report(self):
+    def test_a_build_out_of_time_goes_on_from_its_work_and_its_report(self):
         for begun in (False, True):
             with self.subTest(begun=begun):
                 self.setUp()
-                run = self.begin("implement")
+                run = self.begin("build")
                 self.tools.changed, self.tools.heads = [" M a.py"], ["made", "two"]
                 if begun:
-                    (self.kept() / "implement.md").write_text("Half done.", encoding="utf-8")
+                    (self.kept() / "build.md").write_text("Half done.", encoding="utf-8")
                 work = [list(self.tools.changed), list(self.tools.heads), self.tools.commits.copy()]
                 run = self.overruns(run)
-                self.assertEqual((run.status, run.phase, run.step_agent, self.ruled()), ("running", "prompted", "ws-fd420d-de-1-implement-2", [("implement", "time limit")]))
+                self.assertEqual((run.stands, run.phase, run.step_agent, self.ruled()), ("working", "prompted", "ws-fd420d-de-1-build-2", [("build", "time limit")]))
                 self.assertEqual([self.tools.changed, self.tools.heads, self.tools.commits], work)
                 self.assertIn(OUT_OF_TIME, self.tools.prompts[-1][1])
-                self.assertEqual(f"wrote `{self.kept() / 'implement-1.md'}`. Start from it" in self.tools.prompts[-1][1], begun)
-                self.assertEqual(self.overruns(run).status, "parked")
+                self.assertEqual(f"wrote `{self.kept() / 'build-1.md'}`. Start from it" in self.tools.prompts[-1][1], begun)
+                self.assertEqual(self.overruns(run).stands, "stop")
 
-    def test_a_step_parks_where_a_call_was_denied_in_its_round(self):
-        for step, how, begun in (("tasks", self.ends, False), ("implement", self.ends, False), ("implement", self.overruns, True), ("implement", self.overruns, False)):
+    def test_a_step_stops_where_a_call_was_denied_in_its_round(self):
+        for step, how, begun in (("tasks", self.ends, False), ("build", self.ends, False), ("build", self.overruns, True), ("build", self.overruns, False)):
             with self.subTest(step, how=how.__name__, begun=begun):
                 self.setUp()
                 run = self.begin(step)
                 self.tools.denials = [("call-1", "Bash", "tool_rule")]
                 if begun:
-                    (self.kept() / "implement.md").write_text("Half done.", encoding="utf-8")
+                    (self.kept() / "build.md").write_text("Half done.", encoding="utf-8")
                 run = how(run)
-                self.assertEqual((run.status, self.ruled()), ("parked", []))
+                self.assertEqual((run.stands, self.ruled()), ("stop", []))
                 self.assertRegex(run.reason, "finished without writing|ran past its time limit")
 
-    def test_a_step_the_usage_limit_ended_with_no_reset_to_read_parks(self):
+    def test_a_step_the_usage_limit_ended_with_no_reset_to_read_stops(self):
         run, self.tools.hit_limit = self.begin(), True
-        self.assertEqual((self.ends(run).status, self.ruled()), ("parked", []))
+        self.assertEqual((self.ends(run).stands, self.ruled()), ("stop", []))
 
     def test_hooks_that_changed_stop_the_run_before_the_new_agent_starts(self):
         for how in (self.ends, self.overruns):
             self.setUp()
-            run = self.begin("implement")
+            run = self.begin("build")
             self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
             started = list(self.tools.started)
             run = how(run)
-            self.assertEqual((run.status, run.reason_code, self.tools.started), ("parked", "rule", started))
+            self.assertEqual((run.stands, run.reason_code, self.tools.started), ("stop", "rule", started))
             self.assertIn("adds or changes hooks", run.reason)
 
-    def test_a_restart_that_fails_parks_with_the_first_stop_and_the_rule_unused(self):
-        for step, how, call in (("tasks", self.ends, "close_pane"), ("tasks", self.ends, "split"), ("tasks", self.ends, "start_agent"), ("implement", self.ends, "close_pane"), ("implement", self.ends, "split"), ("implement", self.overruns, "close_pane"), ("implement", self.overruns, "split"), ("implement", self.overruns, "prompt")):
+    def test_a_restart_that_fails_stops_with_the_first_stop_and_the_rule_unused(self):
+        for step, how, call in (("tasks", self.ends, "close_pane"), ("tasks", self.ends, "split"), ("tasks", self.ends, "start_agent"), ("build", self.ends, "close_pane"), ("build", self.ends, "split"), ("build", self.overruns, "close_pane"), ("build", self.overruns, "split"), ("build", self.overruns, "prompt")):
             with self.subTest(step, how=how.__name__, call=call):
                 self.setUp()
                 run = self.begin(step)
                 with mock.patch.object(self.tools, call, side_effect=ToolError(f"herdr {call} failed")):
                     run = how(run)
-                said = f"{step} finished without writing {step}.md." if how == self.ends else "implement ran past its time limit. Look at agent"
-                self.assertEqual((run.status, run.ruled, self.ruled(), run.restarted, run.reason.startswith(said)), ("parked", {}, [], [], True), run.reason)
+                said = f"{step} finished without writing {step}.md." if how == self.ends else "build ran past its time limit. Look at agent"
+                self.assertEqual((run.stands, run.ruled, self.ruled(), run.restarted, run.reason.startswith(said)), ("stop", {}, [], [], True), run.reason)
                 self.assertTrue([e for e in self.engine.store.history() if e["type"] == "check_failed" and f"herdr {call} failed" in e["reason"]])
 
     def test_a_rule_has_its_go_on_the_next_stop_after_a_restart_that_failed(self):
@@ -204,14 +204,14 @@ class PlainStops(Case):
                 with mock.patch.object(self.tools, call, side_effect=ToolError(f"herdr {call} failed")):
                     run = self.ends(run)
                 run = self.ends(self.engine.retry(run))
-                self.assertEqual((run.status, run.phase, run.ruled, self.ruled()), ("running", "prompted", {"tasks:no report": 1}, [("tasks", "no report")]))
+                self.assertEqual((run.stands, run.phase, run.ruled, self.ruled()), ("working", "prompted", {"tasks:no report": 1}, [("tasks", "no report")]))
 
     def test_a_close_that_fails_leaves_the_run_on_the_pane_of_its_agent(self):
         run = self.begin()
         old, self.tools.split = run.pane, lambda pane, path: "p9"
         with mock.patch.object(self.tools, "close_pane", side_effect=ToolError("herdr close failed")):
             run = self.ends(run)
-        self.assertEqual((run.status, run.pane), ("parked", old))
+        self.assertEqual((run.stands, run.pane), ("stop", old))
 
     def test_a_qa_that_cant_start_again_after_its_wait_isnt_counted(self):
         run = self.dies(self.begin("qa"))
@@ -219,14 +219,14 @@ class PlainStops(Case):
         self.now += 600
         with mock.patch.object(self.tools, "start_command", side_effect=OSError("no process left")):
             run = self.engine.advance(run)
-        self.assertEqual((run.status, run.ruled, stats._rules(self.engine.store.history())), ("parked", {}, {}))
+        self.assertEqual((run.stands, run.ruled, stats._rules(self.engine.store.history())), ("stop", {}, {}))
         self.assertTrue(run.reason.startswith("qa process died without an exit code. See "), run.reason)
 
     def test_a_close_that_fails_once_is_tried_again_on_the_old_agents_pane(self):
         for solo in (False, True):
             with self.subTest(solo=solo), mock.patch.object(Run, "solo", solo):  # a sweep or a planning run, whose step agent has the one pane
                 self.setUp()
-                run = self.begin("implement")
+                run = self.begin("build")
                 self.assertEqual(run.step_pane == "", solo)
                 old, tried, close = run.step_pane or run.pane, [], self.tools.close_pane
                 panes = iter(["p7", "p8", "p9"])
@@ -240,16 +240,16 @@ class PlainStops(Case):
 
                 self.tools.close_pane = closes
                 run = self.ends(run)
-                self.assertEqual((run.status, run.phase, tried, self.ruled()), ("running", "prompted", [old, old], [("implement", "no report")]), run.reason)
+                self.assertEqual((run.stands, run.phase, tried, self.ruled()), ("working", "prompted", [old, old], [("build", "no report")]), run.reason)
 
-    def test_a_close_that_fails_after_a_report_still_parks_with_the_failure(self):
-        run = self.begin("implement")
+    def test_a_close_that_fails_after_a_report_still_stops_with_the_failure(self):
+        run = self.begin("build")
         with mock.patch.object(self.tools, "close_pane", side_effect=ToolError("herdr close failed")):
-            run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual((run.status, run.reason, self.ruled()), ("parked", "implement failed: herdr close failed", []))
+            run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual((run.stands, run.reason, self.ruled()), ("stop", "build failed: herdr close failed", []))
 
     def test_a_tick_that_dies_before_the_new_agent_starts_leaves_it_to_the_next(self):
-        for step, how, words in (("tasks", self.ends, NO_REPORT), ("implement", self.overruns, OUT_OF_TIME)):
+        for step, how, words in (("tasks", self.ends, NO_REPORT), ("build", self.overruns, OUT_OF_TIME)):
             with self.subTest(step):
                 self.setUp()
                 run = self.begin(step)
@@ -268,16 +268,16 @@ class PlainStops(Case):
         saved = json.loads(path.read_text(encoding="utf-8"))
         path.write_text(json.dumps({name: value for name, value in saved.items() if name not in ("restarted", "ruled")}), encoding="utf-8")
         run = self.ends(self.engine.store.load("repo", "DE-1"))
-        self.assertEqual((run.status, run.ruled), ("running", {"tasks:no report": 1}))
+        self.assertEqual((run.stands, run.ruled), ("working", {"tasks:no report": 1}))
 
     def test_each_rule_works_once_for_a_step_whatever_retries_come_between(self):
         pick = random.Random(1219)
         for turn in range(40):
             self.setUp()
-            run = self.begin(step := pick.choice(["tasks", "implement", "qa"]))
+            run = self.begin(step := pick.choice(["tasks", "build", "qa"]))
             did = []
             for _ in range(pick.randint(2, 7)):
-                if run.status == "parked":
+                if run.stands == "stop":
                     did.append(person := pick.random() < 0.5)
                     run = self.engine.retry(run, pick.choice(["", "Try it."]), person=person)
                 self.now = max(self.now, run.wake_at)
@@ -289,13 +289,13 @@ class PlainStops(Case):
                 self.assertEqual({f"{at}:{rule}": 1 for at, rule in self.ruled()}, run.ruled)
 
     def test_each_stop_an_old_rule_took_it_still_takes_with_the_same_wait(self):
-        pick, texts, took = random.Random(1219), [*parked(), *RAW, ("qa ran past its time limit. See r.", "broken"), ("Copilot hasn't reviewed the draft after 9 minutes.", "broken")], set()
+        pick, texts, took = random.Random(1219), [*held(), *RAW, ("qa ran past its time limit. See r.", "broken"), ("Copilot hasn't reviewed the draft after 9 minutes.", "broken")], set()
         self.assertEqual({rule.name: rule.wait for rule in rules.RULES if rule.name in OLD_RULES}, OLD_WAITS)
         run = self.begin()
         for turn in range(6000):
             text, code = pick.choice(texts)
             reason = filled(text, pick)
-            step = {"id": pick.choice(["implement", "qa", "ai-review", "ci"]), "kind": pick.choice(["agent", "agent", "command", "gate", "ci", "copilot", "draft_pr"]), "fresh": pick.random() < 0.7, "interactive": pick.random() < 0.1}
+            step = {"id": pick.choice(["build", "qa", "ai-review", "ci"]), "kind": pick.choice(["agent", "agent", "command", "gate", "ci", "copilot", "draft_pr"]), "fresh": pick.random() < 0.7, "interactive": pick.random() < 0.1}
             run.check_of, run.phase = pick.choice(["", "", "", "DE-0"]), pick.choice(["", "prompted", "asked"])
             run.ruled = {f"{step['id']}:{name}": 1 for name in RETRIES if pick.random() < 0.1}
             report, ask = self.kept() / f"{step['id']}.md", self.kept() / "ask.md"
@@ -308,7 +308,7 @@ class PlainStops(Case):
                 if old or not new:
                     self.assertEqual(new, old)
                 else:
-                    self.assertTrue(new.name in NEW_RULES or new == rules.TIME and step["id"] == "implement" and report.exists())
+                    self.assertTrue(new.name in NEW_RULES or new == rules.TIME and step["id"] == "build" and report.exists())
                 if step["kind"] == "gate" or step["interactive"] or run.check_of:
                     self.assertIn(new, (None, rules.QUIET) if step["interactive"] and not run.check_of else (None,))
             took.add(old and old.name)
@@ -318,7 +318,7 @@ class PlainStops(Case):
 class OnlyItsOwnStop(unittest.TestCase):
     def test_a_rule_takes_a_stop_only_where_the_code_and_the_text_both_match(self):
         pick, words = random.Random(1219), OLD_RULES | NEW_RULES
-        texts = [*parked(), *RAW, *WAITS]
+        texts = [*held(), *RAW, *WAITS]
         for kept in ("Rejected at", "adds or changes hooks", "looks like a secret", "someone else has pushed"):  # a gate, changed hooks, a secret and a push
             found = [text for text, _ in texts if kept in text]
             self.assertTrue(found, kept)

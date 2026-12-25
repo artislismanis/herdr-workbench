@@ -45,7 +45,7 @@ class Lead(Case):
         (self.kept() / "ask.md").write_text("Ask: Which Databricks profile?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         return run
 
     def test_the_shared_decisions_are_read_beside_the_repos_own(self):
@@ -57,11 +57,11 @@ class Lead(Case):
 
     def test_a_question_the_decisions_settle_is_answered(self):
         run = lead.look(self.engine, self.asking(), {})
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.assertIn("Use `dev`.", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertIn("From: " + DECIDED, self.source.reports[-1])
         self.assertIn(DECIDED, self.calls[0])
-        self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "step": "lead"}])
+        self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "role": "operator", "step": "operator"}])
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
         self.assertFalse([r for r in self.source.reports if "No longer needed" in r])
 
@@ -72,7 +72,7 @@ class Lead(Case):
         (repo / "AGENTS.md").write_text(rule, encoding="utf-8")
         (repo / "CLAUDE.md").write_text("@AGENTS.md", encoding="utf-8")
         self.reply["rule"] = rule
-        self.assertEqual(lead.look(self.engine, run, {}).status, "running")
+        self.assertEqual(lead.look(self.engine, run, {}).stands, "working")
         self.assertIn(rule, self.calls[0])
 
     def test_guidance_that_links_to_itself_is_read_once(self):
@@ -107,12 +107,12 @@ class Lead(Case):
         run = self.asking()
         run.over_budget = True
         lead.look(self.engine, run, {})
-        self.assertEqual((self.calls, run.status), ([], "waiting"))
+        self.assertEqual((self.calls, run.stands), ([], "wait"))
 
     def test_an_answer_it_cant_trace_to_a_decision_is_only_a_suggestion(self):
         self.reply = {"answer": "Use `prod`.", "rule": "- Always prod.", "suggest": ""}
         run = lead.look(self.engine, self.asking(), {})
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         self.assertEqual(lead.suggestion(self.engine, run), "Use `prod`.")
 
     def test_each_question_gets_one_look(self):
@@ -131,7 +131,7 @@ class Lead(Case):
     def test_it_stops_at_the_daily_cap(self):
         self.reply = {"answer": "", "rule": "", "suggest": ""}
         run = self.asking()
-        self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
+        self.engine.store.event(run, "spent", step="operator", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
@@ -207,7 +207,7 @@ class LeadOnTheLimit(Lead):
         run = self.park_gone(self.start())
         step = run.current["id"]
         run = lead.look_stopped(self.engine, run, {})
-        self.assertEqual((run.status, self.left_for_you(), self.after(run)), ("parked", False, self.RESET + RETRY_AFTER))
+        self.assertEqual((run.stands, self.left_for_you(), self.after(run)), ("stop", False, self.RESET + RETRY_AFTER))
         self.assertEqual(lead.suggestion(self.engine, run), "")
         self.now = self.RESET
         lead.look_stopped(self.engine, run, {})
@@ -216,8 +216,8 @@ class LeadOnTheLimit(Lead):
         self.now = self.RESET + RETRY_AFTER
         self.reply = {"retry": True, "note": "", "why": "Gone."}
         run = lead.look_stopped(self.engine, run, {})
-        self.assertEqual((len(self.calls), run.status), (1, "running"))
-        self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "step": step}])
+        self.assertEqual((len(self.calls), run.stands), (1, "working"))
+        self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "role": "operator", "step": step}])
 
     def test_with_resume_in_act_it_skips_a_stop_that_resume_takes(self):
         for acts, calls in (({"resume"}, 0), (set(), 1)):
@@ -236,14 +236,14 @@ class LeadOnTheLimit(Lead):
         run = self.asking()
         self.refusing(UsageLimit("limit", self.RESET))
         run = lead.look(self.engine, run, {})
-        self.assertEqual((run.status, self.left_for_you(), self.after(run)), ("waiting", False, self.RESET + RETRY_AFTER))
+        self.assertEqual((run.stands, self.left_for_you(), self.after(run)), ("wait", False, self.RESET + RETRY_AFTER))
         self.now = self.RESET
         lead.look(self.engine, run, {})
         self.limited.clear()
         self.assertEqual(self.calls, [])
         self.now = self.RESET + RETRY_AFTER
         run = lead.look(self.engine, run, {})
-        self.assertEqual((len(self.calls), run.status), (1, "running"))
+        self.assertEqual((len(self.calls), run.stands), (1, "working"))
 
     def test_another_failure_is_left_for_you_as_before(self):
         self.refusing(ToolError("claude failed: nope"))
@@ -252,42 +252,42 @@ class LeadOnTheLimit(Lead):
 
 
 class LeadOnStops(Lead):
-    def parked(self):
+    def held(self):
         self.tools.claude = self.claude
         return self.park_gone(self.start())
 
     def test_a_passing_stop_runs_the_step_once_more(self):
         self.reply = {"retry": True, "note": "Start the tasks again.", "why": "The agent went away mid-step."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
-        self.assertEqual(run.status, "running")
-        self.assertIn("The lead agent: The agent went away mid-step. Start the tasks again.", self.source.reports[-1])
+        run = lead.look_stopped(self.engine, self.held(), {})
+        self.assertEqual(run.stands, "working")
+        self.assertIn("The Operator: The agent went away mid-step. Start the tasks again.", self.source.reports[-1])
         self.assertIn("has gone", self.calls[0])
         self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"].startswith("lead_")], ["lead_retried"])
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
 
     def test_it_retries_a_step_once_for_a_reason(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
-        run.reason = "Agent ws-c2652c-850-implement-12 has gone, so tasks has no report."  # the same kind of reason, in other words
+        self.assertEqual(run.stands, "stop")
+        run.reason = "Agent ws-c2652c-850-build-12 has gone, so tasks has no report."  # the same kind of reason, in other words
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
         card = stopcards.cards(self.engine, run)[0]
-        self.assertIn("Why now: The lead agent retried tasks once, and it stopped again for the same reason.", card.context)
+        self.assertIn("Why now: The Operator retried tasks once, and it stopped again for the same reason.", card.context)
 
     def test_another_reason_on_the_step_gets_its_own_retry(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         for reason in ("tasks ran past its time limit.", "tasks ran past its time limit again."):
             self.engine._park(run, reason, "broken")
             run = lead.look_stopped(self.engine, run, {})
-        self.assertEqual((len(self.calls), run.status), (2, "parked"))
+        self.assertEqual((len(self.calls), run.stands), (2, "stop"))
 
     def card_of_a_repeat_stop(self, first, second, report=""):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
-        run = self.parked()
+        run = self.held()
         self.engine._park(run, first, "broken")
         run = lead.look_stopped(self.engine, run, {})
         self.engine._park(run, second, "broken")
@@ -298,10 +298,10 @@ class LeadOnStops(Lead):
         one = "## Decision\nAsk: Which API?\nWhy now: It matters.\nOption 1: Old. Cheap.\nRecommendation: 1, it is checked.\n"
         two = "Ask: Which port?\nWhy now: It matters.\nOption 1: 80. Open.\nRecommendation: 1, it is checked.\n"
         cards = self.card_of_a_repeat_stop("tasks ran past its time limit.", "tasks ran past its time limit.", one + two)
-        self.assertEqual([(card.count(lead.AGAIN.format(step="tasks")), card.count("The lead agent")) for card in cards], [(1, 1), (1, 1)])
+        self.assertEqual([(card.count(lead.AGAIN.format(step="tasks")), card.count("The Operator")) for card in cards], [(1, 1), (1, 1)])
 
     def test_the_board_doesnt_call_a_retry_a_suggestion(self):
-        run = self.parked()
+        run = self.held()
         shown = lambda said: str(boardview.needs_you(run, "", 200, said))
         self.assertNotIn("suggests", shown(lead.AGAIN.format(step="tasks")))
         self.assertIn("suggests", shown("Use v2."))
@@ -312,13 +312,13 @@ class LeadOnStops(Lead):
         self.assertNotIn("same reason", card)
 
     def test_an_old_record_claims_no_same_reason(self):
-        run = self.parked()
+        run = self.held()
         (self.engine.store.files(run) / lead.LEAD).write_text(json.dumps({"retried": ["tasks:*"]}), encoding="utf-8")
         self.assertEqual(lead.suggestion(self.engine, run), lead.AGAIN_UNSORTED.format(step="tasks"))
 
     def test_a_second_look_at_one_stop_is_dropped_after_the_first_retried(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
-        run = self.parked()
+        run = self.held()
         reason = run.reason
         first, second = (lead.consult_stopped(self.engine, run, {}) for _ in range(2))
         self.assertTrue(lead.still(self.engine, run, first["seen"]))
@@ -327,9 +327,9 @@ class LeadOnStops(Lead):
         self.assertFalse(lead.still(self.engine, run, second["seen"]))
 
     def test_a_record_with_a_bare_step_gives_no_extra_retry(self):
-        run = self.parked()
+        run = self.held()
         kept = self.engine.store.files(run) / lead.LEAD
-        for question in (run.reason, "", "tasks broke in a way nobody sorted.", "implement ran past its time limit."):
+        for question in (run.reason, "", "tasks broke in a way nobody sorted.", "build ran past its time limit."):
             kept.write_text(json.dumps({"question": question, "retried": ["tasks"]}), encoding="utf-8")
             lead.look_stopped(self.engine, run, {})
             lead.write(self.engine.store.files(run), {"question": "tasks ran past its time limit."})
@@ -338,7 +338,7 @@ class LeadOnStops(Lead):
 
     def test_the_same_words_at_a_new_stop_hide_the_old_reading(self):
         self.reply = {"retry": False, "note": "", "why": "The same test fails each time."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         self.engine._park(run, run.reason, "broken")
         self.assertEqual(lead.suggestion(self.engine, run), "")
         lead.look_stopped(self.engine, run, {})
@@ -346,47 +346,47 @@ class LeadOnStops(Lead):
 
     def test_a_stop_it_leaves_shows_why_on_the_board(self):
         self.reply = {"retry": False, "note": "", "why": "The same test fails each time."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
-        self.assertEqual(run.status, "parked")
+        run = lead.look_stopped(self.engine, self.held(), {})
+        self.assertEqual(run.stands, "stop")
         self.assertEqual(lead.suggestion(self.engine, run), "The same test fails each time.")
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
 
     def test_a_stop_only_you_can_clear_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         run.reason = "Rejected at tasks: not this way"
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_the_reviews_call_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         run.reason = "The AI review needs your call. See /ai-review.md."
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_an_expired_login_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         for what in ("failed", "didn't finish in 2 minutes"):
             run.reason = f"login: preflight {what}, so qa didn't run. See qa.md."
             lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_a_loop_out_of_rounds_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         for reason in ("ai-review still says CHANGES_NEEDED after 3 rounds. See it.", "CI still fails. See ci.md.", "The branch couldn't move onto the PR below it.", "fix-ci's fixes failed twice on one premise, and its diagnostic didn't support a different one. See fix-ci.md."):
             run.reason = reason
             lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_a_talk_with_you_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         run.current["interactive"] = True
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_stops_have_a_daily_cap_of_their_own(self):
-        run = self.parked()
-        self.engine.store.event(run, "spent", step="lead-stops", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
+        run = self.held()
+        self.engine.store.event(run, "spent", step="operator", stops=True, usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
         lead.look_stopped(self.engine, run, {"stops_usd": 6})
@@ -394,8 +394,8 @@ class LeadOnStops(Lead):
 
     def test_a_reply_it_cant_read_leaves_the_stop_with_you(self):
         self.reply = ["not", "an", "object"]
-        run = lead.look_stopped(self.engine, self.parked(), {})
-        self.assertEqual(run.status, "parked")
+        run = lead.look_stopped(self.engine, self.held(), {})
+        self.assertEqual(run.stands, "stop")
 
 
 if __name__ == "__main__":

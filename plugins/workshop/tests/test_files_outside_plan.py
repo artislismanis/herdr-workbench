@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop import stats, workstreams  # noqa: E402
 from workshop.engine_base import outside_plan  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -42,7 +43,7 @@ class Opening(Case):
     def test_a_part_logs_how_many_files_it_changed_outside_its_list(self):
         self.plan(["a.py", "src/"])
         self.tools.diff = [("a.py", 1, 0), ("src/x.py", 1, 0), ("src/y.py", 1, 0), ("README.md", 1, 0), ("srcx.py", 1, 0)]
-        self.assertEqual((self.opened().status, self.counts()), ("done", [2]))
+        self.assertEqual((self.opened().stands, self.counts()), ("finished", [2]))
 
     def test_a_part_inside_its_list_logs_zero(self):
         self.plan(["a.py"])
@@ -65,29 +66,29 @@ class Opening(Case):
                 self.setUp()
                 self.plan(owns)
                 self.tools.diff = [("b.py", 1, 0)]
-                self.assertEqual(self.opened().status, "done")
+                self.assertEqual(self.opened().stands, "finished")
                 self.assertEqual(self.counts(), [])
         self.setUp()
         self.tools.diff = [("b.py", 1, 0)]
-        self.assertEqual((self.opened().status, self.counts()), ("done", []))
+        self.assertEqual((self.opened().stands, self.counts()), ("finished", []))
 
     def test_a_list_from_tasks_or_a_one_pr_design_logs_nothing_and_asks_nothing_of_others(self):
         workstreams.keep_one(self.engine.store, "repo", "DE-1", ["a.py"])
         self.tools.diff = [("b.py", 1, 0)]
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: a.py\nVERDICT: READY\n")
         self.assertEqual(run.files_planned, ["a.py"])
-        self.assertIn("implement.md", self.tools.prompts[-1][1])
+        self.assertIn("build.md", self.tools.prompts[-1][1])
         self.assertNotIn("Others rely on", self.tools.prompts[-1][1])
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, self.counts()), ("done", []))
+        self.assertEqual((run.stands, self.counts()), ("finished", []))
 
     def test_a_count_that_cant_be_read_still_opens_the_pr_and_says_why(self):
         self.plan(["a.py"])
         self.tools.diff = ToolError("git diff failed: bad revision")
         run = self.opened()
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
-        self.assertEqual((run.status, self.tools.created, self.counts()), ("done", 1, []))
+        self.assertEqual((run.stands, self.tools.created, self.counts()), ("finished", 1, []))
         self.assertEqual(failed, ["files outside the plan: git diff failed: bad revision"])
 
     def test_a_second_sign_off_without_a_parts_list_drops_the_old_one_and_so_logs_nothing(self):
@@ -138,7 +139,7 @@ class Opening(Case):
         (bad / "record.json").write_text("{not json", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
-        self.assertEqual((run.status, self.tools.created, self.counts(), len(failed)), ("done", 1, [], 1))
+        self.assertEqual((run.stands, self.tools.created, self.counts(), len(failed)), ("finished", 1, [], 1))
 
 
 class Editing(Case):
@@ -171,14 +172,14 @@ class Editing(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
-        self.assertEqual((run.status, self.counts()), ("parked", []))
+        self.assertEqual((run.stands, self.counts()), ("stop", []))
         self.tools.edit_pr = edit
         run = self.engine.retry(run)
-        self.assertEqual((run.status, self.counts()), ("done", [1]))
+        self.assertEqual((run.stands, self.counts()), ("finished", [1]))
 
 
 def event(kind, key, at="2026-12-05T10:00:00Z", **more):
-    return {"at": at, "type": kind, "repo": "r", "key": key, **more}
+    return {"at": at, **logged_as(kind), "repo": "r", "key": key, **more}
 
 
 class Reporting(unittest.TestCase):
@@ -192,7 +193,7 @@ class Reporting(unittest.TestCase):
     def test_a_split_is_the_sum_over_its_parts_and_needs_every_part_counted(self):
         self.assertEqual(sorted(stats.outside_by_split([e for e in self.LOG if e["type"] == "split"], self.LOG)), [4, 5])
 
-    def test_the_latest_count_of_a_ticket_stands(self):
+    def test_the_latest_count_of_a_work_item_stands(self):
         log = [*self.LOG, event("files_outside_plan", "3", outside=0)]
         self.assertEqual(sorted(stats.outside_by_split([e for e in log if e["type"] == "split"], log)), [1, 4])
 
@@ -202,6 +203,6 @@ class Reporting(unittest.TestCase):
         self.assertEqual(stats._outside_plan([]), [])
 
     def test_workshop_stats_prints_the_line_only_with_a_full_split(self):
-        base = [event("spent", "1", step="implement", turns=1, tokens_in=1, tokens_out=1, minutes=1.0, usd=0.5)]
+        base = [event("spent", "1", step="build", turns=1, tokens_in=1, tokens_out=1, minutes=1.0, usd=0.5)]
         self.assertIn("Files outside a split's plan: median 4.5, max 5 (2 splits)", stats.stats([*base, *self.LOG]))
         self.assertNotIn("Files outside", stats.stats([*base, *[e for e in self.LOG if e["key"] in ("6", "7", "prep-6", "prep-8", "9")]]))

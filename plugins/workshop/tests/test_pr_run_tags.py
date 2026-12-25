@@ -48,7 +48,7 @@ class PrRunTags(Case):
 
     def delivery(self):
         run = self.start()
-        run.pr, run.status = URL, "done"  # no clash fix starts while it is at work
+        run.pr, run.stands = URL, "finished"  # no clash fix starts while it is at work
         self.engine.save(run)
         return run
 
@@ -67,7 +67,7 @@ class PrRunTags(Case):
         budget = fix_budget if run.fixing and not run.resolving else 0.0  # a CI fix takes the budget that goes with its cell's effort ladder
         self.assertEqual((run.cell, run.cell_usd, run.wants_review), ("", budget, False))
 
-    def test_the_ticket_github_says_the_pr_closes_sizes_the_tags(self):
+    def test_the_work_item_github_says_the_pr_closes_sizes_the_tags(self):
         for run in self.kinds():
             if not run.independent:  # it always has the run that opened the PR
                 self.assert_tagged(run, "M-high", fix_budget=25)
@@ -80,19 +80,19 @@ class PrRunTags(Case):
         for run in self.kinds():
             self.assert_tagged(run, "M-high", fix_budget=25)
 
-    def test_a_pr_with_no_ticket_says_so(self):
+    def test_a_pr_with_no_work_item_says_so(self):
         self.tools.closes = lambda url: {}
         for run in self.kinds():
             if not run.independent:
-                self.assert_tagged(run, "no ticket")
+                self.assert_tagged(run, "no work item")
 
-    def test_a_ticket_with_no_risk_stays_none(self):
+    def test_a_work_item_with_no_risk_stays_none(self):
         self.tools.closes = lambda url: {"7": ["size-m"]}
         for run in self.kinds():
             if not run.independent:
-                self.assert_tagged(run, "none", fix_budget=25)  # the ladder reads the ticket itself, as its delivery would
+                self.assert_tagged(run, "none", fix_budget=25)  # the ladder reads the work item itself, as its delivery would
 
-    def test_a_ticket_that_cant_be_read_still_starts_the_run(self):
+    def test_a_work_item_that_cant_be_read_still_starts_the_run(self):
         for failed in (ToolError("no part in the repo"), Offline("offline"), Limited("used up")):
             with self.subTest(failed=type(failed).__name__):
                 self.tools.closes = mock.Mock(side_effect=failed)

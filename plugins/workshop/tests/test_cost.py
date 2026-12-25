@@ -446,15 +446,15 @@ class ByStep(unittest.TestCase):
         return {"type": "spent", "step": step, "usd": usd}
 
     def test_this_runs_dollars_by_step_largest_first(self):
-        events = [self.spent("tasks", 50.0), {"type": "claimed"}, self.spent("tasks", 2.0), self.spent("implement", 7.5), {"type": "claimed_review"}, self.spent("implement", 7.5), self.spent("lead", 0.1)]
-        self.assertEqual(list(cost.by_step(events).items()), [("implement", 15.0), ("tasks", 2.0), ("lead", 0.1)])
+        events = [self.spent("tasks", 50.0), {"type": "claimed"}, self.spent("tasks", 2.0), self.spent("build", 7.5), {"type": "claimed_review"}, self.spent("build", 7.5), self.spent("operator", 0.1)]
+        self.assertEqual(list(cost.by_step(events).items()), [("build", 15.0), ("tasks", 2.0), ("operator", 0.1)])
         self.assertEqual(cost.total(events), 17.1)
-        self.assertEqual(cost.breakdown(events), "implement $15.00, tasks $2.00, lead $0.10")
+        self.assertEqual(cost.breakdown(events), "build $15.00, tasks $2.00, operator $0.10")
 
     def test_an_unpriced_round_counts_as_0_and_says_so(self):
-        events = [self.spent("implement", None), self.spent("tasks", 2.0)]
+        events = [self.spent("build", None), self.spent("tasks", 2.0)]
         self.assertEqual(cost.total(events), 2.0)
-        self.assertEqual(cost.breakdown(events), "tasks $2.00, implement $0.00, plus unpriced")
+        self.assertEqual(cost.breakdown(events), "tasks $2.00, build $0.00, plus unpriced")
 
 
 class Unread(unittest.TestCase):

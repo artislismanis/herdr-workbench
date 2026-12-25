@@ -30,7 +30,7 @@ from workshop.tools import Tools, agent_settings, handover, lead_brief  # noqa: 
 
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
-OPEN = [{"tab_id": "w2:t2", "label": "Lead"}]
+OPEN = [{"tab_id": "w2:t2", "label": "Principal"}]
 NOW = 1_800_000_000.0
 
 
@@ -252,7 +252,7 @@ class Briefs(Lead):
         for wanted in ("30 minutes after the person last wrote here", "a question from `workshop ask` is open", "`--now`"):
             self.assertIn(wanted, brief)
 
-    def test_the_workstream_lead_has_the_same_with_its_own_ticket_and_file(self):
+    def test_the_workstream_lead_has_the_same_with_its_own_work_item_and_file(self):
         self.on()
         self.open()
         brief = self.opened[0][1]

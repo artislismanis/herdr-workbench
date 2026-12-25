@@ -23,7 +23,7 @@ from workshop.store import Store  # noqa: E402
 
 
 def pipeline(*steps, **tables):
-    return validate(expand({"steps": list(steps or ("tasks", "implement")), "step": tables}, "x"))
+    return validate(expand({"steps": list(steps or ("tasks", "build")), "step": tables}, "x"))
 
 
 class Folders(unittest.TestCase):
@@ -58,14 +58,14 @@ class Hash(Folders):
         self.assertEqual(self.digest(), self.digest(path=self.checkout("elsewhere/deeper")))
 
     def test_a_setting_the_order_or_the_cell_changes_it(self):
-        cell = {"max_usd": 5, "independent_review": False}
+        cell = {"max_usd": 5, "second_ai_review": False}
         base = self.digest(cell="S-low", settings=cell)
         for name, found in {
-            "a step setting": self.digest(pipeline(implement={"effort": "low"}), "S-low", cell),
-            "the order": self.digest(pipeline("implement", "tasks"), "S-low", cell),
+            "a step setting": self.digest(pipeline(build={"effort": "low"}), "S-low", cell),
+            "the order": self.digest(pipeline("build", "tasks"), "S-low", cell),
             "the cell's name": self.digest(cell="M-low", settings=cell),
             "max_usd": self.digest(cell="S-low", settings=cell | {"max_usd": 6}),
-            "independent_review": self.digest(cell="S-low", settings=cell | {"independent_review": True}),
+            "second_ai_review": self.digest(cell="S-low", settings=cell | {"second_ai_review": True}),
         }.items():
             with self.subTest(name):
                 self.assertNotEqual(found, base)
@@ -86,7 +86,7 @@ class Hash(Folders):
     def test_a_file_workshop_adds_counts_where_the_pipeline_has_such_a_step(self):
         real = versions.contract_text
         edited = lambda added: lambda name, repo="": real(name, repo) + ("More." if name == added else "")
-        rubric = pipeline(implement={"rubric": "high-risk"})
+        rubric = pipeline(build={"rubric": "high-risk"})
         for name, found, counts in (("rubric.md", rubric, True), ("rubric.md", pipeline(), False), ("asking.md", pipeline(), True), ("contract.md", pipeline(), True), ("reports.md", pipeline(), True)):
             with self.subTest(name, counts=counts):
                 before = self.digest(found)
@@ -116,22 +116,22 @@ class Claimed(Folders):
         self.assertNotEqual(third, first)
 
     def test_an_edited_prompt_is_the_one_part_that_changed(self):
-        settings = {"max_usd": 5, "step": {"implement": {"effort": "low"}}}
+        settings = {"max_usd": 5, "step": {"build": {"effort": "low"}}}
         self.start("1", cell="S-low", settings=settings)
         self.write(self.repo, ".workshop/prompts/tasks.md", "Plan it twice.")
         self.start("2", cell="S-low", settings=settings)
         first, second = (e["parts"] for e in self.logged())
-        self.assertLessEqual({"tasks.md", "implement.md", "contract.md", "reports.md", "workflow.md", "x steps", "x.tasks", "x.implement", versions.CELL}, set(first))
+        self.assertLessEqual({"tasks.md", "build.md", "contract.md", "reports.md", "workflow.md", "x steps", "x.tasks", "x.build", versions.CELL}, set(first))
         self.assertEqual([part for part in first if first[part] != second[part]], ["tasks.md"])
         change, = versions.changes(self.engine.store.history())["changes"]
         self.assertEqual((change["part"], change["before"]["runs"], change["after"]["runs"]), ("tasks.md", 1, 1))
 
     def test_a_setting_changes_the_part_that_holds_it(self):
-        made = lambda cell=None, **step: versions.parts_of(pipeline(implement={"model": "opus", **step}), "S-low", {"max_usd": 5, **(cell or {})}, self.repo, "r")
-        for name, new, part in (("a step", made(effort="low"), "x.implement"), ("the budget", made({"max_usd": 6}), versions.CELL), ("the order", versions.parts_of(pipeline("implement", "tasks", implement={"model": "opus"}), "S-low", {"max_usd": 5}, self.repo, "r"), "x steps")):
+        made = lambda cell=None, **step: versions.parts_of(pipeline(build={"model": "opus", **step}), "S-low", {"max_usd": 5, **(cell or {})}, self.repo, "r")
+        for name, new, part in (("a step", made(effort="low"), "x.build"), ("the budget", made({"max_usd": 6}), versions.CELL), ("the order", versions.parts_of(pipeline("build", "tasks", build={"model": "opus"}), "S-low", {"max_usd": 5}, self.repo, "r"), "x steps")):
             with self.subTest(name):
                 self.assertEqual([one for one in made() if made()[one] != new[one]], [part])
-        self.assertEqual(made({"step": {"implement": {"model": "opus"}}}), made())  # the part of the step holds it
+        self.assertEqual(made({"step": {"build": {"model": "opus"}}}), made())  # the part of the step holds it
 
     def test_the_cells_settings_reach_the_hash(self):
         self.start("1", cell="S-low", settings={"max_usd": 5})
@@ -168,9 +168,9 @@ class Begin(unittest.TestCase):
     def test_a_start_hands_the_engine_its_cells_settings(self):
         engine = mock.Mock()
         engine.store.sized.return_value, engine.store.rated.return_value = "M", "low"
-        cell = {"max_usd": 7, "independent_review": True}
-        with cli_patch("make_source") as tickets, cli_patch("choose", return_value=("M-low", cell, {"name": "ticket", "steps": []}, False)):
-            tickets.return_value.body.return_value = ""
+        cell = {"max_usd": 7, "second_ai_review": True}
+        with cli_patch("make_source") as work_items, cli_patch("choose", return_value=("M-low", cell, {"name": "ticket", "steps": []}, False)):
+            work_items.return_value.body.return_value = ""
             cli.begin(engine, {"repos": {"r": {"path": "/x"}}}, "r", "DE-1", floor="")
         self.assertEqual(engine.start.call_args.kwargs["settings"], cell)
 
@@ -235,7 +235,7 @@ class Changes(unittest.TestCase):
         self.assertEqual((found["with_parts"], found["no_parts"]), (4, 1))
 
     def test_a_setting_of_one_cell_or_a_file_of_one_repo_is_no_change_in_another(self):
-        log = [*parted(2, "1", 1.0, t_implement="a"), *parted(3, "2", 1.0, "S-low", t_implement="b"), *parted(4, "3", 1.0, tasks_md="a"), *parted(5, "4", 1.0, repo="other", tasks_md="b")]
+        log = [*parted(2, "1", 1.0, t_build="a"), *parted(3, "2", 1.0, "S-low", t_build="b"), *parted(4, "3", 1.0, tasks_md="a"), *parted(5, "4", 1.0, repo="other", tasks_md="b")]
         self.assertEqual(versions.changes(log)["changes"], [])
         self.assertEqual(versions.render(versions.changes(log)), versions.NO_CHANGE)
 

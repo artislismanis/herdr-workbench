@@ -80,7 +80,7 @@ class Eligibility(unittest.TestCase):
         events += [event("restacked", "s", onto="x")] + run("s")[:1] + [event("restacked", "s", onto="x")] + run("s")[1:]
         events += run("0")  # a second look at the same claim isn't counted again
         matched, judged, _ = autoapprove.eligibility(events, "r", "ticket", 0)
-        spent = event("spent", step="implement", model="m", tokens_in=1, tokens_out=1, minutes=1, usd=1, turns=1)
+        spent = event("spent", step="build", model="m", tokens_in=1, tokens_out=1, minutes=1, usd=1, turns=1)
         self.assertEqual((matched, judged), (3, 6))
         self.assertIn(f"ticket: {judged} judged, {matched} matched", stats([*events, spent]))
 

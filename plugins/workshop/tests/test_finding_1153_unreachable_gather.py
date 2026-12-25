@@ -28,7 +28,7 @@ class UnreachableGather(unittest.TestCase):
         del self.tools.escape
         run = self.engine.start("r", "sweep-learn-3", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
         run = self.agent_writes(run, [self.guard("a.py")])
-        self.assertEqual(run.reason, "1 of 1: Create a ticket: Guard a.py?")
+        self.assertEqual(run.reason, "1 of 1: Create a work item: Guard a.py?")
 
 
 if __name__ == "__main__":

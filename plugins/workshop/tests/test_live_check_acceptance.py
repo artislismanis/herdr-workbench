@@ -1,4 +1,4 @@
-"""Acceptance tests for a live check named in a ticket's release steps."""
+"""Acceptance tests for a live check named in a work item's release steps."""
 
 import isolation  # noqa: F401
 import os
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop.engine import Engine  # noqa: E402
 from workshop.events import EVENTS, render  # noqa: E402
 from workshop.pipeline import state_root  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
+from workshop.sources import WorkItem  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tick import tick  # noqa: E402
 from workshop.tools import agent_settings  # noqa: E402
@@ -43,7 +43,7 @@ class Case(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.tools, self.source = FakeTools(self.root), FakeSource()
-        self.tools.files_at[(COMMIT, RECIPE)] = "# Split\n\nStart one ticket with `stack = true` and see three layers open.\n"
+        self.tools.files_at[(COMMIT, RECIPE)] = "# Split\n\nStart one work item with `stack = true` and see three layers open.\n"
         self.store = Store(state_root())
         self.engine = Engine(self.tools, self.store, lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         self.scratch = {"scratch": True}
@@ -64,12 +64,12 @@ class Case(unittest.TestCase):
         return cfg
 
     def merged(self, description, pr_body="", after=""):
-        """The ticket holds `description` in its description field. Its full body adds `after`: comments and attached files."""
+        """The work item holds `description` in its description field. Its full body adds `after`: comments and attached files."""
         full = "\n\n".join(part for part in (description, after) if part)
-        self.source.get = lambda key: Ticket(key, "T", full, description=description)
+        self.source.get = lambda key: WorkItem(key, "T", full, description=description)
         self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "body": pr_body, "mergeCommit": {"oid": COMMIT}}
         self.tools.work.mkdir(exist_ok=True)
-        self.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", step=5, pr=URL, opened=True, worktree=str(self.tools.work)))
+        self.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), stands="finished", step=5, pr=URL, opened=True, worktree=str(self.tools.work)))
 
     def ticks(self, description, times=1, pr_body="", after=""):
         self.merged(description, pr_body, after)
@@ -92,14 +92,14 @@ class Case(unittest.TestCase):
 
     def assert_waits(self, run):
         """A check that can't start: it waits at the release gate, with a reason in `release.md`, and no agent was started or prompted."""
-        self.assertEqual((run.status, run.current["id"], run.landed), ("waiting", "release", ""))
+        self.assertEqual((run.stands, run.current["id"], run.landed), ("wait", "release", ""))
         self.assertTrue((self.store.files(run) / "release.md").read_text(encoding="utf-8").strip())
         self.assertEqual((self.tools.started, self.tools.prompts, self.tools.launches), ([], [], {}))
         self.assertNotIn("merged", self.source.moves)
 
     def assert_by_hand(self, run, line):
         """It waits at the release gate, with the line there as a step for the person, and nothing was spent on a check."""
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "release"))
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "release"))
         self.assertNotIn("live-check", [s["id"] for s in run.pipeline["steps"]])
         self.assertEqual(self.checks_logged(), [])
         self.assertIn(line.lstrip("- "), (self.store.files(run) / "release.md").read_text(encoding="utf-8"))
@@ -118,7 +118,7 @@ class PlainRelease(Case):
 
 
 class LineForm(Case):
-    """Done line 1, as the ticket settles it: only a line in the description field of the ticket starts a check. A line in the PR body, a comment or an attached file starts none. Steps by hand still come from all of them."""
+    """Done line 1, as the work item settles it: only a line in the description field of the work item starts a check. A line in the PR body, a comment or an attached file starts none. Steps by hand still come from all of them."""
 
     def test_a_line_in_the_description_starts_a_check(self):
         self.assert_started(self.ticks(f"What to do\n\n## Release steps\n\n{check_line()}\n\n## Other\n\nx\n"))
@@ -172,7 +172,7 @@ class LineForm(Case):
 
 
 class StartsInProd(Case):
-    """Done line 2: the test in the ticket, through tick with stand-in tools."""
+    """Done line 2: the test in the work item, through tick with stand-in tools."""
 
     def test_a_merged_run_in_prod_gains_a_live_check_step_and_logs_it(self):
         run = self.ticks(f"## Release steps\n\n{check_line(budget='$7')}\n")

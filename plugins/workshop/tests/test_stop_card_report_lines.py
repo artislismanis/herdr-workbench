@@ -10,7 +10,7 @@ class ReportLines(unittest.TestCase):
     setUp = test_board_keys.Keys.setUp
 
     def test_a_stop_whose_report_has_a_why_line_shows_the_card(self):
-        found = run("1", "parked", step=1, reason="The verify step failed.")
+        found = run("1", "stop", step=1, reason="The verify step failed.")
         self.store.save(found)
         (self.store.files(found) / f"{found.current['id']}.md").write_text("# Verify\n\n- Why: the fixture moved.\n", encoding="utf-8")
         self.board.seen = None

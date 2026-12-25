@@ -1,3 +1,3 @@
-# Like ticket, but a person approves the tasks before anything is built.
-ticket_stage = "Plan and Design"
-steps = ["tasks", "approve", "implement", "qa", "proof", "ai-review", "open-pr"]
+# Like work item, but a person approves the tasks before anything is built.
+work_item_stage = "Plan and Design"
+steps = ["tasks", "approve", "build", "qa", "proof", "ai-review", "open-pr"]

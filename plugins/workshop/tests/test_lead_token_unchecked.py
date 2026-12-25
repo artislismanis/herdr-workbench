@@ -19,11 +19,11 @@ class LeadUnchecked(unittest.TestCase):
         def call(argv, cwd=None, token="", stdin=""):
             return subprocess.CompletedProcess(argv, 0, "HTTP/2.0 200 OK\ngithub-authentication-token-expiration: 2999-01-01 00:00:00 UTC\n", "")
 
-        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=doctor.Result("r git uses the Lead token", True)):
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=doctor.Result("r git uses the Principal token", True)):
             found = list(doctor.lead_token_checks("r", Path("/r"), LEAD))
         said = " ".join(f"{r.name} {r.note} {r.detail}" for r in found).lower()
         for action in ("merge", "ready"):
-            self.assertIn(action, said, f"no Lead token result names the {action} it left unchecked: {found}")
+            self.assertIn(action, said, f"no Principal token result names the {action} it left unchecked: {found}")
 
 
 if __name__ == "__main__":

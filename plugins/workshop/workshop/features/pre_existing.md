@@ -6,11 +6,11 @@
 
 | Rule | What happens |
 |---|---|
-| It is a security fault and the repo is public | It becomes `blocking`. No test runs and no ticket is filed |
+| It is a security fault and the repo is public | It becomes `blocking`. No test runs and no work item is filed |
 | Its `Breaks:` line names something, or is missing | It becomes `blocking`. No test runs |
-| It has a ticket from an earlier check | It keeps its label and that ticket |
+| It has a work item from an earlier check | It keeps its label and that work item |
 | Its test passes where the branch began and fails on the branch | It becomes `blocking` |
-| Its test fails on both sides for the reason in the finding | It gets [a ticket](#the-ticket-for-an-old-fault) and keeps its label |
+| Its test fails on both sides for the reason in the finding | It gets [a work item](#the-work-item-for-an-old-fault) and keeps its label |
 | None of these | [`git blame`](#three-answers-old-touched-or-unchecked) decides |
 
 Each finding of `security` is a security fault. A finding of `ai-review` is one if its summary starts with `Security:`. A repo that won't say if it is public counts as public.
@@ -19,7 +19,7 @@ A prompt of your own may not ask for the `Breaks:` line. Its findings then get t
 
 ## The Breaks line of a finding
 
-The reviewer gives each `pre-existing` finding one line. It names the requirement of the ticket or the part of the plan that the fault keeps from working. `Breaks: none` says there is none.
+The reviewer gives each `pre-existing` finding one line. It names the requirement of the work item or the part of the plan that the fault keeps from working. `Breaks: none` says there is none.
 
 Case, bold, a list mark and a last full stop don't matter. A finding with two such lines blocks. So does one with an empty line or none. A line in a code block doesn't count.
 
@@ -48,24 +48,24 @@ If workshop can't put the files of the branch back, the run stops. When you retr
 
 A note while a test runs stops the test. The review then starts again with your note.
 
-## The ticket for an old fault
+## The work item for an old fault
 
-Workshop files the ticket before the run goes on. A model writes the title, the fix, the size and the risk. The ticket also holds the finding, its place and the whole test. Its done line is that the test passes. On GitHub it gets the `bug` label. It never gets the label that queues it.
+Workshop files the work item before the run goes on. A model writes the title, the fix, the size and the risk. The work item also holds the finding, its place and the whole test. Its done line is that the test passes. On GitHub it gets the `bug` label. It never gets the label that queues it.
 
-Where an open ticket holds the same fault, workshop links that one instead. Each ticket has a mark in its text. If workshop is cut off after filing, it finds the ticket by that mark.
+Where an open work item holds the same fault, workshop links that one instead. Each work item has a mark in its text. If workshop is cut off after filing, it finds the work item by that mark.
 
 These make the finding `blocking`, and `check_failed` says why:
 
 - The repo is public, and the finding or its test holds a secret, a home folder path or an email address
-- Workshop can't file with the tracker or read its open tickets
-- The draft of the ticket can't be used
+- Workshop can't file with the tracker or read its open work items
+- The draft of the work item can't be used
 - The run is on a PR, and workshop can't trace it to a single delivery run
 
-Workshop tries once a round. The PR text lists each ticket under `## Old faults`. The handover gives it beside the finding. After the merge, that finding gets no draft.
+Workshop tries once a round. The PR text lists each work item under `## Old faults`. The handover gives it beside the finding. After the merge, that finding gets no draft.
 
-In a public repo, the PR text leaves out the title of a linked ticket. The tracker can be private. A GitHub issue keeps its title.
+In a public repo, the PR text leaves out the title of a linked work item. The tracker can be private. A GitHub issue keeps its title.
 
-Workshop looks for the fault in all open tickets, claimed ones too. A `command` source stops listing a ticket once a run claims it. Workshop keeps its own copy, and finds the ticket there until it closes it.
+Workshop looks for the fault in all open work items, claimed ones too. A `command` source stops listing a work item once a run claims it. Workshop keeps its own copy, and finds the work item there until it closes it.
 
 ## Which lines git blame checks
 
@@ -98,7 +98,7 @@ A line with no file belongs to the last file given with a line. If the same sent
 
 | Lines | What happens |
 |---|---|
-| all unchanged since that commit, `old` | The finding keeps its label. After the merge it gets [a draft ticket](../../../../docs/reference/lead-agent.md#follow-up-tickets) |
+| all unchanged since that commit, `old` | The finding keeps its label. After the merge it gets [a draft work item](../../../../docs/reference/lead-agent.md#follow-up-work-items) |
 | one or more changed since, `touched` | The finding becomes `blocking`. Its text names the first changed line of each place |
 | not checked, `unchecked` | The finding keeps its label, and gets a draft as an `old` one does. The handover says workshop could not check it |
 

@@ -11,10 +11,10 @@ The wait also ends when GitHub resets the limit. Workshop reads that time from t
 The wait lasts an hour where the reset time is unknown or further off.
 
 - `workshop doctor` asks GitHub for most of its checks, and your own `gh` runs as usual. During a wait, `workshop` sends nothing but that one call each tick.
-- A run with a step that needs GitHub stays `running`. `workshop status` gives the latest end of the wait.
+- A run with a step that needs GitHub stays `working`. `workshop status` gives the latest end of the wait.
 - After the wait, saved merges and your retry of a stopped `ci` step go ahead. A push by anyone else during the wait stops the retry.
 - A tick tries again to start a fix or a reply that the limit refused.
-- Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
+- Comments and moves on GitHub work items go later. The wait uses up none of their tries.
 - The board says on its bottom line that the limit holds the runs.
 
 A note, a drop or a clash fix can move a run off its step. A `not safe` from the [second check](second_check.md) can too. That run then stops waiting for the limit. Workshop also forgets your held retry and any `ci` command yet to start.
@@ -43,8 +43,8 @@ A caller can have used more points than it shows. The lists of PRs and [the shar
 
 Workshop asks GitHub each time it reads these over REST. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
 
-- The list of open tickets, for the board, the brief of a sweep and follow-ups
-- The list of ready tickets, for each tick, `workshop list` and `workshop doctor`
+- The list of open work items, for the board, the brief of a sweep and follow-ups
+- The list of ready work items, for each tick, `workshop list` and `workshop doctor`
 - The checks of each base branch, for `workshop focus`
 
 Only a `304` brings back a saved answer. Where a saved answer is damaged, workshop asks GitHub in full. A refusal, a lost connection or any other error stops the read as usual.
@@ -77,9 +77,9 @@ GitHub gets 30 seconds to answer each page.
 An agent can edit a saved answer, as [the deny rules](../../../../docs/reference/safety.md) don't stop a script. A `304` would then turn a red check green. No merge, update, start or rating rests on a saved answer. These reads ask in full, and each call takes a point:
 
 - The checks of a commit, apart from those for `workshop focus`
-- The queue, to queue a ticket or check a start by the lead agent
-- The list of open tickets, before a sweep closes a ticket or comments on one
-- The state and labels of a ticket
+- The queue, to queue a work item or check a start by the Operator
+- The list of open work items, before a sweep closes a work item or comments on one
+- The state and labels of a work item
 - Your login
 
 Workshop also reads a PR live before these:
@@ -88,11 +88,11 @@ Workshop also reads a PR live before these:
 - A fix or a reply from the watch
 - An end of the watch over the state or age of the PR
 
-Before a tick starts a listed ticket, it asks GitHub about it in full. It skips one that is closed or lacks your label. `workshop status` then says why.
+Before a tick starts a listed work item, it asks GitHub about it in full. It skips one that is closed or lacks your label. `workshop status` then says why.
 
-A [rating](rate.md) that picks its own ticket makes the same check. It skips such a ticket and gives no reason.
+A [rating](rate.md) that picks its own work item makes the same check. It skips such a work item and gives no reason.
 
-An edited saved answer can still hide a ready ticket, so it doesn't start. Delete the folder to clear that.
+An edited saved answer can still hide a ready work item, so it doesn't start. Delete the folder to clear that.
 
 An edited `open-prs.json` can hide a red check or a clash. That fools the watch and `workshop focus` until the next read.
 

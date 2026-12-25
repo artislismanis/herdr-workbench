@@ -26,7 +26,7 @@ def event(kind, key, days=0, before=0, **fields):
 
 
 def spent(key, usd, days=0, before=0):
-    return event("spent", key, days, before, step="implement", usd=usd, tokens_in=1, tokens_out=1, minutes=1.0)
+    return event("spent", key, days, before, step="build", usd=usd, tokens_in=1, tokens_out=1, minutes=1.0)
 
 
 def delivery(key, number, days=0, usd=1.0, rounds=1):
@@ -50,9 +50,9 @@ class Case(unittest.TestCase):
             out.writelines(json.dumps(e) + "\n" for e in events)
 
     def keep(self, key, title, number):
-        one = run(key, "done", landed="merged", pr=PR.format(number))
+        one = run(key, "finished", landed="merged", pr=PR.format(number))
         self.store.save(one)
-        (self.store.files(one) / "brief.md").write_text(f"# {key}: {title}\n", encoding="utf-8")
+        (self.store.files(one) / "work-item.md").write_text(f"# {key}: {title}\n", encoding="utf-8")
 
     def board(self):
         board = Board(self.engine, {"repos": {}}, NOON.timestamp)
@@ -86,7 +86,7 @@ class View(Case):
 
     def test_the_digest_counts_each_kind_and_each_week_has_a_heading(self):
         self.log(*delivery("3", 13, days=14), *delivery("4", 14, days=7, usd=2.0), *delivery("1", 11, usd=2.0), *delivery("2", 12, usd=3.0, rounds=3), *report("a", 1.5, "finished", pr="", pipeline="analysis"), *report("sweep-docs-1", 0.5))
-        self.assertEqual(self.digest()[:3], ["  This week, from Monday 2026-12-21 UTC", "  Shipped: 2 tickets, 1 analysis, 1 sweep", "  Cost: $7.00, 6 rounds"])
+        self.assertEqual(self.digest()[:3], ["  This week, from Monday 2026-12-21 UTC", "  Shipped: 2 work items, 1 analysis, 1 sweep", "  Cost: $7.00, 6 rounds"])
         headings = [line.strip("─ ") for line in self.view() if line.startswith("─ ")]
         self.assertEqual(headings, ["Week of 2026-12-21  4 shipped  $7.00", "Week of 2026-12-14  1 shipped  $2.00", "Week of 2026-12-07  1 shipped  $1.00"])
         self.assertRegex(self.line("a"), r"^  r/a +\$1\.50 +1r reported *$")  # both from events alone
@@ -94,10 +94,10 @@ class View(Case):
 
     def test_a_week_starts_on_monday_in_utc(self):
         self.log(*delivery("1", 11, days=3.4), *delivery("2", 12, days=3.6))  # Monday 02:24 and Sunday 21:36
-        self.assertIn("  Shipped: 1 ticket", self.digest())
+        self.assertIn("  Shipped: 1 work item", self.digest())
         (self.store.root / "events.jsonl").unlink()
         self.log(*delivery("1", 11, days=21), *delivery("2", 12, days=14))  # an empty week gives way to the last with anything
-        self.assertEqual(self.digest()[:2], ["  Nothing yet this week. Week of 2026-12-07:", "  Shipped: 1 ticket"])
+        self.assertEqual(self.digest()[:2], ["  Nothing yet this week. Week of 2026-12-07:", "  Shipped: 1 work item"])
 
     def test_what_stood_out_is_named_by_each_rule(self):
         self.log(*delivery("1", 11), *delivery("2", 12, rounds=4), *delivery("3", 13, usd=2.5), event("reverted", "1", pr=PR.format(11)))
@@ -106,14 +106,14 @@ class View(Case):
         self.log(event("finished", "1", 0, 4, pr=PR.format(11)), event("merged", "1"))  # with nothing that stood out, that part is left out
         self.assertEqual(len(self.digest()), 3)
 
-    def test_a_ticket_line_has_its_name_pr_title_cost_rounds_and_place(self):
+    def test_a_work_item_line_has_its_name_pr_title_cost_rounds_and_place(self):
         self.keep("1", "Merged only", 11)
         self.log(*delivery("1", 11, usd=3.0, rounds=2), *delivery("2", 12), event("deployed", "2", environment="preprod"), *delivery("3", 13), event("deployed", "3", environment="preprod"), event("deployed", "3", environment="prod"))
         self.assertRegex(self.line("1"), r"r/1 #11 Merged only +\$3\.00 +2r merged *$")
         self.assertRegex(self.line("2"), r" preprod *$")
         self.assertRegex(self.line("3"), r" prod *$")
 
-    def test_helper_runs_count_in_the_line_of_their_ticket(self):
+    def test_helper_runs_count_in_the_line_of_their_work_item(self):
         self.log(spent("prep-1", 1.0, 1), *delivery("1", 11), *(spent(key, 1.0) for key in ("ci-11", "conflict-11", "reply-11", "rev-11", "pr-11", "check-1")), spent("prep-a", 1.0, 40), *report("a", 2.0, "finished", pipeline="analysis"))
         self.assertRegex(self.line("a"), r"\$3\.00 +2r reported")  # its preparing counts too
         self.assertEqual(sorted(line.split()[0] for line in self.view() if line.startswith("  r/")), ["r/1", "r/a"])
@@ -160,7 +160,7 @@ class View(Case):
         board.press(ord("o"))
         self.tools.open_link.assert_called_once_with(PR.format(11))
 
-    def test_slash_filters_by_ticket_pr_or_title(self):
+    def test_slash_filters_by_work_item_pr_or_title(self):
         self.keep("1", "Fix the sidebar " * 10, 11)
         self.log(*delivery("1", 11), *delivery("2", 22))
         for typed, found in (("r/2", ["r/2"]), ("#11", ["r/1"]), ("SIDEBAR", ["r/1"]), ("zzz", [])):
@@ -220,7 +220,7 @@ class View(Case):
             self.assertIn(" prod", joined(board.lines(120)))
             self.assertEqual(build.call_count, 2)
 
-    def test_a_long_repo_name_is_cut_before_the_ticket_and_the_pr(self):
+    def test_a_long_repo_name_is_cut_before_the_work_item_and_the_pr(self):
         events = [*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=9.0, rounds=3)]
         self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in events))
         for width in range(52, 81):
@@ -231,7 +231,7 @@ class View(Case):
             self.assertRegex(next(line for line in lines if "Most rounds" in line), r"/DATA-1236(,|$)")
             self.assertLessEqual(max(map(columns, lines)), width)
 
-    def test_the_dearest_line_drops_words_before_it_cuts_the_ticket(self):
+    def test_the_dearest_line_drops_words_before_it_cuts_the_work_item(self):
         events = [*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=1234.56)]
         self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in events))
         for width in range(52, 81):
@@ -245,7 +245,7 @@ class View(Case):
         self.assertIn("  Reverted: …", self.view(13))
         self.view(5)  # no room at all still draws
 
-    def test_the_detail_with_no_run_file_keeps_the_ticket(self):
+    def test_the_detail_with_no_run_file_keeps_the_work_item(self):
         self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in delivery("DATA-1234", 1234)))
         board = self.board()
         board.lines(120)
@@ -281,7 +281,7 @@ class View(Case):
 
 
 def generated(seed):
-    """A log of tickets, some restarted or merged twice, analysis runs, sweeps and their helpers. Costs are quarters, so sums print exactly."""
+    """A log of work items, some restarted or merged twice, analysis runs, sweeps and their helpers. Costs are quarters, so sums print exactly."""
     pick = random.Random(seed)
     events, expected, clock = [], [], NOON - timedelta(days=30)
 
@@ -293,7 +293,7 @@ def generated(seed):
 
     def spend(key):
         for _ in range(pick.randrange(3)):
-            add("spent", key, step="implement", usd=pick.choice((None, 0.25, 0.5, 2.0)), tokens_in=1, tokens_out=1, minutes=1.0)
+            add("spent", key, step="build", usd=pick.choice((None, 0.25, 0.5, 2.0)), tokens_in=1, tokens_out=1, minutes=1.0)
 
     for _ in range(pick.randrange(1, 25)):
         kind, digit = pick.choice(("ticket", "analysis", "sweep")), pick.randrange(6)

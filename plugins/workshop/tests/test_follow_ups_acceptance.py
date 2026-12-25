@@ -1,4 +1,4 @@
-"""The lead drafts follow-up tickets from the non-blocking findings of a merged run, and files only the ones the person picks."""
+"""The lead drafts follow-up work items from the non-blocking findings of a merged run, and files only the ones the person picks."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -191,7 +191,7 @@ class FollowUps(unittest.TestCase):
     def merged(self, key="DE-1", findings=None, at=None):
         """A run whose PR merged, with the findings its reviews left, logged as a merge logs it."""
         at = at if at is not None else self.now - 60
-        run = Run(repo=self.NAME, key=key, repo_path=str(self.repo), base="main", pipeline=to_draft(), pr=f"https://github.com/acme/{self.NAME}/pull/{len(self.engine.store.all()) + 1}", status="done", landed="merged", merged_by="someone")
+        run = Run(repo=self.NAME, key=key, repo_path=str(self.repo), base="main", pipeline=to_draft(), pr=f"https://github.com/acme/{self.NAME}/pull/{len(self.engine.store.all()) + 1}", stands="finished", landed="merged", merged_by="someone")
         run.step = len(run.pipeline["steps"]) - 1
         self.engine.store.save(run)
         folder = self.engine.store.files(run)
@@ -239,8 +239,8 @@ class FollowUps(unittest.TestCase):
     def number(self, finding):
         return next(d["number"] for d in self.drafts() if d["finding"] == finding)
 
-    def tickets(self):
-        """Every ticket file in the inbox, wherever it sits."""
+    def work_items(self):
+        """Every work item file in the inbox, wherever it sits."""
         return sorted(p.relative_to(self.inbox).as_posix() for p in self.inbox.rglob("*.md"))
 
     def ready(self):
@@ -279,12 +279,12 @@ class Contents(FollowUps):
         self.assertEqual((one["title"], one["problem"], one["where"], one["fix"], one["test"], one["size"]), ("Back off the retry loop", "Problem of Back off the retry loop.", "workshop/thing.py:12", "Fix of Back off the retry loop.", "Test of Back off the retry loop.", "M"))
         self.assertEqual((by["security:F1"]["size"], by["security:F1"]["fix"]), ("S", "Fix of Stop logging request headers."))
 
-    def test_a_filed_ticket_holds_the_draft(self):
+    def test_a_filed_work_item_holds_the_draft(self):
         self.drafted()
-        before = self.tickets()
+        before = self.work_items()
         code, _, err = self.cli("follow-ups", "file", str(self.number("F1")))
         self.assertEqual(code, 0, err)
-        [made] = [t for t in self.tickets() if t not in before]
+        [made] = [t for t in self.work_items() if t not in before]
         text = (self.inbox / made).read_text(encoding="utf-8")
         for part in ("Back off the retry loop", "Problem of Back off the retry loop.", "workshop/thing.py:12", "Fix of Back off the retry loop.", "Test of Back off the retry loop."):
             self.assertIn(part, text)
@@ -293,12 +293,12 @@ class Contents(FollowUps):
 class FileOne(FollowUps):
     """Done line 3."""
 
-    def test_filing_one_makes_one_ticket_and_the_other_keeps_waiting(self):
+    def test_filing_one_makes_one_work_item_and_the_other_keeps_waiting(self):
         self.drafted()
-        before = self.tickets()
+        before = self.work_items()
         code, _, err = self.cli("follow-ups", "file", str(self.number("F1")))
         self.assertEqual(code, 0, err)
-        self.assertEqual(len([t for t in self.tickets() if t not in before]), 1)
+        self.assertEqual(len([t for t in self.work_items() if t not in before]), 1)
         by = {d["finding"]: d for d in self.drafts()}
         self.assertEqual(by["F1"]["state"], "filed")
         self.assertTrue(by["F1"].get("ticket"))
@@ -306,10 +306,10 @@ class FileOne(FollowUps):
 
     def test_skipping_one_files_nothing_and_the_other_keeps_waiting(self):
         self.drafted()
-        before = self.tickets()
+        before = self.work_items()
         code, _, err = self.cli("follow-ups", "skip", str(self.number("F1")))
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.tickets(), before)
+        self.assertEqual(self.work_items(), before)
         by = {d["finding"]: d for d in self.drafts()}
         self.assertEqual((by["F1"]["state"], by["security:F1"]["state"]), ("skipped", "waiting"))
 
@@ -317,7 +317,7 @@ class FileOne(FollowUps):
 class NotQueued(FollowUps):
     """Done line 4."""
 
-    def test_in_a_markdown_inbox_the_ticket_goes_to_held(self):
+    def test_in_a_markdown_inbox_the_work_item_goes_to_held(self):
         self.drafted()
         ready = self.ready()
         code, _, err = self.cli("follow-ups", "file", str(self.number("F1")))
@@ -343,11 +343,11 @@ class NotQueued(FollowUps):
 class Duplicates(FollowUps):
     """Done line 5."""
 
-    def test_a_draft_that_repeats_an_open_ticket_is_left_out(self):
+    def test_a_draft_that_repeats_an_open_work_item_is_left_out(self):
         self.drafted(draft("F1", "Back off the retry loop", duplicate="old-bug"), TWO[1])
         self.assertEqual([d["finding"] for d in self.waiting()], ["security:F1"])
 
-    def test_a_draft_naming_a_ticket_that_isnt_open_is_still_offered(self):
+    def test_a_draft_naming_a_work_item_that_isnt_open_is_still_offered(self):
         self.drafted(draft("F1", "Back off the retry loop", duplicate="no-such-ticket"), TWO[1])
         self.assertEqual(sorted(d["finding"] for d in self.waiting()), ["F1", "security:F1"])
 
@@ -355,7 +355,7 @@ class Duplicates(FollowUps):
 class Unreadable(FollowUps):
     """Done line 6."""
 
-    def test_no_drafts_while_a_ticket_source_cant_be_read(self):
+    def test_no_drafts_while_a_work_item_source_cant_be_read(self):
         second = self.root / "more-intents"
         self.table = {"path": str(self.repo), "sources": [{"provider": "markdown", "intents": str(self.inbox), "prefix": "a"}, {"provider": "markdown", "intents": str(second), "prefix": "b"}]}
         self.first_tick()
@@ -376,13 +376,13 @@ class Once(FollowUps):
         self.assertEqual(self.tick({"drafts": [draft("F1", "Back off the retry loop again")]}), [])
         self.assertEqual(sorted(d["finding"] for d in self.drafts()), ["F1", "security:F1"])
 
-    def test_filing_the_same_number_twice_files_one_ticket(self):
+    def test_filing_the_same_number_twice_files_one_work_item(self):
         self.drafted()
-        before = self.tickets()
+        before = self.work_items()
         number = self.number("F1")
         self.cli("follow-ups", "file", str(number))
         self.cli("follow-ups", "file", str(number))
-        self.assertEqual(len([t for t in self.tickets() if t not in before]), 1)
+        self.assertEqual(len([t for t in self.work_items() if t not in before]), 1)
 
     def test_a_skipped_draft_never_comes_back(self):
         self.drafted()
@@ -407,10 +407,10 @@ class Privacy(FollowUps):
 
     def refused_for(self, field, detail):
         self.drafted(draft("F1", "Back off the retry loop", **{field: f"See {detail} for it."}), TWO[1])
-        before = self.tickets()
+        before = self.work_items()
         self.cli("follow-ups", "file", str(self.number("F1")))
         said = f"gh calls: {self.gh_calls()}"
-        self.assertEqual(self.tickets(), before, said)
+        self.assertEqual(self.work_items(), before, said)
         [one] = [d for d in self.drafts() if d["finding"] == "F1"]
         self.assertEqual(one["state"], "refused", said)
         self.assertTrue(str(one.get("why", "")).strip(), said)
@@ -426,18 +426,18 @@ class Privacy(FollowUps):
 
     def test_a_clean_draft_is_filed_on_a_public_repo(self):
         self.drafted()
-        before = self.tickets()
+        before = self.work_items()
         code, _, err = self.cli("follow-ups", "file", str(self.number("F1")))
         self.assertEqual(code, 0, err)
-        self.assertEqual(len([t for t in self.tickets() if t not in before]), 1)
+        self.assertEqual(len([t for t in self.work_items() if t not in before]), 1)
 
     def test_the_same_draft_is_filed_on_a_private_repo(self):
         os.environ["FAKE_GH_VISIBILITY"] = "PRIVATE"
         self.drafted(draft("F1", "Back off the retry loop", problem=f"See {HOME_PATH}, from {EMAIL}."), TWO[1])
-        before = self.tickets()
+        before = self.work_items()
         code, _, err = self.cli("follow-ups", "file", str(self.number("F1")))
         self.assertEqual(code, 0, err)
-        self.assertEqual(len([t for t in self.tickets() if t not in before]), 1)
+        self.assertEqual(len([t for t in self.work_items() if t not in before]), 1)
         self.assertEqual([d["state"] for d in self.drafts() if d["finding"] == "F1"], ["filed"])
 
 
@@ -515,9 +515,9 @@ class Docs(unittest.TestCase):
         self.assertIn("workshop follow-ups", self.read("commands.md"))
         self.assertRegex(self.read("lead-agent.md"), r"(?i)follow-up")
 
-    def test_the_pre_existing_row_no_longer_says_workshop_files_no_ticket(self):
+    def test_the_pre_existing_row_no_longer_says_workshop_files_no_work_item(self):
         [row] = [line for line in self.read("pipelines.md").splitlines() if line.startswith("| `pre-existing` |")]
-        self.assertNotIn("workshop files no ticket for it itself", row)
+        self.assertNotIn("workshop files no work item for it itself", row)
 
 
 if __name__ == "__main__":

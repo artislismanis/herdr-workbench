@@ -183,7 +183,7 @@ def hold(engine: Engine, run: Run, step: dict[str, Any], hits: list[Hit]) -> Non
     run.pipeline["steps"].insert(run.step + 1, {"id": f"{step['id']}-rules", "stage": step.get("stage", ""), "kind": "gate", "report": step["id"], "rules": True, "go": "Accept the change", "change": "Say what to change", "ask": ask})
     run.until += bool(run.until)
     run.step, run.phase = run.step + 1, ""
-    engine._wait(run, ask, "rule")  # never _block, or a comment on the ticket could answer it
+    engine._wait(run, ask, "rule")  # never _block, or a comment on the work item could answer it
 
 
 def release(run: Run) -> None:

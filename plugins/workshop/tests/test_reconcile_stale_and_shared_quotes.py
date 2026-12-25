@@ -39,7 +39,7 @@ class StaleAndSharedQuotes(Reconcile):
 
     def brief(self, key, text):
         run = self.run_of(key)
-        (self.store.files(run) / "brief.md").write_text(text, encoding="utf-8")
+        (self.store.files(run) / "work-item.md").write_text(text, encoding="utf-8")
 
     def attached(self, description, attachments, key):
         jira = jira_of(description, attachments)
@@ -48,14 +48,14 @@ class StaleAndSharedQuotes(Reconcile):
 
     def test_a_brief_from_before_a_second_sign_off_loses_the_first_design(self):
         workstreams.split(self.store, "repo", TEAM, FIRST)
-        self.brief("DE-3", f"Build part three.\n\n## The design this ticket comes from\n\n{FIRST}\n")
+        self.brief("DE-3", f"Build part three.\n\n## The design this work item comes from\n\n{FIRST}\n")
         workstreams.split(self.store, "repo", TEAM, SECOND)
         workstreams.split(self.store, "repo", TEAM, "### Approach\n\nThe third plan.\n")
         self.assertEqual(self.quoted("DE-3", OLD), [])
 
     def test_a_part_that_builds_on_the_landed_one_keeps_its_card_from_the_first_design(self):
         workstreams.split(self.store, "repo", TEAM, FIRST)
-        self.brief("DE-2", f"Build part two.\n\n## The design this ticket comes from\n\n{FIRST}\n")
+        self.brief("DE-2", f"Build part two.\n\n## The design this work item comes from\n\n{FIRST}\n")
         workstreams.split(self.store, "repo", TEAM, SECOND)
         self.assertEqual(self.quoted("DE-2", OLD), ["repo/DE-2"])
 
@@ -68,8 +68,8 @@ class StaleAndSharedQuotes(Reconcile):
                 jira, opened, make = self.attached("Build only PR 3.", {"design.md": first}, "DE-3")
                 run = self.run_of("DE-3")
                 with opened, make, mock.patch.object(self.engine, "source_for", lambda run: jira):
-                    self.engine._write_brief(run)
-                    self.assertIn(OLD, (self.store.files(run) / "brief.md").read_text(encoding="utf-8"))
+                    self.engine._write_work_item(run)
+                    self.assertIn(OLD, (self.store.files(run) / "work-item.md").read_text(encoding="utf-8"))
                     self.assertEqual(self.quoted("DE-3", OLD), [])
 
     def test_a_jira_part_that_builds_on_the_landed_one_keeps_its_card_from_the_first_design(self):
@@ -78,18 +78,18 @@ class StaleAndSharedQuotes(Reconcile):
         jira, opened, make = self.attached("Build only PR 2.", {"design.md": SECRET}, "DE-2")
         run = self.run_of("DE-2")
         with opened, make, mock.patch.object(self.engine, "source_for", lambda run: jira):
-            self.engine._write_brief(run)
+            self.engine._write_work_item(run)
             self.assertEqual(self.quoted("DE-2", OLD), ["repo/DE-2"])
 
     def test_an_original_edited_after_sign_off_loses_the_design_above_its_blockers_heading(self):
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "### Approach\n\nAs signed off.\n")
-        edited = f"### Approach\n\nAs edited, first part.\n\n```markdown\n## What the tickets before it agreed\n```\n\n{OLD}\n"
+        edited = f"### Approach\n\nAs edited, first part.\n\n```markdown\n## What the work items before it agreed\n```\n\n{OLD}\n"
         self.tracker.bodies["DE-1"] = prepared("Add a table. Keep it small.", "Design", edited)
         self.assertEqual(self.quoted("DE-1", "As edited, first part.", "DE-2"), [])
 
-    def test_the_original_ticket_text_of_an_edited_original_still_makes_a_card(self):
+    def test_the_original_work_item_text_of_an_edited_original_still_makes_a_card(self):
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "### Approach\n\nAs signed off.\n")
-        edited = "### Approach\n\nAs edited.\n\n```markdown\n## What the tickets before it agreed\n```\n"
+        edited = "### Approach\n\nAs edited.\n\n```markdown\n## What the work items before it agreed\n```\n"
         self.tracker.bodies["DE-1"] = prepared(f"Add a table. {OLD}", "Design", edited)
         self.assertEqual(self.quoted("DE-1", OLD, "DE-2"), ["repo/DE-1"])
 
@@ -98,7 +98,7 @@ class StaleAndSharedQuotes(Reconcile):
         jira, opened, make = self.attached("Build only PR 3.", {"requirements.md": REQUIRED}, "DE-3")
         run = self.run_of("DE-3")
         with opened, make, mock.patch.object(self.engine, "source_for", lambda run: jira):
-            self.engine._write_brief(run)
+            self.engine._write_work_item(run)
             self.assertEqual(self.quoted("DE-3", REQUIRED), [])
 
     def test_a_jira_part_that_builds_on_the_landed_one_keeps_its_card_from_the_shared_requirements(self):
@@ -106,7 +106,7 @@ class StaleAndSharedQuotes(Reconcile):
         jira, opened, make = self.attached("Build only PR 2.", {"requirements.md": REQUIRED}, "DE-2")
         run = self.run_of("DE-2")
         with opened, make, mock.patch.object(self.engine, "source_for", lambda run: jira):
-            self.engine._write_brief(run)
+            self.engine._write_work_item(run)
             self.assertEqual(self.quoted("DE-2", REQUIRED), ["repo/DE-2"])
 
     def test_a_split_keeps_each_earlier_design_without_a_secret(self):

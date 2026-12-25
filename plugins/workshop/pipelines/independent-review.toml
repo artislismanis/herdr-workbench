@@ -1,2 +1,0 @@
-# A drafted PR to a fresh review against its ticket. Workshop starts it, and acts on its verdict: a clean one is offered for merge, a blocking one starts a reply run.
-steps = ["independent-review"]

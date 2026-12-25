@@ -25,7 +25,7 @@ class Turned(Case):
     def test_a_needs_you_finding_still_reaches_the_person(self):
         run = self.at()
         for _ in range(3):
-            if run.current["id"] == "ai-review" and run.status == "running":
+            if run.current["id"] == "ai-review" and run.stands == "working":
                 run = self.review(run, base.finding(), base.finding("", "needs you", "F2", summary="A choice"))
         self.assertEqual(run.current["id"], "ai-review")
         self.assertTrue(self.written().endswith("VERDICT: NEEDS_YOU\n"))

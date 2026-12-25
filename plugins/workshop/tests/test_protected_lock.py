@@ -49,7 +49,7 @@ class Launched(unittest.TestCase):
         return work, denied(flag.read_text()), denied((work / ".claude" / "settings.local.json").read_text())
 
     def test_a_builder_is_refused_them_at_any_depth_and_nothing_else(self):
-        work, *both = self.start("implement")
+        work, *both = self.start("build")
         for deny in both:
             self.assertEqual(refused(work, deny), list(PROTECTED))
 
@@ -69,7 +69,7 @@ class HandedOver(unittest.TestCase):
     def test_each_handover_drops_the_rule_wherever_it_came_from(self):
         work = repo()
         plain = denied(keep_on_resume(work, "", ""))
-        launch = launch_profile(blocks()["implement"], work, skills=False)
+        launch = launch_profile(blocks()["build"], work, skills=False)
         text = json.dumps({"permissions": {"deny": protected_edits(work)}})
         for _ in range(2):
             text = keep_on_resume(work, "", "", text, launch=launch)
@@ -82,7 +82,7 @@ class HandedOver(unittest.TestCase):
 class Doctor(unittest.TestCase):
     def gap(self, process: bool = True, local: bool = True) -> str:
         work = repo()
-        launch = launch_profile(blocks()["implement"], work, skills=False)
+        launch = launch_profile(blocks()["build"], work, skills=False)
         flags = agent_settings(work, base="main")["permissions"]["deny"] + (protected_edits(work) if process else [])
         file = keep_on_resume(work, "", "", base="main", launch=launch if local else launch._replace(settings=launch.settings | {"permissions": {}}))
         with mock.patch("workshop.doctor.Tools") as fake, mock.patch("workshop.doctor.token_gap", return_value=""):
@@ -136,16 +136,16 @@ class Ends(OnAPr):
 
     def deliver(self) -> Run:
         self.tools.pr = ""
-        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "open-pr", "kind": "draft_pr"}]
+        steps = [{"id": "build", "kind": "agent", "prompt": "build.md"}, {"id": "open-pr", "kind": "draft_pr"}]
         run = self.engine.start("r", "7", self.root, "main", {"name": "x", "steps": steps}, self.source)
         self.assert_locked()
-        return self.answer(run, "implement", "Done\n")
+        return self.answer(run, "build", "Done\n")
 
     def fix(self) -> tuple[Run, Path]:
         """A CI fix at work in the checkout of a delivery."""
         work = self.root / "delivered"
         work.mkdir()
-        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=load("ticket"), worktree=str(work), branch="workshop/7", pane="p1", pr=self.URL, status="done"))
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=load("ticket"), worktree=str(work), branch="workshop/7", pane="p1", pr=self.URL, stands="finished"))
         run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
         self.assert_locked(work)
         return run, work
@@ -161,7 +161,7 @@ class Ends(OnAPr):
             with self.subTest(token=token):
                 self.setUp()
                 _, work = self.fix()
-                other = Run(repo="r", key="reply-7", repo_path=str(self.root), base="main", pipeline=load("reply"), worktree=str(work), pr=self.URL, replying=True, status="done")
+                other = Run(repo="r", key="reply-7", repo_path=str(self.root), base="main", pipeline=load("reply"), worktree=str(work), pr=self.URL, replying=True, stands="finished")
                 self.engine.store.save(other)
                 self.tools.read_token = token
                 self.engine._release(other)
@@ -173,13 +173,13 @@ class Ends(OnAPr):
         self.assert_locked()
         (self.engine.store.files(run) / "replies.json").write_text("[]")
         run = self.answer(run, "reply", "## Decision\nAsk: post them?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\nVERDICT: REPLIED\n")
-        self.assertEqual((run.status, run.worktree, self.rules()), ("done", str(self.tools.work), []))
+        self.assertEqual((run.stands, run.worktree, self.rules()), ("finished", str(self.tools.work), []))
 
     def test_a_review_that_ends_leaves_none(self):
         run = self.engine.start("r", "pr-7", self.root, "main", load("review"), self.source, pr=self.URL)
         self.assert_locked()
         run = self.answer(run, "ai-review", "VERDICT: COMMENT\n")
-        self.assertEqual((run.status, run.worktree, self.rules()), ("done", str(self.tools.work), []))
+        self.assertEqual((run.stands, run.worktree, self.rules()), ("finished", str(self.tools.work), []))
 
     def test_a_finished_checkout_that_cant_go_is_left_without_it(self):
         run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
@@ -199,7 +199,7 @@ class Ends(OnAPr):
                     self.tools.open_review = fails
                 self.engine._auto_approves = lambda *_, way=way: "ticket" if way == "marked ready" else ""
                 run = self.deliver()
-                self.assertEqual((run.status, run.opened, self.rules()), ("done", way == "marked ready", []))
+                self.assertEqual((run.stands, run.opened, self.rules()), ("finished", way == "marked ready", []))
 
     def handed_over_beside(self, status: str, lead: str, starts: bool = True) -> Run:
         """A rework that ends while a fix of the same PR is at work in the checkout."""
@@ -207,7 +207,7 @@ class Ends(OnAPr):
         (self.engine.store.files(run) / "rework.md").write_text("Rename x to y.")
         self.tools.pr = {"isDraft": True, "state": "OPEN"}
         run = self.engine.rework(run)
-        self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, status=status))
+        self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, stands=status))
         self.tools.pr = run.pr
         real = self.engine.review
 
@@ -217,20 +217,20 @@ class Ends(OnAPr):
             self.tools.start_fails = not starts
 
         self.engine.review = review
-        return self.answer(run, "implement", "Done\n")
+        return self.answer(run, "build", "Done\n")
 
     def test_a_handover_leaves_it_for_a_fix_still_at_work(self):
-        for status in ("running", "parked"):
+        for status in ("working", "stop"):
             for lead in ("idle", "gone"):
-                with self.subTest(status=status, lead=lead):
+                with self.subTest(stands=status, lead=lead):
                     self.setUp()
                     run = self.handed_over_beside(status, lead)
-                    self.assertEqual((run.status, self.tools.handovers[-1]), ("done", lead == "gone"))
+                    self.assertEqual((run.stands, self.tools.handovers[-1]), ("finished", lead == "gone"))
                     self.assert_locked()
 
     def test_a_lead_that_fails_to_start_leaves_it_for_the_fix_too(self):
-        run = self.handed_over_beside("running", "gone", starts=False)
-        self.assertEqual((run.status, self.engine.store.events(run)[-1]["type"]), ("done", "review_failed"))
+        run = self.handed_over_beside("working", "gone", starts=False)
+        self.assertEqual((run.stands, self.engine.store.events(run)[-1]["type"]), ("finished", "review_failed"))
         self.assert_locked()
 
     def test_a_restack_that_ends_drops_it_unless_a_fix_is_at_work(self):
@@ -244,14 +244,14 @@ class Ends(OnAPr):
                     self.engine._lock_protected(run, True)
                     self.assert_locked()
                     if busy:
-                        self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, status="running"))
+                        self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, stands="working"))
                     self.engine._finish(run)
-                    self.assertEqual((run.status, self.rules()), ("done", protected_edits(self.tools.work) if busy else []))
+                    self.assertEqual((run.stands, self.rules()), ("finished", protected_edits(self.tools.work) if busy else []))
 
     def test_settings_that_cant_be_written_dont_stop_a_handover(self):
         self.tools.restore_settings = mock.Mock(side_effect=OSError("No space left on device"))
         run = self.deliver()
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         self.assertIn("No space left on device", [e.get("reason") for e in self.engine.store.events(run) if e["type"] == "check_failed"])
 
     def test_settings_that_cant_be_written_dont_stop_a_restack(self):
@@ -262,11 +262,11 @@ class Ends(OnAPr):
                 run.pr, run.replying = self.URL, on_a_pr
                 run.pipeline["steps"].append({"id": "restack", "kind": "agent"})
                 self.engine._lock_protected(run, True)
-                self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, status="done" if on_a_pr else "running"))
-                run.status, run.step = "running", len(run.pipeline["steps"])
+                self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, stands="finished" if on_a_pr else "running"))
+                run.stands, run.step = "working", len(run.pipeline["steps"])
                 self.tools.restore_settings = mock.Mock(side_effect=OSError("No space left on device"))
                 run = self.engine.advance(run)
-                self.assertEqual(run.status, "done")
+                self.assertEqual(run.stands, "finished")
                 self.assertIn("No space left on device", [e.get("reason") for e in self.engine.store.events(run) if e["type"] == "check_failed"])
 
     def test_a_rework_puts_it_back_for_the_same_agent_and_the_next_handover_drops_it(self):
@@ -275,11 +275,11 @@ class Ends(OnAPr):
         (self.engine.store.files(run) / "rework.md").write_text("Rename x to y.")
         self.tools.pr = {"isDraft": True, "state": "OPEN"}
         run = self.engine.rework(run)
-        self.assertEqual((run.status, len(self.tools.started)), ("running", started))
+        self.assertEqual((run.stands, len(self.tools.started)), ("working", started))
         self.assert_locked()
         self.tools.pr = run.pr
-        run = self.answer(run, "implement", "Done\n")
-        self.assertEqual((run.status, self.rules()), ("done", []))
+        run = self.answer(run, "build", "Done\n")
+        self.assertEqual((run.stands, self.rules()), ("finished", []))
 
     def test_settings_an_agent_changed_come_back_with_the_rule(self):
         run, work = self.fix()

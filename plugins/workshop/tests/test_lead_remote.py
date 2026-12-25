@@ -1,4 +1,4 @@
-"""`[lead] remote_control = true` starts the Lead tab with Remote Control on. No other agent gets the flag."""
+"""`[lead] remote_control = true` starts the Principal with Remote Control on. No other agent gets the flag."""
 
 import isolation  # noqa: F401
 import random
@@ -22,7 +22,7 @@ from workshop import workstream_lead  # noqa: E402
 from workshop.tools import HANDED_ON, Launch, Tools, handover  # noqa: E402
 
 FLAG = "--remote-control"
-ON = [FLAG, "Lead"]
+ON = [FLAG, "Principal"]
 
 
 class LeadTab(unittest.TestCase):
@@ -40,7 +40,7 @@ class LeadTab(unittest.TestCase):
         return older, handed, fresh, self.open(**asked)[0]
 
     def expected(self, *flag):
-        name, prompt = ["--name", "Lead", *flag], HANDED_ON.format(handover())
+        name, prompt = ["--name", "Principal", *flag], HANDED_ON.format(handover())
         return [*name, "--continue"], [*name, prompt], [*name, prompt], name
 
     def test_on_each_form_of_the_command_has_the_flag_with_the_name_of_the_tab(self):
@@ -95,7 +95,7 @@ class Others(test_workstream_lead.Lead):
                 home, tools, launch = Path(folder), Tools(), Launch([], {"env": {}})
                 model, effort, read_only = made.choice(("", "opus", "sonnet")), made.choice(("", "low", "high")), made.random() < 0.5
                 starts = {
-                    "workstream lead": lambda: tools.open_workstream_lead(home / "lead" / "w", word(), [], made.choice((None, [word()])), word()),
+                    "Lead": lambda: tools.open_workstream_lead(home / "lead" / "w", word(), [], made.choice((None, [word()])), word()),
                     "step agent": lambda: tools.start_agent(word(), "p1", home / "run", model=model, effort=effort, launch=launch, flag=home / "flags" / "f.json", read_only=read_only),
                     "talk": lambda: tools.talk("p1", home, word()),
                     "reviewer": lambda: tools.start_reviewer(home, home / "checkout", model or "opus", effort, "main", [], launch, 60, []),

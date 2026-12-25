@@ -45,7 +45,7 @@ class Source(FakeSource):
 
     def __init__(self):
         super().__init__()
-        del self.said  # the fake's list of ticket comments, which would hide the method
+        del self.said  # the fake's list of work item comments, which would hide the method
         self.said = ReplySource.said.__get__(self)
 
     def comments(self, key, since):
@@ -67,7 +67,7 @@ class Reply(dropping.Case):
         permissions = mock.patch.dict(PERMISSIONS, {("/repo", "jo"): True, ("/repo", "me"): True})
         permissions.start()
         self.addCleanup(permissions.stop)
-        self.delivery = self.stopped("DE-1", status="done", pr=PR, cell="S-low", step=99)
+        self.delivery = self.stopped("DE-1", stands="finished", pr=PR, cell="S-low", step=99)
         (self.engine.store.files(self.delivery) / "tasks.md").write_text(TASKS, encoding="utf-8")
 
     def start(self, restart=False):
@@ -100,10 +100,10 @@ class Reply(dropping.Case):
         return {label.split(".")[0]: (command, said) for label, command, said in card.options}
 
     def assert_built(self, run):
-        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", "prompted"), run.reason)
+        self.assertEqual((run.stands, run.current["id"], run.phase), ("working", "build", "prompted"), run.reason)
 
     def assert_waits(self, run, why):
-        self.assertEqual((run.status, run.current["id"], run.reason_code), ("waiting", "approve", "gate"), run.reason)
+        self.assertEqual((run.stands, run.current["id"], run.reason_code), ("wait", "approve", "gate"), run.reason)
         self.assertEqual(run.reason.splitlines()[0], "Is this the right rework?")
         self.assertIn(why, run.reason)
         kinds = self.kinds(run)
@@ -116,7 +116,7 @@ class Unasked(Reply):
         self.assert_built(run)
         self.assertEqual(self.used(), 1)
         self.assertIn("own_rework", self.kinds(run))
-        self.assertFalse({"waiting", "approved", "intervened"} & set(self.kinds(run)))
+        self.assertFalse({"held", "approved", "intervened"} & set(self.kinds(run)))
 
     def test_the_build_prompt_claims_no_approval(self):
         self.planned()
@@ -131,7 +131,7 @@ class Unasked(Reply):
     def test_the_build_is_checked_reviewed_and_pushed(self):
         self.tools.tips, self.tools.heads = {"their-branch": "one"}, ["one"]  # clean and level with GitHub as it begins
         run = self.planned()
-        (self.engine.store.files(run) / "implement.md").write_text("Built it.\n", encoding="utf-8")
+        (self.engine.store.files(run) / "build.md").write_text("Built it.\n", encoding="utf-8")
         self.tools.statuses[run.step_agent or run.agent] = "idle"
         self.tools.changed = []
         run = self.engine.advance(run)
@@ -143,8 +143,8 @@ class Unasked(Reply):
         self.tools.statuses[run.step_agent] = "idle"
         self.tools.behind = 1  # one commit that GitHub lacks
         run = self.engine.advance(run)
-        self.assertEqual((run.status, self.tools.pushes, run.replied), ("done", 1, False), (run.reason, run.push_waits, self.engine.handover(run)))
-        self.assertIn("Rework started without your yes, as the ticket is low risk", self.engine.explain(run))
+        self.assertEqual((run.stands, self.tools.pushes, run.replied), ("finished", 1, False), (run.reason, run.push_waits, self.engine.handover(run)))
+        self.assertIn("Rework started without your yes, as the work item is low risk", self.engine.explain(run))
         self.assertIn("round 1 of 2", self.engine.facts(run)["own_rework"])
 
     def test_explain_says_it_started_and_says_nothing_after_your_yes(self):
@@ -169,7 +169,7 @@ class Unasked(Reply):
                     self.engine.store.note("r", "prep-DE-1", "rated", risk="medium", suggested="medium", by="you")
                 if source == "the label":
                     self.engine.risk_for = lambda run: "medium"
-                self.assert_waits(self.planned(), "the ticket is high risk" if source == "the run" else "the ticket is medium risk")
+                self.assert_waits(self.planned(), "the work item is high risk" if source == "the run" else "the work item is medium risk")
 
     def test_no_known_risk_stops_it(self):
         self.change(cell="")
@@ -292,7 +292,7 @@ class Unasked(Reply):
                 self.assert_waits(run, "couldn't check it: no answer")
                 self.assertEqual(self.rows(run)["Build it"], ("approve", ""))
                 run = self.engine.advance(run)
-                self.assertEqual(run.status, "waiting")
+                self.assertEqual(run.stands, "wait")
 
     def test_a_label_that_cannot_be_read_stops_it(self):
         self.engine.risk_for = mock.Mock(side_effect=ToolError("Jira is down"))
@@ -326,11 +326,11 @@ class Shared(Reply):
     def fail_check(self):
         """The delivery's second check says not safe, with no other run writing in its checkout."""
         self.engine.store.path("r", KEY).unlink(missing_ok=True)
-        self.change(status="done", step=99, reason="")
+        self.change(stands="finished", step=99, reason="")
         delivery = self.engine.store.load("r", "DE-1")
         self.engine.store.write("second-checks.json", {second_check.verdict_key(delivery): {"verdict": "not safe", "url": PR}})
         second_check._send_back(self.engine, delivery, {"head": "one"})
-        return self.engine.store.load("r", "DE-1").status != "parked"
+        return self.engine.store.load("r", "DE-1").stands != "stop"
 
     def build(self):
         run = self.planned() if not self.engine.store.exists("r", KEY) else self.report(self.start(restart=True))
@@ -360,7 +360,7 @@ class Shared(Reply):
                 order.append(picks.choice(("build", "build", "fail", "fail", "step in")))
                 if order[-1] == "build":
                     self.engine.store.path("r", KEY).unlink(missing_ok=True)
-                    done += self.build().current["id"] == "implement"
+                    done += self.build().current["id"] == "build"
                 elif order[-1] == "fail":
                     done += self.fail_check()
                 else:
@@ -393,7 +393,7 @@ class Mixes(Reply):
                 for name in mix:
                     broken.get(name, lambda: None)()
                 run = self.report(run, **{key: value for name in mix for key, value in plans.get(name, {}).items()})
-                self.assertEqual(run.current["id"], "approve" if mix else "implement", run.reason)
+                self.assertEqual(run.current["id"], "approve" if mix else "build", run.reason)
 
 
 class Saved(Reply):
@@ -404,7 +404,7 @@ class Saved(Reply):
         self.engine.save(run)
         self.change(cell="S-low")
         run = self.engine.advance(self.engine.store.load("r", KEY))
-        self.assertEqual((run.status, run.reason, run.own_rework), ("waiting", "Is this the right rework?", ""))
+        self.assertEqual((run.stands, run.reason, run.own_rework), ("wait", "Is this the right rework?", ""))
         self.assertIn("Is this the right rework?", self.engine.explain(run))
         rows = self.rows(run)
         self.assertEqual((rows["Build it"][0], rows["Leave it"][0]), ("send-to reply", "send-to reply"))  # the old prompt asked for no `Fixes:` line

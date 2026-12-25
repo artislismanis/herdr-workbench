@@ -1,4 +1,4 @@
-This branch is built on top of the branch of another ticket's PR. That PR has moved on, so this branch has to move onto it too. Moving it hit a conflict, which is yours to resolve.
+This branch is built on top of the branch of another work item's PR. That PR has moved on, so this branch has to move onto it too. Moving it hit a conflict, which is yours to resolve.
 
 1. Run the command in `{run}/onto.md`. It replays this branch's own commits onto the new base.
 2. Resolve each conflict so that both changes still do what they were for. The base is settled work under review, so change this branch's side of a conflict where you can.

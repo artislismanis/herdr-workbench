@@ -11,10 +11,10 @@ from workshop.tools import lead_brief  # noqa: E402
 
 class LeadTab(unittest.TestCase):
     def test_the_brief_keeps_a_measured_bottleneck_list(self):
-        for tickets in ("", "[ai]"):
-            job = section(lead_brief(tickets), "Drive delivery", "##").lower()
+        for work_items in ("", "[ai]"):
+            job = section(lead_brief(work_items), "Drive delivery", "##").lower()
             for wanted in ("worst first", "measure"):
-                with self.subTest(tickets=tickets, wanted=wanted):
+                with self.subTest(work_items=work_items, wanted=wanted):
                     self.assertIn(wanted, job)
 
 

@@ -51,8 +51,8 @@ class RestackAfterYourMerge(Case):
         git(repo, "push", "-q", "origin", "workshop/de-0")
 
         fields = {"repo": "r", "repo_path": str(repo), "pipeline": to_draft()}
-        self.engine.store.save(Run(key="DE-0", base="main", branch="workshop/de-0", status="done", **fields))
-        run = Run(key="DE-1", base="workshop/de-0", below="DE-0", below_head=below_head, branch="workshop/de-1", worktree=str(work), pr="https://example.test/pr/1", pushed=pushed, status="running", **fields)
+        self.engine.store.save(Run(key="DE-0", base="main", branch="workshop/de-0", stands="finished", **fields))
+        run = Run(key="DE-1", base="workshop/de-0", below="DE-0", below_head=below_head, branch="workshop/de-1", worktree=str(work), pr="https://example.test/pr/1", pushed=pushed, stands="working", **fields)
         self.engine.store.save(run)
 
         self.engine.restack(run)
@@ -70,7 +70,7 @@ class RestackAfterYourMerge(Case):
         run.step += 1
         self.engine.restack(run)
 
-        self.assertEqual((run.status, run.reason), ("running", ""))
+        self.assertEqual((run.stands, run.reason), ("working", ""))
         self.assertIn("theirs", git(origin, "ls-tree", "--name-only", "workshop/de-1").split())
 
 

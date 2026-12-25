@@ -136,9 +136,9 @@ class Gathering(unittest.TestCase):
         for key in ("11", "12"):
             a_run(self.store, self.root, key, files=[("qa-1.md", "tests/test_tenant.py:8: AssertionError", NOW - 300)])
             log(self.store, key, "step", NOW - 299, step="qa", state="done", verdict="FAILED")
-            log(self.store, key, "parked", NOW - 200, reason="qa ran past its time limit")
-            log(self.store, key, "parked", NOW - 150, reason="qa process died without an exit code. See qa.md.")
-            log(self.store, key, "parked", NOW - 100, reason="Something odd")
+            log(self.store, key, "held", NOW - 200, held_as="stop", reason="qa ran past its time limit")
+            log(self.store, key, "held", NOW - 150, held_as="stop", reason="qa process died without an exit code. See qa.md.")
+            log(self.store, key, "held", NOW - 100, held_as="stop", reason="Something odd")
         new = self.gather()[0]
         self.assertEqual(list(self.corrections), ["qa:tests.test_tenant.py", "stop:command-died", "stop:time-limit"])
         self.assertIn("### stopped, time limit", new)
@@ -162,16 +162,16 @@ class Gathering(unittest.TestCase):
         self.record(NOW - 70, "proposed")
         log(self.store, "sweep-learn-1", "swept", NOW - 60)  # ended with no answer for it
         self.assertEqual(self.held(), "yes")
-        self.record(NOW - 50, "approved", ticket="42")
+        self.record(NOW - 50, "approved", work_item="42")
         self.assertIn("approved as 42", self.held())
         log(self.store, "42", "landed", NOW - 30, state="merged")
         self.assertIn("landed", self.held())
 
-    RELEASED = "its ticket 42 was closed or dropped"
+    RELEASED = "its work item 42 was closed or dropped"
 
     def approved(self):
         failed_rounds(self.store, self.root, NOW)
-        self.record(NOW - 90, "approved", ticket="42")
+        self.record(NOW - 90, "approved", work_item="42")
 
     def test_a_closed_pr_releases_its_key(self):
         self.approved()
@@ -182,7 +182,7 @@ class Gathering(unittest.TestCase):
         self.approved()
         log(self.store, "prep-42", "dropped", NOW - 80, reason="Not now")
         self.assertIn("approved as 42", self.held())
-        log(self.store, "42", "dropped", NOW - 70, reason="The ticket was closed.")
+        log(self.store, "42", "dropped", NOW - 70, reason="The work item was closed.")
         self.assertIn(self.RELEASED, self.held())
 
     def test_a_released_key_comes_back_only_once_it_shows_on_two_prs_since(self):
@@ -267,9 +267,9 @@ class Gathering(unittest.TestCase):
         self.assertIn("x" * 5000, new)
 
     def test_your_rejections_passes_and_rework_are_rounds(self):
-        a_run(self.store, self.root, "11", files=[("feedback.md", "Use the tenant helper.", NOW - 50), ("rework-plan.md", "Redo the query.", NOW - 40), ("prompt-implement-1.md", "Method.\n\nVERDICT: FAILED\n", NOW - 30)])
+        a_run(self.store, self.root, "11", files=[("feedback.md", "Use the tenant helper.", NOW - 50), ("rework-plan.md", "Redo the query.", NOW - 40), ("prompt-build-1.md", "Method.\n\nVERDICT: FAILED\n", NOW - 30)])
         log(self.store, "11", "rejected", NOW - 50, note="No tenant check")
-        log(self.store, "11", "passed", NOW - 20, step="ai-review", note="That finding is wrong")
+        log(self.store, "11", "overridden", NOW - 20, step="ai-review", note="That finding is wrong")
         new = self.gather()[0]
         for found in ("Use the tenant helper.", "Redo the query.", "No tenant check", "you passed the stopped ai-review step", "That finding is wrong"):
             self.assertIn(found, new)
@@ -278,7 +278,7 @@ class Gathering(unittest.TestCase):
     def test_what_people_said_on_a_pr_is_in_it(self):
         a_run(self.store, self.root, "11", files=[("context.md", "sam: where's the tenant check?", NOW - 50)])
         brief = "# reply-9: Title\n\n" + "My description. " * 1000 + "\n\n## Thread on a.py:3, answered with comment 7\n\nsam: tenant check again"
-        a_run(self.store, self.root, "reply-9", replying=True, pr="https://x/pull/9", files=[("brief-1.md", brief, NOW - 40)])
+        a_run(self.store, self.root, "reply-9", replying=True, pr="https://x/pull/9", files=[("work-item-1.md", brief, NOW - 40)])
         new = self.gather()[0]
         self.assertIn("where's the tenant check?", new)
         self.assertIn("sam: tenant check again", new)
@@ -286,12 +286,12 @@ class Gathering(unittest.TestCase):
 
     def test_a_later_reply_brings_only_what_the_earlier_ones_didnt_have(self):
         first = "# reply-9: Title\n\n## On the PR, answered with comment null\n\nsam: where's the check?"
-        run = a_run(self.store, self.root, "reply-9", replying=True, files=[("brief-1.md", first, NOW - 3 * DAY), ("brief.md", first, NOW - 10)])
+        run = a_run(self.store, self.root, "reply-9", replying=True, files=[("work-item-1.md", first, NOW - 3 * DAY), ("work-item.md", first, NOW - 10)])
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
         new, earlier, runs = self.gather()
         self.assertEqual((new.count("where's the check?"), earlier.count("where's the check?"), runs["reply-9"]["new"]), (0, 1, False))
-        put(self.store, run, "brief.md", first + "\n\n## Thread on a.py:3, answered with comment 7\n\nkim: and here", NOW - 10)
+        put(self.store, run, "work-item.md", first + "\n\n## Thread on a.py:3, answered with comment 7\n\nkim: and here", NOW - 10)
         new, earlier, runs = self.gather()
         self.assertTrue(runs["reply-9"]["new"])
         self.assertIn("## Thread on a.py:3, answered with comment 7\n\nkim: and here", new)
@@ -300,14 +300,14 @@ class Gathering(unittest.TestCase):
 
     def test_the_same_words_said_again_are_new_and_briefs_are_read_oldest_first(self):
         once = "# reply-9: Title\n\n## On the PR, answered with comment null\n\nsam: still failing"
-        a_run(self.store, self.root, "reply-9", replying=True, files=[("brief-2.md", once, NOW - 3 * DAY), ("brief-10.md", f"{once}\n\nsam: still failing", NOW - 10)])
+        a_run(self.store, self.root, "reply-9", replying=True, files=[("work-item-2.md", once, NOW - 3 * DAY), ("work-item-10.md", f"{once}\n\nsam: still failing", NOW - 10)])
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
         new, earlier, _ = self.gather()
         self.assertEqual((new.count("still failing"), earlier.count("still failing")), (1, 1))
 
     def test_a_reply_with_nobodys_comment_open_has_no_rounds(self):
-        a_run(self.store, self.root, "reply-9", replying=True, files=[("brief.md", "# reply-9: Title\n\nMy description.", NOW - 40)])
+        a_run(self.store, self.root, "reply-9", replying=True, files=[("work-item.md", "# reply-9: Title\n\nMy description.", NOW - 40)])
         self.assertEqual(self.gather()[2], {})
 
     def test_a_review_of_someones_pr_counts_only_once_you_posted_it(self):
@@ -324,7 +324,7 @@ class Gathering(unittest.TestCase):
         a_run(self.store, self.root, "11", files=[("security.md", "Fine.\n\nVERDICT: COMMENT\n", NOW - 50)])
         self.assertEqual(self.gather()[2], {})
 
-    def test_runs_on_one_pr_and_a_ticket_with_its_prep_run_count_once(self):
+    def test_runs_on_one_pr_and_a_work_item_with_its_prep_run_count_once(self):
         url = "https://x/pull/9"
         round_ = [("ai-review.md", FINDING, NOW - 50)]
         a_run(self.store, self.root, "78", pr=url, files=round_)
@@ -334,15 +334,15 @@ class Gathering(unittest.TestCase):
         self.assertEqual({key: found["pr"] for key, found in self.gather()[2].items()}, {"78": url, "fix-9": url, "prep-78": url, "prep-79": "79"})
 
     def test_how_it_was_built_comes_only_with_a_failed_round(self):
-        a_run(self.store, self.root, "11", files=[("ai-review.md", FINDING, NOW - 50), ("implement.md", "Started it with make dev." + "y" * 4000, NOW - 60)])
-        a_run(self.store, self.root, "12", files=[("context.md", "sam: thanks", NOW - 50), ("implement.md", "Started it with npm.", NOW - 60)])
+        a_run(self.store, self.root, "11", files=[("ai-review.md", FINDING, NOW - 50), ("build.md", "Started it with make dev." + "y" * 4000, NOW - 60)])
+        a_run(self.store, self.root, "12", files=[("context.md", "sam: thanks", NOW - 50), ("build.md", "Started it with npm.", NOW - 60)])
         new = self.gather()[0]
         self.assertIn("make dev", new)
         self.assertIn("y" * 4000, new)
         self.assertNotIn("with npm", new)
 
     def test_a_build_report_alone_doesnt_make_a_run_new(self):
-        a_run(self.store, self.root, "11", files=[("ai-review.md", FINDING, NOW - 3 * DAY), ("implement.md", "Built.", NOW - 10)])
+        a_run(self.store, self.root, "11", files=[("ai-review.md", FINDING, NOW - 3 * DAY), ("build.md", "Built.", NOW - 10)])
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
         self.assertFalse(self.gather()[2]["11"]["new"])
@@ -359,16 +359,16 @@ class Gathering(unittest.TestCase):
 
     def test_a_long_build_report_and_qa_output_are_reached_whole(self):
         build, output = "Built.\n" + "b" * 4000 + "\nThe end of the build.", "Start of qa.\n" + "q" * 9000 + "\nAssertionError"
-        a_run(self.store, self.root, "11", files=[("qa-1.md", output, NOW - 300), ("implement.md", build, NOW - 400)])
+        a_run(self.store, self.root, "11", files=[("qa-1.md", output, NOW - 300), ("build.md", build, NOW - 400)])
         log(self.store, "11", "step", NOW - 299, step="qa", state="done", verdict="FAILED")
         self.gather()
         reports = {paths[0].name: (line, paths[0].read_text()) for line, paths in self.linked("rounds.md")}
-        self.assertEqual({name: text for name, (_, text) in reports.items()}, {"implement.md": build, "qa-1.md": output})
+        self.assertEqual({name: text for name, (_, text) in reports.items()}, {"build.md": build, "qa-1.md": output})
         self.assertIn("qa-1.md, qa failed", reports["qa-1.md"][0])
 
     def test_every_round_of_the_window_is_listed_in_one_index_or_the_other(self):
         a_run(self.store, self.root, "11", files=[("ai-review-1.md", FINDING, NOW - 3 * DAY), ("security.md", ONE_OFF, NOW - 50), ("feedback.md", "Use the helper.", NOW - 40), ("ai-review-0.md", FINDING, NOW - 91 * DAY)])
-        log(self.store, "11", "parked", NOW - 3 * DAY, reason="qa ran past its time limit")
+        log(self.store, "11", "held", NOW - 3 * DAY, held_as="stop", reason="qa ran past its time limit")
         log(self.store, "11", "rejected", NOW - 30, note="No tenant check")
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
@@ -389,12 +389,12 @@ class Gathering(unittest.TestCase):
 
     def test_a_reply_briefs_line_says_what_it_leaves_out_and_links_the_whole_one(self):
         brief = "# reply-9: Title\n\nMy description.\n\n## On the PR, answered with comment null\n\nsam: where's the check?"
-        a_run(self.store, self.root, "reply-9", replying=True, files=[("brief-1.md", brief, NOW - 50)])
+        a_run(self.store, self.root, "reply-9", replying=True, files=[("work-item-1.md", brief, NOW - 50)])
         self.gather()
         [(line, [part, whole])] = self.linked("rounds.md")
         self.assertIn(f"your own description and what was already said are left out; the whole brief: `{whole}`", line)
         self.assertNotIn("My description", part.read_text())
-        self.assertEqual((whole.name, whole.read_text()), ("brief-1.whole.md", brief))
+        self.assertEqual((whole.name, whole.read_text()), ("work-item-1.whole.md", brief))
 
     def test_gathering_again_drops_the_copies_that_left_the_window(self):
         a_run(self.store, self.root, "11", files=[("ai-review.md", FINDING, NOW - 89 * DAY)])
@@ -425,14 +425,14 @@ class Gathering(unittest.TestCase):
         workflow.write_text("# Mine\n\n## Standing decisions\n\n- Use dev.\n")
         (self.mine / "prompts" / "ai-review.md").write_text("My method.")
         log(self.store, "11", "lead_answered", NOW - DAY, rule="Use dev.")
-        log(self.store, "sweep-learn-1", "created", NOW - DAY, ticket="42", title="Check the tenant")
-        log(self.store, "sweep-docs-1", "created", NOW - DAY, ticket="43")
+        log(self.store, "sweep-learn-1", "created", NOW - DAY, work_item="42", title="Check the tenant")
+        log(self.store, "sweep-docs-1", "created", NOW - DAY, work_item="43")
         new = self.gather()[0]
         self.assertIn(f"Standing decisions, in `{workflow}`", new)
         self.assertIn(f"- `ai-review.md`: yours, `{self.mine / 'prompts' / 'ai-review.md'}`", new)
-        self.assertIn("## Decision lines the lead agent answered from, last 90 days\n\n- Use dev.", new)
+        self.assertIn("## Decision lines the Operator answered from, last 90 days\n\n- Use dev.", new)
         self.assertIn("- 42: Check the tenant", new)
-        self.assertNotIn("43", new.split("## Tickets earlier learn sweeps filed")[1])
+        self.assertNotIn("43", new.split("## Work items earlier learn sweeps filed")[1])
         self.assertNotIn("My method", new)
 
 

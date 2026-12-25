@@ -9,7 +9,7 @@ from test_reviews_together import PASS, Case  # noqa: E402
 
 
 class Publish(Case):
-    def test_a_reviewer_set_to_publish_on_the_ticket_still_posts_its_report(self):
+    def test_a_reviewer_set_to_publish_on_the_work_item_still_posts_its_report(self):
         next(s for s in self.run.pipeline["steps"] if s["id"] == "security")["publish"] = "ticket"
         self.through("Done\n", PASS, PASS)
         self.assertEqual(self.at(), "qa")

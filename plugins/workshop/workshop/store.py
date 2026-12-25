@@ -5,32 +5,31 @@ import json
 import os
 import sys
 import tempfile
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import InitVar, asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .events import check
+from .events import STOPS, check, logged_as
 from .pipeline import moves_branch, read_together
 from .reason_codes import ON_HOLD, UNKNOWN, checked, listed
 from .review import read_agent_file
 from .shell import ToolError
 
-FORMAT = 1  # when to raise it: docs/reference/run-files.md
-ACTIVE = ("running", "parked")
+FORMAT = 2  # when to raise it: docs/reference/run-files.md
+ACTIVE = ("working", "stop")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
-SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
+SIZING = "sizes.json"  # the size suggested for each work item you asked to prepare, until it's used
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
-LABELS = "priority.json"  # what each ticket last answered, and when it was asked, until its run lands
+LABELS = "priority.json"  # what each work item last answered, and when it was asked, until its run lands
 ENDINGS = {  # by `landed`, the outcome and what it says in plain words
     "merged": ("merged", "Its PR merged."),
     "closed": ("dropped", "Its PR closed without a merge."),
     "reviewed": ("reviewed", "Its reviewer gave a verdict."),
     "swept": ("swept", "The sweep ended."),
-    "done": ("analysed", "Its report is on the ticket."),
+    "done": ("analysed", "Its report is on the work item."),
 }
-NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
 
 
 @dataclass
@@ -43,7 +42,9 @@ class Run:
     commands: dict[str, Any] = field(default_factory=dict)  # the repo's, by step id, and preflight and touched
     step: int = 0
     phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it
-    status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
+    state: str = "working"  # working, held or finished
+    stands: InitVar[str] = ""  # `state` and `held_as` in one word, as the property of this name has them
+    held_as: str = ""  # what stopped it: `wait` for a person, as planned, or `stop`
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
     hold_reason: str = ""  # why `workshop hold` keeps the tick off this run
@@ -69,7 +70,7 @@ class Run:
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
     unvetted: str = ""  # the step whose agent started, until the looks for secrets and the diff rules let it go on, so its branch stays put
-    hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
+    hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last held on
     hooks_changed: bool = False  # they differ from what an earlier stop had, which each stop says until you accept them or they go
     edit_shown: dict[str, Any] = field(default_factory=dict)  # all that a yes to a diff to a protected file covers, as `_record` in features/protected_edit.py gives it
     edit_digest: str = ""  # the SHA-256 of `edit_shown`, while it waits for your yes
@@ -78,9 +79,9 @@ class Run:
     edit_rounds: int = 2  # how often a step's bad diff goes back to its agent, from the rounds of its profile cell
     rules_from: list[Any] = field(default_factory=list)  # the worktree, the time, the step and the commit as it began, for the diff rules
     rules_hit: dict[str, bool] = field(default_factory=dict)  # what a diff rule matched, and whether you accepted it
-    hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
+    hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer stop it
     next_prompt: str = ""
-    brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
+    work_item_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     together: bool = False  # `security` reads before `ai-review` sends anything back. False for a run begun before that
     reads: dict[str, list[str]] = field(default_factory=dict)  # by reviewer's step id, the [tree, verdict] of its last read, until the findings go back
@@ -99,19 +100,19 @@ class Run:
     said_outside: str = ""  # what the last stop sent in place of the reason, after a denial
     denied_seen: list[str] = field(default_factory=list)  # ids of the denied calls already logged, so none is logged twice
     pr: str = ""
-    blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
+    blocked_at: float = 0.0  # set while a comment on the work item can unblock it
     stopped_at: float = 0.0  # when it last stopped for the person
     left_out: list[dict[str, str]] = field(default_factory=list)  # each shared path that held nothing: the other run, and why
     landed: str = ""  # what became of the PR
     outcome: str = ""  # how the run ended, or empty until it has. Set by `conclude`, or `fill_outcome` for an older file: docs/reference/run-files.md
     outcome_text: str = ""  # the same in plain words
-    moved: str = ""  # where the ticket last moved to
+    moved: str = ""  # where the work item last moved to
     opened: bool = False  # the PR has left draft
     reviewing: bool = False  # someone's PR under review, not a delivery, so workshop only reads it
     replying: bool = False  # comments on your own PR: replies wait for your go, and so do fixes unless it's a draft
     replied: bool = False  # those went out
     posted: str = ""  # the commit whose review went out
-    landed_as: str = ""  # where the queue talk left its ticket, if it moved it
+    landed_as: str = ""  # where the queue talk left its work item, if it moved it
     unqueued: str = ""  # the notice where its `QUEUE:` line was refused
     until: int = 0  # the step to stop before, for a run that does one stage of its pipeline
     sent: int = 0  # how many replies have, should a send stop halfway
@@ -124,7 +125,7 @@ class Run:
     begun: float = 0.0
     claimed: bool = False  # others can see this review is yours
     noticed: list[str] = field(default_factory=list)  # what others did on the PR, once told
-    preparing: bool = False  # a talk about a ticket, so it delivers nothing and writes only on your go
+    preparing: bool = False  # a talk about a work item, so it delivers nothing and writes only on your go
     your_turn: bool = False  # an interactive step's agent is waiting for you, as planned
     turn_at: float = 0.0  # when that turn began, or a restack handed a draft back
     on_data: bool = False  # its release steps or after-merge checks wait on data, so it waits with people until you answer
@@ -139,7 +140,7 @@ class Run:
     stalled: bool = False  # a working agent with no new commit for stall_minutes
     stall_head: str = ""  # the commit the stall clock last saw
     stall_since: float = 0.0  # when that commit was first seen
-    open_checked: int = -1  # the step the ticket was last asked about, so a step held back asks its source once
+    open_checked: int = -1  # the step the work item was last asked about, so a step held back asks its source once
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
     began_level: bool = False  # a reply's checkout was clean and at GitHub's head when it began, so its fixes may go out early
@@ -153,7 +154,7 @@ class Run:
     restack_clashes: int = 0  # the restacks among `clashes`, which the limit on fixes at `ci` leaves out
     clash_head: str = ""  # the branch's head when the last of those started
     fix_read: bool = False  # both reviewers have read this conflict fix, so the run skips its steps
-    below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
+    below: str = ""  # the work item whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
     pushed: str = ""  # the head workshop last pushed, so it only ever replaces its own push
@@ -161,29 +162,29 @@ class Run:
     start: str = ""  # the commit its checkout held when it began, which a go on its PR must have seen
     self_reviewed: bool = False  # your look at this handover is counted
     handed_at: float = 0.0  # when a draft came to you: your talk with its agent runs outside any step, so it's costed when the draft leaves you
-    reworked: bool = False  # a rework round is building, and the self-review agent hasn't heard how it ended
+    reworked: bool = False  # a rework round is building, and the your-review agent hasn't heard how it ended
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
     cell: str = ""  # the profile cell it was sized into, for telemetry tags
-    tag_cell: str = ""  # on a run from a PR, the size and risk of its ticket. Only its telemetry tags read it
+    tag_cell: str = ""  # on a run from a PR, the size and risk of its work item. Only its telemetry tags read it
     rounds: int = 0  # times the work went back, which a person stepping in does not clear
     ladder: list[str] = field(default_factory=list)  # the rungs a build climbs as it comes back: features/ladder.md
     rungs: dict[str, dict[str, Any]] = field(default_factory=dict)  # by build step id, where it is on that ladder: features/ladder.py
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
-    wants_review: bool = False  # a delivery whose cell asks for an independent review
+    wants_review: bool = False  # a delivery whose cell asks for a second AI review
     reviewed_by: str = ""  # the key of that review run, once it has started
     review_head: str = ""  # the PR's head when that review started, so each head gets one
     of_reply: bool = False  # that review is for a head a reply run pushed, past the one the cell asks for
-    independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
+    independent: bool = False  # a second AI review of a delivery's draft PR, which reads the work item and the diff alone
     risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`, or that of the delivery an analysis took over from
     check_of: str = ""  # a second check: the key of the run whose commit it reads
-    judged_at: int = 0  # the change time, in ns, of an independent review's report as its verdict was taken
+    judged_at: int = 0  # the change time, in ns, of a second AI review's report as its verdict was taken
     folder_ino: int = 0  # the inode of the run folder, as an agent was last given a step
     check_due: bool = False  # a merge found its PR needs a second check, which its start didn't show
     check_tried: str = ""  # the commit its last second check started on, so each gets one
     offered: bool = False  # its clean verdict was put to you as a merge offer
-    found_late: bool = False  # an independent review whose findings are on a card, as its PR merged before anything could act on them
+    found_late: bool = False  # a second AI review whose findings are on a card, as its PR merged before anything could act on them
     handed: bool = False  # its blocking finding went to a reply run
     own_rework: str = ""  # why a reply run built its rework with no yes, which `explain` says
     review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
@@ -192,7 +193,7 @@ class Run:
     budget_told: bool = False  # you've had this allowance's 80% notice
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
-    signed: str = ""  # the sign-off last commented on the ticket, so it isn't commented twice
+    signed: str = ""  # the sign-off last commented on the work item, so it isn't commented twice
     github_until: float = 0.0  # set while a step waits for GitHub's hourly limit: features/github_limit.md
     unlinked: str = ""  # a part of a split whose issue exists and whose links aren't made yet
     head_owed: str = ""  # the PR's head at a retry the limit held, until it's carried out
@@ -237,8 +238,8 @@ class Run:
     replan: bool = False  # restarted or rethought, and its tasks step has yet to end
     waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
     held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
-    files_passed: list[str] = field(default_factory=list)  # the runs a `pass` let this plan go ahead of
-    waived: list[str] = field(default_factory=list)  # the runs a `pass` let this one go ahead of
+    files_passed: list[str] = field(default_factory=list)  # the runs a `override` let this plan go ahead of
+    waived: list[str] = field(default_factory=list)  # the runs a `override` let this one go ahead of
     underway: int = -1  # the step that has started, which a priority run never stops
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
@@ -258,7 +259,9 @@ class Run:
     hidden_rewriting: list[str] = field(default_factory=list)  # those the writer has yet to hand back
     hidden_owed: bool = False  # the proof that sent them back had other faults too, which still go to the builder
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, stands: str) -> None:
+        if stands:
+            self._stand(stands)
         self.fill_outcome()
         self.settle_code()
 
@@ -272,10 +275,10 @@ class Run:
         """The outcome and its text, worked out from the older fields. Both are empty for a run that hasn't ended."""
         if self.landed == "dropped":
             return "dropped", self.reason or "No reason was given."
-        if self.status == "done" and (self.replied or self.posted and self.posted == self.reviewed):  # it stays so once the PR lands
+        if self.stands == "finished" and (self.replied or self.posted and self.posted == self.reviewed):  # it stays so once the PR lands
             return "reviewed", "Its replies went out." if self.replied else "Its review went out."
         if self.preparing and self.landed:
-            return "analysed", f"The talk ended, with its ticket {self.landed}."
+            return "analysed", f"The talk ended, with its work item {self.landed}."
         if self.landed == "merged" and self.deployed == "prod":
             return "released", "Its PR merged and reached prod."
         return ENDINGS.get(self.landed, ("", "")) if self.landed != "done" or self.analysing else ("", "")
@@ -283,7 +286,7 @@ class Run:
     def conclude(self, landed: str = "", text: str = "") -> dict[str, str]:
         """The one way a run ends. Without `landed`, it ends only if what went out ended it. The first outcome stands. Returns what the event that ends the run carries."""
         if landed:
-            self.status, self.landed = "done", landed
+            self.stands, self.landed = "finished", landed
         if self.outcome:
             return {}
         self.outcome, said = self._ending()
@@ -295,13 +298,28 @@ class Run:
     def settle_code(self) -> None:
         """As it loads and as it's saved, a stopped run has a code from the list, and one that goes on with no hold has none."""
         code = self.reason_code if listed(self.reason_code) else ""
-        if self.status in ("parked", "waiting"):
+        if self.stands in ("stop", "wait"):
             code = code or UNKNOWN
-        elif not (self.held if self.status == "running" else self.hold_reason) and not self.on_hold:
+        elif not (self.held if self.stands == "working" else self.hold_reason) and not self.on_hold:
             code = ""
         self.reason_code = code
         if code != ON_HOLD:
             self.code_before_hold = ""
+        if self.state != "finished":
+            self.state = "held" if self.is_held else "working"
+
+    def _stands(self) -> str:
+        """`stop` or `wait` where the run is stopped, `finished`, or else `working`. A run held by a limit or a talk is `working` here, and `is_held` tells it apart."""
+        return self.held_as or ("finished" if self.state == "finished" else "working")
+
+    def _stand(self, word: str) -> None:
+        self.held_as = word if word in STOPS else ""
+        self.state = "held" if self.held_as else word
+
+    @property
+    def is_held(self) -> bool:
+        """Whether anything keeps it from moving: a stop, a limit, a wait on shared files or your turn in a talk."""
+        return self.state != "finished" and bool(self.held_as or self.reason_code or self.your_turn)
 
     def stopped_by(self, code: str) -> None:
         """The code of a new stop. Under `workshop hold` it's kept for when the hold ends."""
@@ -314,7 +332,7 @@ class Run:
         """The one way a limit or a plan clash holds a run that goes on by itself. Empty ends the hold."""
         if held:
             self.reason_code = checked(code)
-        elif self.status == "running":  # a stop's own code outlasts the end of a wait
+        elif self.stands == "working":  # a stop's own code outlasts the end of a wait
             self.reason_code = ""
         self.held = held
 
@@ -333,7 +351,7 @@ class Run:
         if self.deployed == "prod" and self.landed == "merged":
             return "in prod"
         finished = "replied" if self.replied else "drafted" if self.with_you else "done" if self.replying else "posted" if self.on_a_pr else "in review"
-        return self.landed or self.deployed or (finished if self.status == "done" else "your turn" if self.your_turn else NAMES[self.status])
+        return self.landed or self.deployed or (finished if self.stands == "finished" else "held" if self.is_held else "working")
 
     @property
     def on_a_pr(self) -> bool:
@@ -342,8 +360,8 @@ class Run:
 
     @property
     def with_you(self) -> bool:
-        """Done, and waiting in hunk: a review or reply until you send it, a delivery until your self-review lets it go."""
-        if self.status != "done" or self.landed:
+        """Done, and waiting in hunk: a review or reply until you send it, a delivery until your review lets it go."""
+        if self.stands != "finished" or self.landed:
             return False
         if self.on_a_pr:
             return not self.replied and not (self.posted and self.posted == self.reviewed) and not self._nothing_to_send()
@@ -352,7 +370,7 @@ class Run:
     @property
     def owes_replies(self) -> bool:
         """A reply still being made, or waiting on your go."""
-        return self.replying and not self.replied and (self.status != "done" or self.with_you)
+        return self.replying and not self.replied and (self.stands != "finished" or self.with_you)
 
     def _nothing_to_send(self) -> bool:
         """Whether a finished reply run has nothing for your go to settle."""
@@ -373,17 +391,17 @@ class Run:
 
     @property
     def ends_on_merge(self) -> bool:
-        """An independent review that is still live, which a merge of its PR ends."""
-        return self.independent and not self.check_of and self.status != "done" and not self.found_late
+        """A second AI review that is still live, which a merge of its PR ends."""
+        return self.independent and not self.check_of and self.stands != "finished" and not self.found_late
 
     @property
     def analysing(self) -> bool:
-        """A ticket labelled analysis, which ends in a report on the ticket, not a PR."""
+        """A work item labelled analysis, which ends in a report on the work item, not a PR."""
         return self.pipeline.get("name") == "analysis"
 
     @property
-    def ticket(self) -> str:
-        """The key of the ticket the run is about. A planning run holds it behind `prep-`, which a ticket's own key can start with too."""
+    def work_item(self) -> str:
+        """The key of the work item the run is about. A planning run holds it behind `prep-`, which a work item's own key can start with too."""
         return self.key.removeprefix("prep-") if self.preparing else self.key
 
     @property
@@ -393,7 +411,7 @@ class Run:
 
     @property
     def operating(self) -> bool:
-        """Past the merge, or looking after what's live. What comes of it starts as new tickets."""
+        """Past the merge, or looking after what's live. What comes of it starts as new work items."""
         return bool(self.sweeping or self.deployed or self.merged_by or self.landed == "merged")
 
     @property
@@ -404,12 +422,12 @@ class Run:
     @property
     def on_hold(self) -> bool:
         """Whether a file hold has this run waiting at this moment."""
-        return bool(self.status == "running" and self.waits_on and self.wake_at)
+        return bool(self.stands == "working" and self.waits_on and self.wake_at)
 
     @property
     def takes_word(self) -> bool:
-        """Whether a comment on the ticket can still act on it: stopped, in a timed wait, or with a queued answer."""
-        return self.status in ("parked", "waiting") or self.status == "running" and bool(self.wake_at or self.queued_at)
+        """Whether a comment on the work item can still act on it: stopped, in a timed wait, or with a queued answer."""
+        return self.stands in ("stop", "wait") or self.stands == "working" and bool(self.wake_at or self.queued_at)
 
     def end_hold(self) -> None:
         self.waits_on, self.held_since = "", 0.0
@@ -481,7 +499,9 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "outcome", "outcome_text", "your_turn")
+Run.stands = property(Run._stands, Run._stand)  # here, or the dataclass takes the property for the default
+
+RUN_FIELDS = ("repo", "key", "label", "state", "held_as", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "outcome", "outcome_text", "your_turn")
 
 
 def run_fields(run: Run) -> dict[str, Any]:
@@ -494,8 +514,10 @@ class UnknownFormat(ToolError):
 
 
 def check_format(saved: Any, path: Path) -> None:
-    found = saved.get("format", 1) if isinstance(saved, dict) else 1
-    if type(found) is not int or not 1 <= found <= FORMAT:
+    found = saved.get("format", 1 if "key" in saved else FORMAT) if isinstance(saved, dict) else FORMAT  # any other file is of the wrong shape, not old
+    if type(found) is int and 0 < found < FORMAT:
+        raise UnknownFormat(f"{path} has the old run format {found}. `scripts/move_state.py --apply` in the workshop checkout moves it. First read docs/reference/run-files.md.")
+    if type(found) is not int or found != FORMAT:
         raise UnknownFormat(f"{path} has run format {found!r}, which this workshop doesn't know. Run `workshop update`.")
 
 
@@ -607,7 +629,7 @@ class Store:
         return path
 
     def parts(self, repo: str, key: str) -> list[str]:
-        """The tickets split off from this one at its sign-off, from the log, as agents can write the run's folder."""
+        """The work items split off from this one at its sign-off, from the log, as agents can write the run's folder."""
         logged = [e for e in self.history() if e["type"] in ("part_filed", "split") and e["repo"] == repo and e["key"] == f"prep-{key}"]
         return list(dict.fromkeys(part for e in logged for part in (e["parts"] if e["type"] == "split" else [e["part"]])))
 
@@ -677,7 +699,7 @@ class Store:
             fields |= run.arms.get(fields["step"], {})
             if run.on_conflict(fields["step"]):  # logged, as `_drop_clash_fix` takes the step out of the run
                 fields["conflict"] = True
-        elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
+        elif kind in ("stop", "wait") and run.current and run.current["id"] in run.arms:
             fields["step"] = run.current["id"]  # so a stop counts against its arm
         self._log(run.worktree or run.tidied_from, run.repo, run.key, kind, fields)
 
@@ -693,7 +715,7 @@ class Store:
         """A yes, no or pass, for the decision log alone. It goes in before the answer acts, and raises where it can't: features/audit.md."""
         from .features import audit  # here, as it imports this file
 
-        audit.append(self.root, {"at": now(), "type": kind, "repo": repo, "key": key, **self._hidden(worktree, fields)})
+        audit.append(self.root, {"at": now(), **logged_as(kind), "repo": repo, "key": key, **self._hidden(worktree, fields)})
 
     def _hidden(self, worktree: str, fields: dict[str, Any]) -> dict[str, Any]:
         from .features.hide_tokens import clean  # here, as in `scrubbed`
@@ -704,15 +726,15 @@ class Store:
         from .features import audit  # here, as it imports this file
 
         fields = self._hidden(worktree, fields)
-        check(kind, fields)  # before the file is opened, so a refused event writes nothing
-        line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
+        check((made := logged_as(kind))["type"], made | fields)  # before the file is opened, so a refused event writes nothing
+        line = {"at": now(), **made, "repo": repo, "key": key, **fields}
         if entry := audit.entry_of(line):
             audit.append(self.root, entry)
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
 
     def sized(self, repo: str, key: str) -> str:
-        """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
+        """The size chosen at prepare, from the log, as a work item's label can be changed by others."""
         return self._chosen(repo, key, "sized", "size")
 
     def rated(self, repo: str, key: str) -> str:

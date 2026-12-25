@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds one case's repo and run folder in the current directory: base/ committed, the case's patches
-# left uncommitted, any old flaw of the case's committed with base/, and run/ with the ticket, a passing QA report, any departures the builder
+# left uncommitted, any old flaw of the case's committed with base/, and run/ with the work item, a passing QA report, any departures the builder
 # listed and the checkout's ai-review prompt.
 # A later round's case commits the change the first round judged and then the builder's fix, so HEAD~1..HEAD is
 # what this round judges, and run/ gets that round's report and notes and the checkout's re-review prompt.
@@ -53,7 +53,7 @@ if [ -n "$earlier" ]; then
 fi
 
 mkdir -p run
-cp "$here/brief.md" run/brief.md
+cp "$here/work-item.md" run/work-item.md
 sed "s/@TESTS@/$tests/" "$here/qa.md" > run/qa.md
 [ -z "$departures" ] || cp "$here/$departures" run/departures.md
 if [ -z "$earlier" ]; then

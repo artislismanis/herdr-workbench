@@ -8,7 +8,7 @@ from test_engine_proof_hidden import CODE, Hidden
 class LeftCopy(Hidden):
     def test_no_other_agent_finds_the_tests_a_stopped_writer_tried(self):
         run = self.to_proof()
-        run.status, run.reason = "parked", "The proof stopped."
+        run.stands, run.reason = "stop", "The proof stopped."
         self.engine.save(run)
         self.tools.built = True
         run = self.engine.retry(run, "The design changed.", to="acceptance-tests")
@@ -18,9 +18,9 @@ class LeftCopy(Hidden):
         tried.write_text(f"def test_it():\n{CODE}\n", encoding="utf-8")
         for _ in range(3):  # asked for a verdict, then for usable tests, then the run stops
             run = self.finish_agent(run, run.step_agent, "acceptance-tests", "Half done.\n")
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.stands, "stop", run.reason)
         run = self.engine.retry(run, "The plan is wrong.", to="tasks")
-        self.assertEqual((run.current["id"], run.status), ("tasks", "running"), run.reason)
+        self.assertEqual((run.current["id"], run.stands), ("tasks", "working"), run.reason)
         refused = tried.is_relative_to(self.kept() / "hidden-tests")
         self.assertTrue(refused or not tried.exists(), f"the next agent can read the writer's copy at {tried}")
 

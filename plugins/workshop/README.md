@@ -1,6 +1,6 @@
 # Workshop
 
-Turns a ticket from GitHub, Jira or a Markdown intent into a self-reviewed draft PR. It runs as a herdr plugin, with one agent per ticket in its own worktree. Standard library Python, no daemon: each run is a state file, and `tick` or an agent event moves it on. For how to work with it day to day, see [the workflow](../../docs/reference/workflow.md).
+Turns a work item from GitHub, Jira or a Markdown intent into a self-reviewed draft PR. It runs as a herdr plugin, with one agent per work item in its own worktree. Standard library Python, no daemon: each run is a state file, and `tick` or an agent event moves it on. For how to work with it day to day, see [the workflow](../../docs/reference/workflow.md).
 
 ## Set up
 
@@ -19,7 +19,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | Page | Sections |
 |---|---|
 | [Review a PR](../../docs/how-to/review-a-pr.md) | Reviewing a PR · Answering comments on your PR · Fixing CI on your PR · Keeping a PR green |
-| [Send work back](../../docs/how-to/send-work-back.md) | Sending work back · Concluding a stopped run · A ticket that keeps failing |
+| [Send work back](../../docs/how-to/send-work-back.md) | Sending work back · Concluding a stopped run · A work item that keeps failing |
 | [Write a qa command](../../docs/how-to/write-a-qa-command.md) | Writing a qa command |
 | [Change a pipeline](../../docs/how-to/change-a-pipeline.md) | Your own pipelines and step files · Changing a pipeline · Changing how a step works |
 | [Deploy](../../docs/how-to/deploy.md) | Deploy |
@@ -27,13 +27,13 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Run on a schedule](../../docs/how-to/run-on-a-schedule.md) | Running it on a schedule · Maintain |
 | [Connect chat](../../docs/how-to/connect-chat.md) | Chat |
 | [Commands](../../docs/reference/commands.md) | Commands · JSON output |
-| [Pipelines](../../docs/reference/pipelines.md) | Pipelines · Analysis tickets · A floor for one ticket · Tests for blocking findings |
+| [Pipelines](../../docs/reference/pipelines.md) | Pipelines · Analysis work items · A floor for one work item · Tests for blocking findings |
 | [Safety](../../docs/reference/safety.md) | Safety · What an agent is kept from · A token that can't act as you · Limits |
-| [Tickets](../../docs/reference/tickets.md) | Tickets · Several sources · Backlog · A draft instead of the talk · PRs |
+| [Tickets](../../docs/reference/tickets.md) | Work items · Several sources · Backlog · A draft instead of the talk · PRs |
 | [Board](../../docs/reference/board.md) | Board |
-| [The lead agent](../../docs/reference/lead-agent.md) | The lead agent · What it keeps, and what it proposes · Reconcile on merge · Talk to the lead |
+| [The Operator](../../docs/reference/lead-agent.md) | The Operator · What it keeps, and what it proposes · Reconcile on merge · Talk to the Principal |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
-| [The check of pre-existing findings](workshop/features/pre_existing.md) | The first rule that fits decides · The `Breaks:` line · The two runs of a test · The ticket for an old fault · Which lines `git blame` checks · Three answers: old, touched or unchecked |
+| [The check of pre-existing findings](workshop/features/pre_existing.md) | The first rule that fits decides · The `Breaks:` line · The two runs of a test · The work item for an old fault · Which lines `git blame` checks · Three answers: old, touched or unchecked |
 | [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
 | [When two plans clash](workshop/features/plan_clash.md) | The plans it compares · Who picks the rule · A new pair of rules is a new clash · What counts as high · The log |
 | [Overlap log](workshop/features/overlap_log.md) | What counts as shared · Figures in `workshop stats` · What it misses |
@@ -41,11 +41,11 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
 | [Rework that starts with no yes](workshop/features/own_rework.md) | Stops that need your yes · The rounds · Your pick on the card |
-| [A pick at a gate](workshop/features/gate_pick.md) | The line on the card · The build starts, or the plan goes back · Your pick goes to the next agents · A ticket that is being planned · Gates that take no pick as a yes |
-| [A page the Lead publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
+| [A pick at a gate](workshop/features/gate_pick.md) | The line on the card · The build starts, or the plan goes back · Your pick goes to the next agents · A work item that is being planned · Gates that take no pick as a yes |
+| [A page the Principal publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
 | [Diff rules](workshop/features/diff_rules.md) | Add a rule · Gate and refuse · What counts |
 | [The decision log](workshop/features/audit.md) | What gets an entry · Who gave the answer · `workshop audit verify` |
-| [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
+| [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged work item |
 | [Pairs of hand-copied values](workshop/features/pairs.md) | `workshop pairs` and its map, `.workshop/pairs.toml` or `pairs.toml` in your config folder |
 | [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
 | [The `Shipped` tab](workshop/features/shipped.md) | What gets a line · Fields on a line · The digest |

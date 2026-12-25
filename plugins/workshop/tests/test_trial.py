@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import events, profiles, scoring, share  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.doctor import models, trials  # noqa: E402
@@ -27,7 +28,7 @@ TRIAL = {"model": "sonnet", "share": 30}
 
 def reviewed(**settings):
     step = {"ai-review": {"model": "opus", "trial": TRIAL, **settings}}
-    return validate(expand({"steps": ["implement", "ai-review"], "step": step}, "mine"))
+    return validate(expand({"steps": ["build", "ai-review"], "step": step}, "mine"))
 
 
 def drawing(arm):
@@ -67,7 +68,7 @@ class Running(Case):
     def to_review(self, arm, **settings):
         run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(**settings), self.source)
         with drawing(arm):
-            return self.finish_agent(run, run.step_agent, "implement")
+            return self.finish_agent(run, run.step_agent, "build")
 
     def kept_model(self, run):
         self.engine._keep(run, run.current, True)
@@ -84,7 +85,7 @@ class Running(Case):
                 self.assertEqual((self.tools.models[run.step_agent], self.kept_model(run)), (model, model))
                 self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
                 self.assertEqual(self.logged("ai-review"), [{"arm": arm, "model": model, "share": 30}] * 2)
-                self.assertEqual(set(map(len, self.logged("implement"))), {0})
+                self.assertEqual(set(map(len, self.logged("build"))), {0})
 
     def test_the_arm_holds_through_a_retry_and_a_rework_round(self):
         run = self.to_review("trial")
@@ -94,7 +95,7 @@ class Running(Case):
             run = self.engine.retry(run)
             self.assertEqual(self.tools.models[run.step_agent], "sonnet")
             run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
-            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "build")
         self.assertEqual((run.current["id"], self.tools.models[run.step_agent]), ("ai-review", "sonnet"))
         self.assertEqual({row["arm"] for row in self.logged("ai-review")}, {"trial"})
 
@@ -116,7 +117,7 @@ class Running(Case):
     def test_a_trial_model_that_cant_start_gives_way_to_the_steps_own(self):
         self.failing("sonnet")
         run = self.to_review("trial")
-        self.assertEqual((run.status, self.tools.models[run.step_agent], self.kept_model(run)), ("running", "opus", "opus"))
+        self.assertEqual((run.stands, self.tools.models[run.step_agent], self.kept_model(run)), ("working", "opus", "opus"))
         self.assertTrue(run.step_agent.endswith("-ai-review-3"))
         run = self.engine.retry(self.park_gone(run))
         self.assertEqual(self.tools.models[run.step_agent], "opus")
@@ -131,7 +132,7 @@ class Running(Case):
         run = self.to_review("trial")
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.failing("sonnet")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
         rows = {row["arm"]: (row["verdicts"], row["passed"], row["failed_starts"]) for row in trial.rows(self.engine.store.history())}
         self.assertEqual(rows, {"trial": (1, 0, 1), "main": (1, 1, 0)})
@@ -147,13 +148,13 @@ class Running(Case):
         self.tools.start_agent = start
         run = self.to_review("trial")
         run = self.engine.advance(self.engine.store.load(run.repo, run.key))
-        self.assertEqual((run.status, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("running", "trial", "sonnet"))
+        self.assertEqual((run.stands, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("working", "trial", "sonnet"))
         self.assertEqual(self.failed_starts(), 0)
 
-    def test_where_the_steps_own_model_cant_start_either_the_run_parks_on_main(self):
+    def test_where_the_steps_own_model_cant_start_either_the_run_stops_on_main(self):
         self.failing("sonnet", "opus", error="agent_name_taken")
         run = self.to_review("trial")
-        self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "main"))
+        self.assertEqual((run.stands, run.arms["ai-review"]["arm"]), ("stop", "main"))
         self.assertEqual(self.figures()["trial"], ("sonnet", 0, 1))
 
     def test_a_model_refused_in_the_first_turn_goes_to_main_on_the_next_retry(self):
@@ -165,10 +166,10 @@ class Running(Case):
                 self.tools.api_failed = (self.tools.refused_model, False)  # as it ends the turn
                 self.tools.statuses[run.step_agent] = "idle"
                 run = self.engine.advance(run)
-                self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
+                self.assertEqual((run.stands, run.arms["ai-review"]["arm"]), ("stop", "trial"))
                 self.tools.refused_model = ""
                 run = self.engine.retry(run, note)
-                self.assertEqual((run.status, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("running", "main", "opus"))
+                self.assertEqual((run.stands, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("working", "main", "opus"))
                 self.assertEqual(self.figures()["trial"], ("sonnet", 1, 1))
 
     def test_a_retry_to_an_earlier_step_after_a_refused_model_reviews_on_main(self):
@@ -178,8 +179,8 @@ class Running(Case):
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
         self.tools.refused_model = ""
-        run = self.engine.retry(run, to="implement")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.engine.retry(run, to="build")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.assertEqual((run.current["id"], run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("ai-review", "main", "opus"))
         self.assertEqual(self.figures()["trial"], ("sonnet", 1, 1))
 
@@ -187,7 +188,7 @@ class Running(Case):
         run = self.to_review("trial")
         (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It shows.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.finish_agent(run, run.step_agent, "ai-review")
-        self.assertEqual([e.get("step") for e in self.engine.store.history() if e["type"] == "waiting"], ["ai-review"])
+        self.assertEqual([e.get("step") for e in self.engine.store.history() if e.get("held_as") == "wait"], ["ai-review"])
 
     def silent(self, pane):
         raise Unanswered("Can't tell whether the pane holds a live agent.")
@@ -212,7 +213,7 @@ class Running(Case):
                 answering = self.tools.pane_agent_active
                 self.tools.pane_agent_active = self.silent
                 with drawing(arm):
-                    run = self.finish_agent(run, run.step_agent, "implement")
+                    run = self.finish_agent(run, run.step_agent, "build")
                 run = self.ticks(run)
                 self.assertEqual((run.arms["ai-review"]["arm"], self.failed_starts()), (arm, 0))
                 self.tools.pane_agent_active = answering
@@ -240,12 +241,12 @@ class Running(Case):
         self.to_review("trial")
         run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(), self.source, restart=True)
         with drawing("main"):
-            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "build")
         self.assertEqual(run.arms["ai-review"]["arm"], "main")
 
 
 def ev(kind, key="1", day=10, **fields):
-    return {"at": f"2026-12-{day:02d}T00:00:00Z", "type": kind, "repo": "alpha", "key": key, **fields}
+    return {"at": f"2026-12-{day:02d}T00:00:00Z", **logged_as(kind), "repo": "alpha", "key": key, **fields}
 
 
 def step(state, arm="", key="1", verdict="", name="ai-review", **more):
@@ -263,9 +264,9 @@ LOG = [
     # On the main arm: sent back once, then skipped as nothing changed.
     ev("claimed"), step("running", "main"), spent(), spent(usd=0.5, check=True), step("done", "main", verdict="CHANGES_NEEDED"),
     step("running", "main"), spent(), step("done", "main", verdict="PASS"), ev("review_skipped", step="ai-review"), step("done", "main", verdict="PASS"),
-    # Restarted onto the trial arm, where it asks, parks and then passes.
-    ev("claimed"), step("running", "trial"), spent(usd=0.25), ev("waiting", step="ai-review", reason="ai-review asks: which?"), ev("waiting", step="ai-review", reason="It needs your approval."),
-    ev("parked", step="ai-review", reason="ai-review still says CHANGES_NEEDED after 2 rounds."), spent(usd=None), step("done", "trial", verdict="PASS"),
+    # Restarted onto the trial arm, where it asks, stops and then passes.
+    ev("claimed"), step("running", "trial"), spent(usd=0.25), ev("wait", step="ai-review", reason="ai-review asks: which?"), ev("wait", step="ai-review", reason="It needs your approval."),
+    ev("stop", step="ai-review", reason="ai-review still says CHANGES_NEEDED after 2 rounds."), spent(usd=None), step("done", "trial", verdict="PASS"),
 ]
 
 
@@ -278,13 +279,13 @@ class Figures(unittest.TestCase):
         ])
 
     def test_a_stop_that_names_no_step_counts_where_the_run_was(self):
-        asks = ev("waiting", reason="ai-review asks: which?")
-        capped = [step("done", "trial", verdict="CHANGES_NEEDED"), ev("parked", reason="ai-review still says CHANGES_NEEDED after 2 rounds.")]
-        log = [ev("claimed"), step("running", "trial"), asks, ev("parked", reason="Agent gone."), *capped]
+        asks = ev("wait", reason="ai-review asks: which?")
+        capped = [step("done", "trial", verdict="CHANGES_NEEDED"), ev("stop", reason="ai-review still says CHANGES_NEEDED after 2 rounds.")]
+        log = [ev("claimed"), step("running", "trial"), asks, ev("stop", reason="Agent gone."), *capped]
         self.assertEqual([row["stops"] for row in trial.rows(log)], [3])
         self.assertEqual([row["stops"] for row in trial.rows(log, "2026-12-01")], [3])
-        later = ev("parked", reason="The push was refused.")
-        for ended in ([step("done", "trial", verdict="PASS")], [step("done", "trial")], [*capped[:1], ev("sent_back", step="implement", by="ai-review")]):
+        later = ev("stop", reason="The push was refused.")
+        for ended in ([step("done", "trial", verdict="PASS")], [step("done", "trial")], [*capped[:1], ev("sent_to", step="build", sender="ai-review", verdict="CHANGES_NEEDED")]):
             with self.subTest(ended=ended):
                 self.assertEqual([row["stops"] for row in trial.rows([ev("claimed"), step("running", "trial"), *ended, later])], [0])
 
@@ -297,11 +298,11 @@ class Figures(unittest.TestCase):
     def test_a_wait_at_a_gate_is_no_stop(self):
         for reason in ("tasks needs your approval.", "The report needs your go: /x/report.md\nTicket: https://example.com/1"):
             with self.subTest(reason=reason):
-                log = [ev("claimed"), step("running", "trial"), ev("waiting", reason=reason)]
+                log = [ev("claimed"), step("running", "trial"), ev("wait", reason=reason)]
                 self.assertEqual([row["stops"] for row in trial.rows(log)], [0])
 
     def test_a_question_counts_however_it_is_worded(self):
-        log = [ev("claimed"), step("running", "trial"), ev("waiting", reason="Which file?"), ev("waiting", reason="It has spent $9 of its $8 budget.")]
+        log = [ev("claimed"), step("running", "trial"), ev("wait", reason="Which file?"), ev("wait", reason="It has spent $9 of its $8 budget.")]
         self.assertEqual([row["stops"] for row in trial.rows(log)], [1])
         self.assertEqual([row["stops"] for row in share.build(log, "", "2026-12-22", None, None)["arms"]], [1])
 

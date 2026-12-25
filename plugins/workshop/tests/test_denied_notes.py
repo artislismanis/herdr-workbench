@@ -15,7 +15,7 @@ class Notes(Case):
         command = f"curl -u admin:{value} https://internal.example/x"
         run = self.start()
         self.tools.denied_text = {"a": command}
-        run.status = "parked"
+        run.stands = "stop"
         note = {"file": "a.py", "line": 2, "note": f"I could not run `{command}`."}
         for name in ("notes.json", "security-notes.json"):
             (self.engine.store.files(run) / name).write_text(json.dumps([note]), encoding="utf-8")

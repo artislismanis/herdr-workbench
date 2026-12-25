@@ -40,9 +40,9 @@ class SoftLimit(Case):
         self.assertEqual(self.sent(), [])
         run = self.after(run, 1)
         (text,) = self.sent()
-        for part in ("Finish what the ticket needs", "Name what is left in your report", "end your turn", "verdict line included", "tasks.md"):
+        for part in ("Finish what the work item needs", "Name what is left in your report", "end your turn", "verdict line included", "tasks.md"):
             self.assertIn(part, text)
-        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+        self.assertEqual((run.stands, self.tools.nudges), ("working", []))
         self.assertEqual([(e["step"], e["minutes"]) for e in self.events(run)], [("tasks", 30)])
 
     def test_its_step_and_minutes_go_to_the_telemetry_store(self):
@@ -115,7 +115,7 @@ class SoftLimit(Case):
     def test_the_hard_limit_still_stops_the_step(self):
         run = self.after(self.begin(), 30)
         run = self.after(run, 16)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("ran past its time limit", run.reason)
 
     def test_a_usage_limit_wait_does_not_count(self):
@@ -153,7 +153,7 @@ class SoftLimit(Case):
         run = self.begin()
         self.tools.prompt_fails = "herdr agent failed"
         run = self.after(run, 30)
-        self.assertEqual((run.status, self.events(run)), ("running", []))
+        self.assertEqual((run.stands, self.events(run)), ("working", []))
         self.assertIn("soft limit message: herdr agent failed", [e.get("reason") for e in self.engine.store.events(run)])
         self.tools.prompt_fails = ""
         self.after(run, 1)
@@ -182,12 +182,12 @@ class Setting(unittest.TestCase):
         return validate(expand({"steps": [step], "step": {step: table}}, "p"))
 
     def test_an_agent_step_takes_it(self):
-        self.assertEqual(self.check("implement", {"soft_minutes": 5})["steps"][0]["soft_minutes"], 5)
+        self.assertEqual(self.check("build", {"soft_minutes": 5})["steps"][0]["soft_minutes"], 5)
 
     def test_a_bad_value_is_refused(self):
         for value in (0, -1, 1.5, "30", True):
             with self.subTest(value), self.assertRaisesRegex(PipelineError, "soft_minutes must be 1 or more"):
-                self.check("implement", {"soft_minutes": value})
+                self.check("build", {"soft_minutes": value})
 
     def test_a_step_with_no_agent_refuses_it(self):
         for step in ("qa", "ci", "proof"):

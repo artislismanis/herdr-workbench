@@ -8,7 +8,7 @@ from unittest import mock
 
 from test_protected_edit import SETTINGS, Edits, added, diff, edit
 from workshop.sources import Comment
-from workshop.tick import check_tickets
+from workshop.tick import check_work_items
 
 
 class StuckFiles(Edits):
@@ -38,7 +38,7 @@ class StuckFiles(Edits):
         (self.work / ".claude").symlink_to(outside)
         self.source.said = [Comment(self.now_run().blocked_at + 1, True, "me", "No thanks")]
         for _ in range(3):
-            check_tickets(self.engine)
+            check_work_items(self.engine)
         self.assertLessEqual(len(self.events("guided")), 1)
 
     def test_a_file_that_became_a_folder_goes_back(self):

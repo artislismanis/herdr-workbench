@@ -15,7 +15,7 @@ AFTER = {"a.py": "def one():\n    return 3\n", "b.py": "x = 1\n"}
 
 
 class StaleParts(Case):
-    """A restarted run that has not left implement counts by its own plan alone."""
+    """A restarted run that has not left build counts by its own plan alone."""
 
     def begin(self, key, *steps, restart=False):
         return self.engine.start("repo", key, self.root, "main", expand({"steps": list(steps)}, "gated"), self.source, restart=restart)
@@ -27,15 +27,15 @@ class StaleParts(Case):
 
     def test_the_parts_of_a_dropped_run_hold_nothing_after_a_restart(self):
         self.engine.overlap_waits_for = lambda run: "merge"
-        first = self.planned(self.begin("DE-1", "tasks", "implement", "qa"), "a.py")
+        first = self.planned(self.begin("DE-1", "tasks", "build", "qa"), "a.py")
         work = Path(self.root) / "old"
         repo(work, BEFORE, AFTER)
-        first.worktree, first.ran = str(work), ["tasks", "implement"]
+        first.worktree, first.ran = str(work), ["tasks", "build"]
         self.engine.store.save(first)
         self.assertEqual(built_parts(self.engine.store, self.tools, first), ["a.py#one"])
         self.engine.drop(self.park_gone(first))
-        self.planned(self.begin("DE-1", "tasks", "implement", "qa", restart=True), "b.py")
-        other = self.planned(self.begin("DE-2", "tasks", "implement"), "a.py#one")
+        self.planned(self.begin("DE-1", "tasks", "build", "qa", restart=True), "b.py")
+        other = self.planned(self.begin("DE-2", "tasks", "build"), "a.py#one")
         self.assertEqual(other.waits_on, "")
 
 

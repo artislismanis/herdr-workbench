@@ -12,7 +12,7 @@ class LeftAskedTwice(Numbered):
     extra = LANDS
 
     def test_a_pr_with_work_of_its_own_is_asked_about_once(self):
-        self.add("926", status="done", pr=url(926), quiet=0.1, opened=True)
+        self.add("926", stands="finished", pr=url(926), quiet=0.1, opened=True)
         self.store.write(LANDING, {url(926): {"head": "", "ready": "head926"}})
         self.store.write(VERDICTS, {"at": self.now - 60, "prs": {url(926): {"kind": "leave", "why": "a reason"}}})
         for state, checks, kind in (("changes requested", "SUCCESS", "respond"), ("checks failing", "FAILURE", "fix")):

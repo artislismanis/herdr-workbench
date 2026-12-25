@@ -13,7 +13,7 @@ from workshop.board import Board  # noqa: E402
 from workshop.pipeline import expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
+from workshop.sources import WorkItem  # noqa: E402
 from test_engine_proof import REVIEW, TEST, built, left_as_it_is  # noqa: E402
 
 TASKS = "# Plan\n\n## Done when\n\n- A locked account is refused.\n- It stays locked.\n- The message reads well.\n\nBug: no\nVERDICT: READY\n"
@@ -23,11 +23,11 @@ ENTRIES = [
     {"line": 2, "files": ["tests/test_stays.py"], "test": "tests/test_stays.py::test_stays"},
     {"line": 3, "reason": "Only a person can judge wording."},
 ]
-STEPS = ["tasks", "acceptance-tests", "implement", "proof", "ai-review"]
+STEPS = ["tasks", "acceptance-tests", "build", "proof", "ai-review"]
 
 
 class Hidden(Case):
-    def to_implement(self, steps=STEPS, commands={"test": 'pytest "$TEST"'}, entries=ENTRIES, bug="no", **kwargs):
+    def to_build(self, steps=STEPS, commands={"test": 'pytest "$TEST"'}, entries=ENTRIES, bug="no", **kwargs):
         pipeline = validate(expand({"steps": [s for s in steps]}, "x"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=commands, **kwargs)
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", TASKS.replace("Bug: no", f"Bug: {bug}"))
@@ -44,10 +44,10 @@ class Hidden(Case):
         (folder / "manifest.json").write_text(json.dumps({"lines": entries}), encoding="utf-8")
 
     def build(self, run, report=None):
-        return self.finish_agent(run, run.step_agent or run.agent, "implement", built() if report is None else report)
+        return self.finish_agent(run, run.step_agent or run.agent, "build", built() if report is None else report)
 
     def to_proof(self, **kwargs):
-        return self.build(self.to_implement(**kwargs))
+        return self.build(self.to_build(**kwargs))
 
     def ran(self, run, side, code, output="ran"):
         log, finished = (hidden.command_file(self.kept(), f"proof-{side}", suffix) for suffix in ("log", "exit"))
@@ -69,14 +69,14 @@ class Proved(Hidden):
     writes_notes = True
 
     def test_a_missed_done_line_fails_the_build_that_passes_without_the_step(self):
-        run = self.build(self.to_implement([s for s in STEPS if s != "acceptance-tests"]))
+        run = self.build(self.to_build([s for s in STEPS if s != "acceptance-tests"]))
         self.assertEqual((run.current["id"], self.tools.commands), ("ai-review", []))
         self.assertIn("VERDICT: PASS", self.file("proof.md"))
         self.setUp()
         run = self.to_proof()
         run = self.ran(run, "hidden-0", 1, f">{CODE}\nE   AssertionError")
         run = self.ran(run, "hidden-1", "timeout")
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.stands), ("build", "working"))
         self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
         proof = self.file("proof.md")
         self.assertIn("Done line 1, 'A locked account is refused.': its hidden test fails, with exit code 1.", proof)
@@ -120,14 +120,14 @@ class Proved(Hidden):
         self.assertEqual(run.phase, "proof-hidden-0")
         self.assertIn(CODE, self.copy().read_text(encoding="utf-8"))
 
-    def test_a_committed_file_that_differs_is_never_written_over_and_proof_parks(self):
-        run = self.to_implement()
+    def test_a_committed_file_that_differs_is_never_written_over_and_proof_stops(self):
+        run = self.to_build()
         fixed = "def test_it():\n    pass  # the agent's fix\n"
         self.copy().parent.mkdir(parents=True)
         self.copy().write_text(fixed, encoding="utf-8")
         self.tools.held = {"tests/test_lock.py": fixed}
         run = self.build(run)
-        self.assertEqual((run.status, run.current["id"], self.tools.commands, run.hidden_laid), ("parked", "proof", [], []))
+        self.assertEqual((run.stands, run.current["id"], self.tools.commands, run.hidden_laid), ("stop", "proof", [], []))
         self.assertIn("committed files differ from them: tests/test_lock.py.", self.file("hidden-tests/stop-reason.md"))
         self.assertNotIn(CODE.strip(), run.reason)
         self.assertEqual(self.copy().read_text(encoding="utf-8"), fixed)
@@ -135,61 +135,61 @@ class Proved(Hidden):
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
         self.assertEqual(self.copy().read_text(encoding="utf-8"), fixed)
 
-    def test_a_copy_the_agent_edited_since_proof_laid_it_is_left_and_proof_parks(self):
+    def test_a_copy_the_agent_edited_since_proof_laid_it_is_left_and_proof_stops(self):
         run = self.to_proof()
         edited = "def test_it():\n    pass  # the agent's fix\n"
         self.copy().write_text(edited, encoding="utf-8")
         run.phase = ""
         self.engine.save(run)
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.current["id"], run.hidden_laid), ("parked", "proof", []))
+        self.assertEqual((run.stands, run.current["id"], run.hidden_laid), ("stop", "proof", []))
         self.assertIn("edited since proof laid its copies: tests/test_lock.py.", self.file("hidden-tests/stop-reason.md"))
         self.assertNotIn(CODE.strip(), run.reason)
         self.assertEqual(self.copy().read_text(encoding="utf-8"), edited)
         self.assertFalse(self.copy("test_stays.py").exists())
 
     def test_a_committed_file_that_matches_the_hidden_copy_is_run_and_stays_as_committed(self):
-        run = self.to_implement()
+        run = self.to_build()
         same = f"def test_it():\n{CODE}\n"
         self.copy().parent.mkdir(parents=True)
         self.copy().write_text(same, encoding="utf-8")
         self.tools.held = {"tests/test_lock.py": same}
         run = self.build(run)
-        self.assertEqual((run.status, run.phase), ("running", "proof-hidden-0"))
+        self.assertEqual((run.stands, run.phase), ("working", "proof-hidden-0"))
         run = self.both(run)
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual(self.copy().read_text(encoding="utf-8"), same)
         self.assertFalse(self.copy("test_stays.py").exists())
 
-    def test_a_proof_that_parks_after_laying_takes_its_copies_out(self):
+    def test_a_proof_that_stops_after_laying_takes_its_copies_out(self):
         run = self.to_proof()
         self.tools.dead.add(run.command_pid)
         run = self.ran(run, "hidden-0", "")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertEqual((self.copy().exists(), run.hidden_laid), (False, []))
 
     def test_a_restart_of_the_run_still_knows_its_own_copies(self):
         self.both(self.to_proof(), 1)
-        run = self.build(self.to_implement(restart=True))
-        self.assertEqual((run.status, run.phase), ("running", "proof-hidden-0"))
+        run = self.build(self.to_build(restart=True))
+        self.assertEqual((run.stands, run.phase), ("working", "proof-hidden-0"))
 
     def test_a_file_proof_didnt_put_there_is_never_written_over(self):
-        run = self.to_implement()
+        run = self.to_build()
         self.copy("test_stays.py").parent.mkdir(parents=True)
         self.copy("test_stays.py").write_text("the builder's", encoding="utf-8")
         run = self.build(run)
-        self.assertEqual((run.status, run.current["id"], self.tools.commands), ("parked", "proof", []))
+        self.assertEqual((run.stands, run.current["id"], self.tools.commands), ("stop", "proof", []))
         self.assertIn("tests/test_stays.py. Nothing was overwritten.", self.file("hidden-tests/stop-reason.md"))
         self.assertEqual(self.copy("test_stays.py").read_text(encoding="utf-8"), "the builder's")
         self.assertFalse(self.copy().exists())
         self.copy("test_stays.py").unlink()
         self.assertEqual(self.engine.retry(run).phase, "proof-hidden-0")
 
-    def test_a_file_where_a_folder_goes_parks(self):
-        run = self.to_implement()
+    def test_a_file_where_a_folder_goes_stops(self):
+        run = self.to_build()
         (self.tools.work / "tests").write_text("a file", encoding="utf-8")
         run = self.build(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("put there: tests.", run.reason)
 
     def test_the_tests_are_pinned_and_a_reload_carries_on(self):
@@ -201,35 +201,35 @@ class Proved(Hidden):
         self.assertIn("Done line 1", self.file("proof.md"))
         self.assertEqual(len(self.tools.commands), 2)
 
-    def test_a_parked_proof_passed_by_hand_leaves_no_copies(self):
+    def test_a_held_proof_passed_by_hand_leaves_no_copies(self):
         run = self.both(self.to_proof(), 1)
         for _ in range(2):
             run = self.both(self.build(run), 1)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
         self.assertFalse(self.copy().exists())
 
     def test_a_proof_passed_before_they_ran_says_so(self):
-        run = self.to_implement()
+        run = self.to_build()
         for _ in range(3):
             run = left_as_it_is(self, self.build(run, "Done."))
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "proof"))
         run = self.engine.accept(run)
         self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
         self.assertIn("didn't run, as the proof stopped before them.", self.file("ai-review.md"))
 
     def test_a_bug_runs_base_head_then_the_hidden_tests(self):
-        run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
+        run = self.build(self.to_build(bug="yes"), built(regression=TEST))
         self.assertEqual(run.phase, "proof-base")
         run = self.ran(run, "base", 1)
         run = self.ran(run, "head", 0)
-        self.assertEqual((run.phase, run.status), ("proof-hidden-0", "running"))
+        self.assertEqual((run.phase, run.stands), ("proof-hidden-0", "working"))
         run = self.both(run)
         self.assertEqual((run.current["id"], len(self.tools.commands)), ("ai-review", 4))
         self.assertIn("red at the base, green with the change.", self.file("proof.md"))
 
     def test_a_bugs_report_carries_its_own_result_and_the_hidden_one(self):
-        run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
+        run = self.build(self.to_build(bug="yes"), built(regression=TEST))
         self.both(self.ran(self.ran(run, "base", 0), "head", 0), 0, 2)
         proof = self.file("proof.md")
         self.assertIn("The test passes at the base", proof)
@@ -245,7 +245,7 @@ class Proved(Hidden):
         self.assertFalse(self.copy().exists())
 
     def test_without_a_usable_manifest_they_are_unverified_not_failed(self):
-        run = self.to_implement()
+        run = self.to_build()
         (self.kept() / "hidden-tests" / "manifest.json").unlink()
         self.assert_unverified(self.build(run), "their manifest is missing or unusable.")
 
@@ -255,10 +255,10 @@ class PassedByHand(Hidden):
 
     def stopped_red(self, bug="no", note="The test is stale."):
         """Stopped at proof's cap with line 1's test red, then passed."""
-        run = self.round(self.to_implement(bug=bug))
+        run = self.round(self.to_build(bug=bug))
         for _ in range(2):
             run = self.round(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "proof"))
         return self.engine.accept(run, note)
 
     def round(self, run, first=1, second=0):
@@ -268,9 +268,9 @@ class PassedByHand(Hidden):
         return self.both(run, first, second)
 
     def again(self, run):
-        run.status, run.reason = "parked", "The review stopped."
+        run.stands, run.reason = "stop", "The review stopped."
         self.engine.save(run)
-        return self.engine.retry(run, to="implement")
+        return self.engine.retry(run, to="build")
 
     def last_proof(self):
         return [e for e in self.engine.store.history() if e["type"] == "proof"][-1]
@@ -292,7 +292,7 @@ class PassedByHand(Hidden):
 
     def test_a_line_not_passed_still_sends_the_run_back(self):
         run = self.round(self.again(self.stopped_red()), second=1)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual((self.last_proof()["hidden_failed"], self.last_proof()["passed_failed"]), (1, 1))
 
     def test_a_new_done_line_that_fails_sends_the_run_back(self):
@@ -300,13 +300,13 @@ class PassedByHand(Hidden):
         (self.kept() / "tasks.md").write_text(TASKS.replace("- It stays", "- A new rule.\n- It stays"), encoding="utf-8")
         self.write_tests([ENTRIES[0], {**ENTRIES[1], "line": 2}, {"line": 3, "reason": "No test."}, {"line": 4, "reason": "No test."}])
         run = self.round(self.again(run), second=1)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertIn("Done line 2, 'A new rule.': its hidden test fails", self.file("proof.md"))
 
     def test_sending_the_tests_back_keeps_passed_lines_and_a_restart_drops_them(self):
         run = self.stopped_red()
         before = run.passed_lines
-        run.status, run.reason = "parked", "The review stopped."
+        run.stands, run.reason = "stop", "The review stopped."
         self.engine.save(run)
         run = self.engine.retry(run, to="acceptance-tests")
         self.assertEqual(run.passed_lines, before)
@@ -325,7 +325,7 @@ class PassedByHand(Hidden):
                 self.setUp()
                 run = self.stopped_red()
                 rewrite()
-                self.assertEqual(self.round(self.again(run)).current["id"], "implement")
+                self.assertEqual(self.round(self.again(run)).current["id"], "build")
 
     def test_a_renumbered_line_stays_passed(self):
         run = self.stopped_red()
@@ -338,7 +338,7 @@ class PassedByHand(Hidden):
         self.tools.work.joinpath("made-by-the-test").write_text("x", encoding="utf-8")
         self.tools.proof_trees = ["changed"]
         run = self.ran(run, "hidden-1", 1)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("changed files, which would land in the PR", run.reason)
         self.assertIn("Done line 1, 'A locked account is refused.'", run.reason)
         self.assertNotIn("It stays locked.", run.reason)
@@ -357,21 +357,21 @@ class PassedByHand(Hidden):
         run = self.ran(self.to_proof(), "hidden-0", 1)
         with patch.object(self.tools, "proof_snapshot", side_effect=ToolError("git write-tree failed")):
             run = self.ran(run, "hidden-1", 0)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertTrue(run.reason.startswith("proof failed: git write-tree failed"), run.reason)
         self.assertIn("Done line 1, 'A locked account is refused.'", run.reason)
 
     def test_a_stop_with_no_failed_line_to_waive_names_none(self):
         self.tools.proof_trees = ["head-tree", "changed"]
         run = self.ran(self.to_proof(), "hidden-0", 1)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertNotIn("Done line", run.reason)
 
     def test_a_stop_leaves_out_a_line_passed_before(self):
         run = self.ran(self.build(self.again(self.stopped_red())), "hidden-0", 1)
         self.tools.proof_trees = ["changed"]
         run = self.ran(run, "hidden-1", 1)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertNotIn("Done line", run.reason)
 
     def test_a_second_pass_on_a_line_replaces_the_first(self):
@@ -385,7 +385,7 @@ class PassedByHand(Hidden):
         self.assertEqual(self.round(self.again(run)).current["id"], "ai-review")
 
     def test_two_lines_with_the_same_text_passed_at_once_both_stay_passed(self):
-        run = self.to_implement()
+        run = self.to_build()
         (self.kept() / "tasks.md").write_text(TASKS.replace("It stays locked.", "A locked account is refused."), encoding="utf-8")
         for _ in range(3):
             run = self.round(run, second=1)
@@ -394,16 +394,16 @@ class PassedByHand(Hidden):
         self.assertEqual(self.round(self.again(run), second=1).current["id"], "ai-review")
 
     def test_a_pass_ignores_an_earlier_rounds_failures(self):
-        run = self.round(self.to_implement())
+        run = self.round(self.to_build())
         self.copy().parent.mkdir(exist_ok=True)
         self.copy().write_text("someone else's\n", encoding="utf-8")
         run = self.build(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "proof"))
         self.assertEqual(self.engine.accept(run).passed_lines, [])
 
     def test_a_pass_at_another_step_passes_no_line(self):
-        run = self.round(self.to_implement())
-        run.status, run.reason = "parked", "The build stopped."
+        run = self.round(self.to_build())
+        run.stands, run.reason = "stop", "The build stopped."
         self.assertEqual(self.engine.accept(run).passed_lines, [])
 
     def test_explain_lists_the_passed_lines_with_the_note(self):
@@ -431,18 +431,18 @@ class PassedByHand(Hidden):
 class RetriedBack(Hidden):
     def stopped(self):
         run = self.to_proof()
-        run.status, run.reason = "parked", "The proof stopped."
+        run.stands, run.reason = "stop", "The proof stopped."
         self.engine.save(run)
         return run
 
-    def test_a_proof_stop_sent_back_writes_the_hidden_tests_again_from_the_ticket_as_it_is(self):
+    def test_a_proof_stop_sent_back_writes_the_hidden_tests_again_from_the_work_item_as_it_is(self):
         run = self.stopped()
         self.assertTrue(self.copy().exists())
         (self.kept() / "proof.md").write_text("old proof\n", encoding="utf-8")
-        self.source.get = lambda key: Ticket(key, "Title", "A rule settled later")
+        self.source.get = lambda key: WorkItem(key, "Title", "A rule settled later")
         run = self.engine.retry(run, "The rule changed", to="acceptance-tests")
-        self.assertEqual((run.current["id"], run.status), ("acceptance-tests", "running"))
-        self.assertIn("A rule settled later", self.file("brief.md"))
+        self.assertEqual((run.current["id"], run.stands), ("acceptance-tests", "working"))
+        self.assertIn("A rule settled later", self.file("work-item.md"))
         self.assertIn("The rule changed", self.file("feedback.md"))
         self.assertFalse((self.kept() / "hidden-tests" / "tree").exists())
         self.assertFalse((self.kept() / "proof.md").exists())
@@ -460,7 +460,7 @@ class RetriedBack(Hidden):
         return self.finish_agent(run, run.step_agent, "acceptance-tests", "VERDICT: READY\n")
 
     def stop(self, run):
-        run.status, run.reason = "parked", "Stopped."
+        run.stands, run.reason = "stop", "Stopped."
         self.engine.save(run)
         return run
 
@@ -483,7 +483,7 @@ class RetriedBack(Hidden):
         self.assertEqual([e["test"] for e in run.hidden_entries if "test" in e], ["tests/test_new.py::test_new"])
 
     def test_the_first_writing_gets_no_word_of_a_build_or_of_older_tests(self):
-        self.to_implement()
+        self.to_build()
         [prompt] = [text for _, text in self.tools.prompts if "hidden-tests/manifest.json" in text]
         for said in ("before-build", "earlier", "The last tests are in"):
             self.assertNotIn(said, prompt)
@@ -530,7 +530,7 @@ class RetriedBack(Hidden):
         self.finish_agent(run, run.step_agent, "acceptance-tests", f"{CODE}\nVERDICT: READY\n")
         self.assertIn("take all test code out", self.tools.prompts[-1][1])
 
-    def test_self_review_says_what_the_rewrite_did_to_each_done_lines_test(self):
+    def test_your_review_says_what_the_rewrite_did_to_each_done_lines_test(self):
         run = self.to_proof()
         self.assertNotIn("Hidden test ", self.engine.handover(run))
         run = self.rewrite(self.stop(run), [ENTRIES[0], {"line": 2, "reason": "No way."}, {"line": 3, "files": ["tests/test_new.py"], "test": "tests/test_new.py::test_new"}])
@@ -553,7 +553,7 @@ class RetriedBack(Hidden):
         run = self.stopped()
         before, seen = (self.engine.store.load(run.repo, run.key), len(self.engine.store.history()))
         for to in ("nope", "proof", "ai-review"):
-            with self.subTest(to), self.assertRaisesRegex(KeyError, "Choose from: tasks, acceptance-tests, implement"):
+            with self.subTest(to), self.assertRaisesRegex(KeyError, "Choose from: tasks, acceptance-tests, build"):
                 self.engine.retry(run, to=to)
         self.assertEqual((self.engine.store.load(run.repo, run.key), len(self.engine.store.history())), (before, seen))
         self.assertTrue(self.copy().exists())

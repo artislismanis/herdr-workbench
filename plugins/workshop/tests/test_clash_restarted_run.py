@@ -1,4 +1,4 @@
-"""No clash fix starts while a restarted run of the PR's ticket is at work: docs/how-to/review-a-pr.md, "Keeping a PR green"."""
+"""No clash fix starts while a restarted run of the PR's work item is at work: docs/how-to/review-a-pr.md, "Keeping a PR green"."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -25,7 +25,7 @@ class PrSource(FakeSource):
 
 
 class Restarted(Case):
-    def test_it_refuses_while_a_restarted_run_of_the_prs_ticket_is_at_work(self):
+    def test_it_refuses_while_a_restarted_run_of_the_prs_work_item_is_at_work(self):
         self.tools.pr = URL
         for patch in (
             mock.patch("workshop.launch.github_repo", return_value="o/r"),
@@ -35,9 +35,9 @@ class Restarted(Case):
         ):
             patch.start()
             self.addCleanup(patch.stop)
-        self.engine.store.save(Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", pr=URL, branch="workshop/DE-1", worktree=str(self.root)))
+        self.engine.store.save(Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline=to_draft(), stands="finished", pr=URL, branch="workshop/DE-1", worktree=str(self.root)))
         again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)  # `workshop start repo DE-1 --restart`
-        self.assertEqual((again.status, again.branch, again.worktree), ("running", "workshop/DE-1", str(self.root)))
+        self.assertEqual((again.stands, again.branch, again.worktree), ("working", "workshop/DE-1", str(self.root)))
         settings = self.root / "config.toml"
         settings.write_text(f'[repos.repo]\npath = "{self.root}"\n', encoding="utf-8")
         said = io.StringIO()

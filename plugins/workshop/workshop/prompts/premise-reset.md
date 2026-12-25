@@ -3,7 +3,7 @@ Two fixes have failed, and both rested on the same theory of the failure:
 1. {first}
 2. {second}
 
-Don't try a third fix yet. First show what is wrong. What failed is in {where}, and the ticket or PR is in `{run}/brief.md`.
+Don't try a third fix yet. First show what is wrong. What failed is in {where}, and the work item or PR is in `{run}/work-item.md`.
 
 Run one diagnostic: the failing check again with more output, a minimal repro or a probe. Then write `{run}/premise.md` with:
 

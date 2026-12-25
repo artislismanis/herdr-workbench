@@ -23,7 +23,7 @@ def age(engine, kind, seconds):
     log = engine.store.root / "events.jsonl"
     events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     then = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(timespec="seconds")
-    log.write_text("".join(json.dumps(e | {"at": then} if e["type"] == kind else e) + "\n" for e in events), encoding="utf-8")
+    log.write_text("".join(json.dumps(e | {"at": then} if e.get("held_as", e["type"]) == kind else e) + "\n" for e in events), encoding="utf-8")
 
 
 def look(engine, after=0):
@@ -51,12 +51,12 @@ class BackFromARestack(keeping.Case):
         run = self.engine.advance(self.engine.restack(run))
         self.engine._park(run, "The conflict needs a look.", "conflict")
         self.engine.save(run)
-        age(self.engine, "parked", 3600)
+        age(self.engine, "stop", 3600)
         self.assertEqual(look(self.engine).count("The conflict needs a look."), 1)
 
         run = self.engine.resume(run)
         run = self.finish_agent(run, run.step_agent or AGENT, "restack", "VERDICT: DONE\n")
-        self.assertEqual((run.status, run.with_you), ("done", True))
+        self.assertEqual((run.stands, run.with_you), ("finished", True))
         self.assertEqual(self.drafts(after=60), [])
 
 
@@ -72,8 +72,8 @@ class BackFromAStoppedTalk(unittest.TestCase):
 
         with mock.patch.object(self.engine, "_prepare", side_effect=Park("The pane is lost.")):
             run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
-        age(self.engine, "parked", 3600)
+        self.assertEqual(run.stands, "stop")
+        age(self.engine, "stop", 3600)
         self.assertEqual(look(self.engine).count("The pane is lost."), 1)
 
         self.now[0] = time.time()

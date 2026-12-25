@@ -76,7 +76,7 @@ class Edits(Case):
             patched.start()
             self.addCleanup(patched.stop)
         self.engine.person = True
-        steps = [{"id": name, "kind": "agent", "prompt": "implement.md"} for name in ("build", "polish")]
+        steps = [{"id": name, "kind": "agent", "prompt": "build.md"} for name in ("build", "polish")]
         self.run_ = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
         self.work = Path(self.run_.worktree)
         self.put(SETTINGS, "{}\n")
@@ -105,7 +105,7 @@ class Edits(Case):
         return self.engine.store.load("repo", "DE-1")
 
     def events(self, kind):
-        return [e for e in self.engine.store.events(self.run_) if e["type"] == kind]
+        return [e for e in self.engine.store.events(self.run_) if e.get("held_as", e["type"]) == kind]
 
     def told(self):
         return self.tools.prompts[-1][-1]
@@ -235,11 +235,11 @@ class Checks(Edits):
 class Stop(Edits):
     def test_a_good_diff_waits_for_you_and_no_tick_or_lead_answers_it(self):
         run = self.ask()
-        self.assertEqual((run.status, run.reason), ("waiting", f"build asks to change 1 protected file. Lines added: 1. Lines taken out: 1.\n- `{SETTINGS}`: the step needs it"))
+        self.assertEqual((run.stands, run.reason), ("wait", f"build asks to change 1 protected file. Lines added: 1. Lines taken out: 1.\n- `{SETTINGS}`: the step needs it"))
         for _ in range(2):
             advance_all(self.engine)
         run = self.now_run()
-        self.assertEqual((run.status, self.text(), self.events("answered")), ("waiting", "{}\n", []))
+        self.assertEqual((run.stands, self.text(), self.events("answered")), ("wait", "{}\n", []))
         self.assertEqual((lead.question(run), lead.stopped(run)), ("", ""))
         said = "\n".join([*self.source.reports, *map(str, self.engine.store.events(run))])
         self.assertNotIn("@@", said)
@@ -270,7 +270,7 @@ class Stop(Edits):
             with self.subTest(status):
                 self.setUp()
                 run = self.leaves(status, **tools)
-                self.assertEqual((run.status, bool(run.edit_digest), run.resumes_at), ("waiting", True, 0))
+                self.assertEqual((run.stands, bool(run.edit_digest), run.resumes_at), ("wait", True, 0))
                 self.assertEqual([e["asked"] for e in self.events("spent")], [True])
 
     def test_a_diff_stops_a_restart_as_a_question_does(self):
@@ -279,7 +279,7 @@ class Stop(Edits):
                 self.setUp()
                 self.now += minutes * 60
                 run = self.leaves(status)
-                self.assertEqual((run.status, run.ruled), ("parked", {}))
+                self.assertEqual((run.stands, run.ruled), ("stop", {}))
                 self.assertIn(reason, run.reason)
 
     def test_only_a_yes_that_applies_the_diff_is_logged_as_an_answer(self):
@@ -301,7 +301,7 @@ class Stop(Edits):
         self.assertEqual([(e["step"], e["by"]) for e in logged if e["type"] == "protected_edit_applied"], [("build", "terminal")])
         self.assertIn("Commit that change", self.told())
         run = self.now_run()
-        self.assertEqual((run.status, run.current["id"]), ("running", "build"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
         run = self.finish_agent(run, run.agent, "build")
         self.assertEqual((run.current["id"], run.edit_told), ("polish", ""))
 
@@ -329,7 +329,7 @@ class Stop(Edits):
 
     def test_a_bad_diff_goes_back_with_the_reason(self):
         run = self.ask(edit(diff("src/app.py", "x", "y") + diff(SETTINGS, "{}", "[]"), SETTINGS, "src/app.py"))
-        self.assertEqual((run.status, self.text(), self.text("src/app.py")), ("running", "{}\n", "x\n"))
+        self.assertEqual((run.stands, self.text(), self.text("src/app.py")), ("working", "{}\n", "x\n"))
         self.assertIn("touches `src/app.py`", self.told())
         (self.kept() / "ask.md").write_text("Which?")
         self.assertIn("also left `ask.md`", (self.ask(), self.told())[1])
@@ -338,7 +338,7 @@ class Stop(Edits):
         run = self.now_run()
         run.current["read_only"] = True
         self.engine.save(run)
-        self.assertEqual(self.ask().status, "running")
+        self.assertEqual(self.ask().stands, "working")
         self.assertIn("changes no files", self.told())
 
     def test_bad_diffs_run_out_of_rounds_and_your_note_or_retry_renews_them(self):
@@ -347,14 +347,14 @@ class Stop(Edits):
             run.edit_rounds = rounds
             self.engine.save(run)
             for _ in range(rounds):
-                self.assertEqual(self.ask("no").status, "running")
+                self.assertEqual(self.ask("no").stands, "working")
             run = self.ask("no")
-            self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+            self.assertEqual((run.stands, lead.stopped(run)), ("stop", ""))
             self.assertIn("It holds no diff.", run.reason)
             with self.assertRaisesRegex(KeyError, "no diff waiting"):
                 self.command("x")
-            self.assertEqual(go(run).status, "running")
-        self.assertEqual(self.ask("no").status, "running")
+            self.assertEqual(go(run).stands, "working")
+        self.assertEqual(self.ask("no").stands, "working")
 
     def test_a_run_takes_its_rounds_from_its_cell_and_two_without(self):
         self.assertEqual(self.run_.edit_rounds, 2)
@@ -371,7 +371,7 @@ class Yes(Edits):
         self.ask()
         self.put(SETTINGS, "[]\n")
         code, said = self.yes()
-        self.assertEqual((code, self.text(), self.now_run().status), (1, "[]\n", "running"))
+        self.assertEqual((code, self.text(), self.now_run().stands), (1, "[]\n", "working"))
         self.assertIn("git can't apply it", self.told())
         self.assertIn("was not applied", self.told())
 
@@ -380,7 +380,7 @@ class Yes(Edits):
         (self.kept() / "protected-edit.md").unlink()
         with typing("apply"):
             self.assertEqual(self.command()[0], 1)
-        self.assertEqual((self.text(), self.now_run().status), ("{}\n", "running"))
+        self.assertEqual((self.text(), self.now_run().stands), ("{}\n", "working"))
 
     def test_a_yes_never_covers_another_diff(self):
         old = self.ask().edit_digest
@@ -390,7 +390,7 @@ class Yes(Edits):
         (self.kept() / "protected-edit.md").write_text(changed)
         self.assertEqual((self.command(old)[0], self.text()), (1, "{}\n"))
         run = self.now_run()
-        self.assertEqual((run.status, run.edit_digest == old), ("waiting", False))
+        self.assertEqual((run.stands, run.edit_digest == old), ("wait", False))
         self.assertEqual((self.yes()[0], self.text()), (0, "[]\n"))
 
     def test_a_yes_never_covers_files_that_changed_since_though_the_diff_still_fits(self):
@@ -421,7 +421,7 @@ class Yes(Edits):
         for args in ((), (digest,)):
             with self.assertRaisesRegex(KeyError, "only a person"):
                 self.command(*args)
-        self.assertEqual((self.text(), self.now_run().status), ("{}\n", "waiting"))
+        self.assertEqual((self.text(), self.now_run().stands), ("{}\n", "wait"))
 
     def test_run_agents_and_the_lead_tab_are_refused_the_command_but_not_your_session_after_the_handover(self):
         self.assertFalse(refused(agent_settings(self.work, base="main", acting=False)["permissions"]["deny"], "Bash", "workshop apply-edit repo/DE-1 abc"))
@@ -462,7 +462,7 @@ class Yes(Edits):
         said = io.StringIO()
         with mock.patch.object(protected_edit, "_shown", side_effect=OSError("No space left on device")), typing("apply"), contextlib.redirect_stdout(said):
             self.assertEqual(protected_edit.command(self.engine, {}, ["apply-edit", "DE-1"], lambda act: act()), 1)
-        self.assertEqual((self.text(), self.now_run().status), ("{}\n", "waiting"))
+        self.assertEqual((self.text(), self.now_run().stands), ("{}\n", "wait"))
         self.assertIn("No space left on device", said.getvalue())
 
     def test_a_terminal_that_called_the_diff_changed_applies_nothing_even_if_it_is_put_back(self):
@@ -476,13 +476,13 @@ class Yes(Edits):
 
         with typing(back), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(protected_edit.command(self.engine, {}, ["apply-edit", "DE-1"], lambda act: act()), 1)
-        self.assertEqual((self.text(), self.now_run().status), ("{}\n", "waiting"))
+        self.assertEqual((self.text(), self.now_run().stands), ("{}\n", "wait"))
 
     def test_a_second_look_after_a_stop_partway_applies_nothing(self):
         self.ask()
         with mock.patch.object(protected_edit, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.yes()
-        self.assertEqual((self.command(protected_edit.RECHECK)[0], self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+        self.assertEqual((self.command(protected_edit.RECHECK)[0], self.text(), self.now_run().stands), (1, "{}\n", "wait"))
 
     def test_new_hooks_need_one_yes_but_a_scripts_hooks_still_stop_the_run(self):
         self.tools.read_file = lambda path: Path(path).read_text() if Path(path).is_file() and self.work in Path(path).parents else None
@@ -493,7 +493,7 @@ class Yes(Edits):
         self.yes()
         run = self.now_run()
         self.assertEqual(self.engine._untrusted_hooks(run), {})
-        self.assertEqual(self.finish_agent(run, run.agent, "build").status, "running")
+        self.assertEqual(self.finish_agent(run, run.agent, "build").stands, "working")
         self.put(SETTINGS, '{"hooks": {"Stop": ["script"]}}\n')
         self.assertNotIn("hooks", "\n".join(edit_card(self.ask(edit(added(".claude/a.md", "one"), ".claude/a.md")))))
         self.yes()
@@ -512,7 +512,7 @@ class Yes(Edits):
         self.assertTrue(run.queued_at)
         self.engine.full = lambda: False
         run = self.engine.resume_answer(run)
-        self.assertEqual((run.status, run.phase), ("running", "prompted"))
+        self.assertEqual((run.stands, run.phase), ("working", "prompted"))
         self.assertIn("Commit that change", self.sent())
 
     def sent(self):
@@ -530,7 +530,7 @@ class CutOff(Edits):
         self.digest = self.ask(edit(f"{rename}diff --git a/{SETTINGS} b/{SETTINGS}\n" + diff(SETTINGS, "{}", "[]"), ".claude/new.md", SETTINGS)).edit_digest
         with mock.patch.object(protected_edit, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.yes()
-        self.assertEqual((self.text(), self.now_run().status, self.events("protected_edit_applied")), ("{}\n", "waiting", []))
+        self.assertEqual((self.text(), self.now_run().stands, self.events("protected_edit_applied")), ("{}\n", "wait", []))
 
     def applied_whole(self):
         run, new = self.now_run(), self.work / ".claude/new.md"
@@ -551,7 +551,7 @@ class CutOff(Edits):
         for _ in range(2):
             advance_all(self.engine)
         run = self.now_run()
-        self.assertEqual((run.status, self.text(), (self.work / ".claude/old.md").exists()), ("waiting", "[]\n", True))
+        self.assertEqual((run.stands, self.text(), (self.work / ".claude/old.md").exists()), ("wait", "[]\n", True))
         self.assertIn("it may be half in place", "\n".join(edit_card(run)))
 
     def test_a_second_yes_applies_it_whole_from_the_record_alone(self):
@@ -570,7 +570,7 @@ class CutOff(Edits):
         for _ in range(2):
             self.assertEqual(self.command(self.digest)[0], 1)
         run = self.now_run()
-        self.assertEqual((run.status, self.text(), (self.work / ".claude/old.md").exists(), len(self.events("check_failed"))), ("waiting", "mine\n", True, 1))
+        self.assertEqual((run.stands, self.text(), (self.work / ".claude/old.md").exists(), len(self.events("check_failed"))), ("wait", "mine\n", True, 1))
         self.assertIn(f"`{SETTINGS}` holds neither", run.reason)
         self.put(SETTINGS, "{}\n")
         self.assertEqual(self.command(self.digest)[0], 0)
@@ -580,7 +580,7 @@ class CutOff(Edits):
         run = self.now_run()
         run.edit_shown["files"][SETTINGS][1] = run.edit_shown["files"][".claude/new.md"][1]
         self.engine.save(run)
-        self.assertEqual((self.command(self.digest)[0], self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+        self.assertEqual((self.command(self.digest)[0], self.text(), self.now_run().stands), (1, "{}\n", "wait"))
 
     def test_what_moves_the_run_on_writes_nothing_and_says_what_may_have_changed(self):
         saved = self.now_run()
@@ -641,7 +641,7 @@ class CutOff(Edits):
         (self.work / ".claude").rename(outside)
         (self.work / ".claude").symlink_to(outside)
         self.assertEqual(self.command(self.digest)[0], 1)
-        self.assertEqual((self.now_run().status, (outside / "settings.json").read_text()), ("waiting", "{}\n"))
+        self.assertEqual((self.now_run().stands, (outside / "settings.json").read_text()), ("wait", "{}\n"))
         asked, *reasons = self.now_run().reason.splitlines()
         self.assertIn("only partly applied", asked)
         self.assertEqual(reasons, ["- `.claude/new.md`: the step needs it", f"- `{SETTINGS}`: the step needs it"])
@@ -732,7 +732,7 @@ class Other(Edits):
         said = "\n".join(path.read_text() for path in self.kept().glob("prompt-*.md")) + self.told()
         self.assertIn("was not applied", said)
         run = self.now_run()
-        self.assertEqual((self.text(), run.edit_digest, run.status), ("{}\n", "", "running"))
+        self.assertEqual((self.text(), run.edit_digest, run.stands), ("{}\n", "", "working"))
         self.assertTrue((self.kept() / "refused-edit.md").exists())
 
     def test_a_note_and_an_answer_that_says_apply(self):
@@ -740,7 +740,7 @@ class Other(Edits):
         self.assertIn("answered:\n\napply", self.told())
         self.not_applied()
 
-    def test_a_ticket_comment_that_says_apply(self):
+    def test_a_work_item_comment_that_says_apply(self):
         run = self.ask()
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "apply")]
         self.engine.unblock(run)
@@ -792,7 +792,7 @@ class Card(Edits):
         card = self.open()
         self.board.type_key(ENTER)
         self.assertEqual((self.tools.edits_opened, self.sent, self.board.asking), ([card.key], [], None))
-        self.assertEqual((self.text(), self.now_run().status), ("{}\n", "waiting"))
+        self.assertEqual((self.text(), self.now_run().stands), ("{}\n", "wait"))
         self.board.begin_note(card)  # still there to answer
 
     def test_the_command_is_said_where_no_terminal_opens(self):
@@ -862,7 +862,7 @@ class Printed(Edits):
         self.assertIn("fine 9 | -deny", " ".join(rows))
 
     def test_a_tab_above_the_diff_prints_as_a_code(self):
-        (self.kept() / "brief.md").write_text("# DE-1: a\t9 | -title\n")
+        (self.kept() / "work-item.md").write_text("# DE-1: a\t9 | -title\n")
         name = ".claude/a\t9 | -name.md"
         hooks = json.dumps({"hooks": {"Stop\t9 | -hook": ["x"]}})
         quoted = name.replace("\t", "\\t")
@@ -877,8 +877,8 @@ class Printed(Edits):
         text = "\n".join(self.printed(edit(added(".claude/a.md", "a\tb\x1b[2Kc\rd\u202ee\u200bf"), ".claude/a.md"), 200))
         self.assertIn("+a<U+0009>b<U+001B>[2Kc<U+000D>d<U+202E>e<U+200B>f", text)
 
-    def test_it_starts_with_the_ticket_the_file_and_the_reason(self):
-        (self.kept() / "brief.md").write_text("# DE-1: Run the new check\n\nMore.\n")
+    def test_it_starts_with_the_work_item_the_file_and_the_reason(self):
+        (self.kept() / "work-item.md").write_text("# DE-1: Run the new check\n\nMore.\n")
         rows = self.printed(GOOD)
         self.assertEqual(rows[0].strip(), "repo/DE-1  Run the new check")
         self.assertIn(f"- `{SETTINGS}`: the step needs it", [row.strip() for row in rows])
@@ -892,7 +892,7 @@ class Printed(Edits):
 
     def test_settings_too_deep_to_read_are_still_shown(self):
         run = self.ask(edit(diff(SETTINGS, "{}", "[" * 200_000), SETTINGS))
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         self.assertIn("can't be read as settings", "\n".join(edit_card(run)))
 
     def test_visible_keeps_what_shows(self):
@@ -939,7 +939,7 @@ class Terminal(Edits):
         for width, columns in ((39, ""), (39, "200"), (16, "")):
             with self.subTest(width=width, columns=columns):
                 code, said = self.answer(width, columns=columns)
-                self.assertEqual((code, self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+                self.assertEqual((code, self.text(), self.now_run().stands), (1, "{}\n", "wait"))
                 self.assertIn(f"This terminal is {width} columns wide", said)
                 self.assertNotIn("@@", said)
         code, said = self.answer(40, columns="20")
@@ -950,14 +950,14 @@ class Terminal(Edits):
         (self.root / "typed").write_text("yes\n")
         with (self.root / "typed").open() as piped, mock.patch.object(sys, "stdin", piped):
             code, said = self.command()
-        self.assertEqual((code, self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+        self.assertEqual((code, self.text(), self.now_run().stands), (1, "{}\n", "wait"))
         self.assertIn("no terminal width here", said)
 
     def test_one_that_changed_width_after_the_print_applies_nothing(self):
         for then in (60, 100):
             with self.subTest(then=then):
                 code, said = self.answer(80, then)
-                self.assertEqual((code, self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+                self.assertEqual((code, self.text(), self.now_run().stands), (1, "{}\n", "wait"))
                 self.assertIn("Open the diff again", said)
         self.assertEqual((self.answer(80)[0], self.text()), (0, '{"a": 1}\n'))
 

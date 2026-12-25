@@ -11,7 +11,7 @@ from fakes import Case  # noqa: E402
 class TrustBlockedNote(Case):
     def test_a_note_for_an_agent_stuck_at_the_trust_prompt_queues(self):
         run = self.start()
-        run.status, run.phase, run.reason = "parked", "", "Blocked at the trust prompt."
+        run.stands, run.phase, run.reason = "stop", "", "Blocked at the trust prompt."
         self.engine.save(run)
         self.engine.full = lambda: True
         self.tools.statuses[run.agent] = "blocked"

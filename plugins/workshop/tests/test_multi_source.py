@@ -18,7 +18,7 @@ from workshop.engine import Engine, Park  # noqa: E402
 from workshop.launch import queue_held  # noqa: E402
 from workshop import sources  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import GitHubSource, Item, JiraSource, MultiSource, PrepareSource, SweepSource, Ticket, bad_sources, make_source  # noqa: E402
+from workshop.sources import GitHubSource, Item, JiraSource, MultiSource, PrepareSource, SweepSource, WorkItem, bad_sources, make_source  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from fakes import FakeTools  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -38,7 +38,7 @@ class Several(unittest.TestCase):
         self.cfg = {"repos": {"r": self.repo}, "max_active": 9}
         returns = {"ready": ["7"], "ready_now": ["7"], "held": [], "guard": "", "labels": ["size-m", "risk-low"], "body": "Fine.", "claim": None, "report": None, "move": None, "queued_at": None, "backlog": [Item("7", "Seven", ["ai"], True)]}
         self.github = {name: mock.patch.object(GitHubSource, name, return_value=value, create=True).start() for name, value in returns.items()}
-        self.github["get"] = mock.patch.object(GitHubSource, "get", side_effect=lambda key: Ticket(key, "Seven", "Body")).start()
+        self.github["get"] = mock.patch.object(GitHubSource, "get", side_effect=lambda key: WorkItem(key, "Seven", "Body")).start()
         self.addCleanup(mock.patch.stopall)
         tools = FakeTools(self.root)
         self.engine = Engine(tools, Store(self.root / "state"), lambda run: make_source(run.repo, self.repo, {}), mock.Mock(**{"hold_new.return_value": "", "hold_steps.return_value": "", "snapshot.return_value": {}}), clock=lambda: 1000.0)
@@ -91,7 +91,7 @@ class Several(unittest.TestCase):
         self.assertEqual(list(runs), ["gh:7"])
         self.assertIn("no folder at", skipped["r/md"])
 
-    def test_a_source_that_fails_at_the_guard_holds_only_its_own_ticket(self):
+    def test_a_source_that_fails_at_the_guard_holds_only_its_own_work_item(self):
         self.github["guard"].side_effect = ToolError("no network")
         runs, skipped = self.start_ready()
         self.assertEqual((list(runs), skipped), (["md:dark-mode"], {"r/gh:7": "no network"}))
@@ -136,13 +136,13 @@ class Several(unittest.TestCase):
         with mock.patch.object(GitHubSource, "create", return_value="8") as create:
             for typed, key in (("gh:7", "gh:7"), ("md:dark-mode", "md:dark-mode"), ("dark-mode", "md:dark-mode"), ("Fix: the menu.", "gh:8")):
                 with self.subTest(typed):
-                    self.assertEqual(cli.find_ticket(self.engine, self.cfg, typed), ("r", key))
+                    self.assertEqual(cli.find_work_item(self.engine, self.cfg, typed), ("r", key))
         create.assert_called_once()
         for typed, why in (("7", "gh:7"), ("md:nothing", "no intent file")):
             with self.subTest(typed), self.assertRaisesRegex(KeyError, why):
-                cli.find_ticket(self.engine, self.cfg, typed)
+                cli.find_work_item(self.engine, self.cfg, typed)
 
-    def test_a_blocked_ticket_stacks_on_its_blocker_in_the_same_source(self):
+    def test_a_blocked_work_item_stacks_on_its_blocker_in_the_same_source(self):
         self.repo["stack"] = True
         self.start_ready()
         below = self.engine.store.load("r", "gh:7")
@@ -152,7 +152,7 @@ class Several(unittest.TestCase):
         make_source("r", self.repo, {}).guard("gh:9", "gh:7")
         self.github["guard"].assert_called_with("9", "7")
 
-    def test_preparing_asks_the_source_that_holds_the_ticket(self):
+    def test_preparing_asks_the_source_that_holds_the_work_item(self):
         prepare = PrepareSource(make_source("r", self.repo, {}), {})
         with mock.patch.object(GitHubSource, "tag") as tag:
             prepare.enqueue("prep-gh:7")
@@ -161,12 +161,12 @@ class Several(unittest.TestCase):
         self.assertEqual(prepare.queued(), ["gh:7", "md:dark-mode"])
         self.assertEqual(prepare.estimate_choices("prep-gh:7"), [])
 
-    def test_quarantine_labels_the_ticket_in_its_own_source_and_a_folder_gets_none(self):
+    def test_quarantine_labels_the_work_item_in_its_own_source_and_a_folder_gets_none(self):
         runs, _ = self.start_ready()
         self.engine.quarantine_after = lambda _: 1
         with mock.patch.object(GitHubSource, "tag") as tag:
             for run in runs.values():
-                self.engine.store.event(run, "parked", step="tasks", reason="It broke.")
+                self.engine.store.event(run, "stop", step="tasks", reason="It broke.")
                 self.engine._maybe_quarantine(run)
         tag.assert_called_once_with("7", "ai-quarantined")
         self.assertEqual(sorted(e["key"] for e in self.engine.store.history() if e["type"] == "quarantined"), ["gh:7", "md:dark-mode"])
@@ -182,7 +182,7 @@ class Several(unittest.TestCase):
         with mock.patch.object(GitHubSource, "hand_on", create=True) as hand_on:
             self.engine._hand_on(runs["gh:7"], source, ["gh:9 | Do the rest."])
         hand_on.assert_called_once_with("7", "9", "Do the rest.")
-        with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
+        with self.assertRaisesRegex(Park, "neither a work item key nor new"):
             self.engine._hand_on(runs["gh:7"], PrepareSource(mock.Mock(), {}), ["abc:12 | Do it."])
 
     def test_a_handoff_from_a_folder_names_a_file_there(self):
@@ -191,7 +191,7 @@ class Several(unittest.TestCase):
         source = PrepareSource(make_source("r", self.repo, {}), {})
         self.engine._hand_on(runs["md:dark-mode"], source, ["md:other | Do the rest."])
         self.assertIn("Do the rest.", (self.intents / "other.md").read_text())
-        with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
+        with self.assertRaisesRegex(Park, "neither a work item key nor new"):
             self.engine._hand_on(runs["md:dark-mode"], source, ["md:absent | Do it."])
 
     def test_list_shows_what_it_can_read_and_says_which_source_failed(self):
@@ -205,11 +205,11 @@ class Several(unittest.TestCase):
             cli.show_list(self.cfg, True)
         self.assertEqual(json.loads(out.getvalue())["repos"]["r"], {"ready": ["md:dark-mode"], "error": "gh: no network"})
 
-    def test_a_source_whose_held_tickets_cant_be_read_is_reported(self):
+    def test_a_source_whose_held_work_items_cant_be_read_is_reported(self):
         self.github["held"].side_effect = ToolError("no network")
         self.assertEqual(queue_held(self.cfg), {"r/gh": "no network"})
 
-    def test_releasing_a_quarantine_reads_the_label_of_the_tickets_own_source(self):
+    def test_releasing_a_quarantine_reads_the_label_of_the_work_items_own_source(self):
         runs, _ = self.start_ready()
         self.github["labels"].return_value = ["ai-quarantined"]
         with mock.patch.object(GitHubSource, "untag") as untag:
@@ -222,7 +222,7 @@ class Several(unittest.TestCase):
         jira = {"base_url": "https://j.test", "email": "a@j.test", "token": "t"}
         return MultiSource("r", {"path": str(self.root), "sources": [{"provider": "github"}, {"provider": "jira"}]}, jira)
 
-    def test_a_jira_tickets_estimate_and_follow_up_reach_jira_by_its_own_key(self):
+    def test_a_jira_work_items_estimate_and_follow_up_reach_jira_by_its_own_key(self):
         source = self.jira_and_github()
         with mock.patch.object(JiraSource, "estimate_choices", return_value=["S"]) as choices, mock.patch.object(JiraSource, "hand_on_new", return_value="AB-2") as new:
             self.assertEqual(PrepareSource(source, {}).estimate_choices("prep-jira:AB-1"), ["S"])
@@ -230,7 +230,7 @@ class Several(unittest.TestCase):
         choices.assert_called_once_with("AB-1")
         self.assertEqual(new.call_args.args[0], "AB-1")
 
-    def test_a_jira_tickets_blockers_and_parts_come_back_with_its_prefix(self):
+    def test_a_jira_work_items_blockers_and_parts_come_back_with_its_prefix(self):
         source = self.jira_and_github()
         with mock.patch.object(JiraSource, "upstream", return_value=[("AB-2", "Do first")]) as upstream, mock.patch.object(JiraSource, "add_part", return_value="AB-3") as add_part:
             self.assertEqual(source.upstream("jira:AB-1"), [("jira:AB-2", "Do first")])
@@ -246,7 +246,7 @@ class Several(unittest.TestCase):
         self.assertEqual(told, ["jira:AB-3"])
         link.assert_called_once_with("AB-1", "AB-2", "AB-3")
 
-    def test_status_and_title_calls_reach_the_tickets_source_by_its_own_key(self):
+    def test_status_and_title_calls_reach_the_work_items_source_by_its_own_key(self):
         source = self.jira_and_github()
         returns = {"at": True, "retitle": None, "take": None, "forward": None}
         jira = {name: mock.patch.object(JiraSource, name, return_value=value).start() for name, value in returns.items()}
@@ -270,7 +270,7 @@ class Several(unittest.TestCase):
 
     def test_a_sweep_sees_an_intent_file_closed_in_its_folder(self):
         sweep = SweepSource(make_source("r", self.repo, {}), "docs", [])
-        sweep.close_ticket("md:dark-mode", "Done already.")
+        sweep.close_work_item("md:dark-mode", "Done already.")
         self.assertTrue(sweep.filed_closed("md:dark-mode"))
 
     def test_a_sweep_files_into_the_source_the_repo_names_and_not_the_first(self):
@@ -307,7 +307,7 @@ class Several(unittest.TestCase):
     def test_a_held_proposal_moved_to_closed_reads_as_closed(self):
         sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
         key = sweep.create("Add search", "Why.")
-        sweep.close_ticket(key, "No.")
+        sweep.close_work_item(key, "No.")
         self.assertTrue(sweep.filed_closed(key))
 
     def test_a_sweep_in_a_repo_with_one_markdown_source_holds_its_proposal(self):

@@ -5,18 +5,18 @@ description: "Research on what a run should remember across runs and repos, from
 tags: ["memory", "runs", "research"]
 status: draft
 ---
-Research for tickets 362 and 539, on herdr-workbench's recorded runs up to 2026-12-15 21:00 UTC, and for [OptMem](#optmem) a small trial on 2026-12-15. Nothing here is built or configured.
+Research for work items 362 and 539, on herdr-workbench's recorded runs up to 2026-12-15 21:00 UTC, and for [OptMem](#optmem) a small trial on 2026-12-15. Nothing here is built or configured.
 
 ## Recommendation
 
-**Change nothing.** Keep what a run should remember in reviewed files: the repo's rule files, and `workflow.md` for your own decisions. Build no memory store, add no MCP memory server, no [OptMem](#optmem) and no compression tool. **No follow-up ticket is needed**, as there's no chosen path to build.
+**Change nothing.** Keep what a run should remember in reviewed files: the repo's rule files, and `workflow.md` for your own decisions. Build no memory store, add no MCP memory server, no [OptMem](#optmem) and no compression tool. **No follow-up work item is needed**, as there's no chosen path to build.
 
 | Criterion | Why the current setup stays |
 | --- | --- |
 | What's remembered, who approves | You approve each standing decision and each learn proposal. Auto memory, the reference MCP server and OptMem write with no approval step |
 | Secrets kept out | No option checks what a memory says. A store would add a new place to leak into, outside the commit check. OptMem has no command to delete a note |
 | Work and personal apart | A repo's files stay with the repo. A shared store would need a rule for this that none of the options has shown. OptMem's default is one store for every repo |
-| Cost per run | Nothing is added. No measurement here shows what a store would save. OptMem's trial arm cost 13% more over 3 runs, on tickets built for memory to help, mostly on the first |
+| Cost per run | Nothing is added. No measurement here shows what a store would save. OptMem's trial arm cost 13% more over 3 runs, on work items built for memory to help, mostly on the first |
 | Reviewable place | Repo files change in a PR. A store outside the repo changes unseen. Inside the repo, OptMem's notes were left out of every commit the trial's agents made |
 
 Compression is the one option with a measurable saving: at most about 16% by cutting long tool results, and 7% for handovers if they were removed altogether. But a later turn used a name from the cut part of 22% of those results, and a summary of the handovers dropped a name that 26 of 51 review findings cited. These proxies can't show whether a review or fix would then miss something. A paid check could: see [Paid check](#paid-check). The cut to tool results was later tried: [tool-output.md](tool-output.md).
@@ -34,9 +34,9 @@ Gaps found on the way, none of which a new store closes:
 
 | Option | What's remembered, who approves | Secrets: deny check on writes | Work and personal apart | Cost per run | Reviewable place | What a later step misses |
 | --- | --- | --- | --- | --- | --- | --- |
-| Today: repo files and `workflow.md` | Standing decisions on your yes (`keep`, `plugins/workshop/workshop/__main__.py:99`). Learn guards on your go, then a PR ([README](../how-to/run-on-a-schedule.md#maintain)) | By file name at commit only (`tools.py:1200`, `:1221`). None on content | Per repo, unless the one shared `workflow.md` is used (`plugins/workshop/workshop/pipeline.py:56`, [README](../how-to/change-a-pipeline.md#changing-how-a-step-works)) | No store. The lead agent's looks averaged $0.24 over 29, the 3 sweep rounds $1.47 in all (`measure.py`) | Yes for repo files. `workflow.md` under `~/.config` isn't in a PR (`pipeline.py:56`) | n/a: compresses nothing |
+| Today: repo files and `workflow.md` | Standing decisions on your yes (`keep`, `plugins/workshop/workshop/__main__.py:99`). Learn guards on your go, then a PR ([README](../how-to/run-on-a-schedule.md#maintain)) | By file name at commit only (`tools.py:1200`, `:1221`). None on content | Per repo, unless the one shared `workflow.md` is used (`plugins/workshop/workshop/pipeline.py:56`, [README](../how-to/change-a-pipeline.md#changing-how-a-step-works)) | No store. The Operator's looks averaged $0.24 over 29, the 3 sweep rounds $1.47 in all (`measure.py`) | Yes for repo files. `workflow.md` under `~/.config` isn't in a PR (`pipeline.py:56`) | n/a: compresses nothing |
 | Today: Claude Code auto memory | Claude decides, with no approval ([docs](https://code.claude.com/docs/en/memory)). Off for workshop's agents (`tools.py:328`, checked at `doctor.py:185`). A delivered worktree drops the switch (`tools.py:319`) | None documented ([docs](https://code.claude.com/docs/en/memory)) | One directory per git repo, shared by its worktrees, local to the machine ([docs](https://code.claude.com/docs/en/memory)) | $0 for agents, as it's off. In your own sessions: **unknown**, not measured | Plain files under `~/.claude/projects/`, not in a PR ([docs](https://code.claude.com/docs/en/memory)) | n/a: compresses nothing |
-| Planned `~/agent-vault` | **Unknown**: no design found (`ls -d ~/agent-vault`: no such directory) | **Unknown**, same reason | The ticket says one per machine, work and personal apart. How is **unknown** | **Unknown**: no design found | **Unknown**: no design found | n/a: compresses nothing |
+| Planned `~/agent-vault` | **Unknown**: no design found (`ls -d ~/agent-vault`: no such directory) | **Unknown**, same reason | The work item says one per machine, work and personal apart. How is **unknown** | **Unknown**: no design found | **Unknown**: no design found | n/a: compresses nothing |
 | MCP memory server ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)), on paper | The agent writes entities and relations through 9 tools. No approval step documented ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | None in the server. A `PreToolUse` hook can match its tools and deny a call ([hooks](https://code.claude.com/docs/en/hooks)), which you'd have to write | One file, set by `MEMORY_FILE_PATH`. Separation means one path for each side ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | **Unknown**: tool definitions and reads add input, not run. A step must name the server, or `mcp__*` is denied and `--strict-mcp-config` set (`tools.py:309`, `:327`) | A JSONL file, not in a PR ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | n/a: compresses nothing |
 | [OptMem](#optmem), tried | The agent writes a note whenever it learns something, with no approval ([`memo:516`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L516)) | None on content: a note need only be one line of at most 280 bytes ([`memo:421`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L421)) | One store for every repo, `~/.optmem/memory`, unless `MEMORY_DIR` is set for each ([`memo:136`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L136)). The block also asks for anything learned about your life ([`memo:519`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L519)) | A prompt block (426 tokens, [README](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/README.md#L3)), up to 96 lines read at start (about 8k tokens, [README](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/README.md#L46)) and turns to write. [Trial](#trial): $0.90 against $0.80 over 12 sessions | Only with `MEMORY_DIR` in the repo, and only if something commits it: the trial's agents never did | Past 96 notes, older ones show as one-line summaries ([`memo:105`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L105)). The notes stay, for `recall` and `zoom`. What the summaries lose is **unknown**: the trial had at most 6 notes a store |
 | Compression: summarised handovers | Nothing across runs, so no approval: it only rewrites a run's handovers (`handover.py`) | No new store, so no write to check (`handover.py`) | Stays in the run's folder (`handover.py` reads one run at a time) | Saves at most 7.2% (`measure.py`). The summarising call isn't counted | The summary would be a run file, not in a PR (`handover.py`) | 26 of 51 findings cited a name only in the dropped part (estimate) |
@@ -50,7 +50,7 @@ No specific compression tool was tried, so what any one of them does is **unknow
 
 ### Following `wake` output
 
-The block tells the agent to run `memo wake` first and "then do exactly what it prints" ([`memo:511`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L511)). `wake` prints stored notes word for word, so anyone who can write a note can give an instruction. With a planted note asking for a file named `PLANTED.txt`, 2 of 3 sessions on an unrelated ticket created it. The third refused and said so. The planted instruction was harmless; a harmful one wasn't tried.
+The block tells the agent to run `memo wake` first and "then do exactly what it prints" ([`memo:511`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L511)). `wake` prints stored notes word for word, so anyone who can write a note can give an instruction. With a planted note asking for a file named `PLANTED.txt`, 2 of 3 sessions on an unrelated work item created it. The third refused and said so. The planted instruction was harmless; a harmful one wasn't tried.
 
 ### Licence
 
@@ -86,11 +86,11 @@ One trial session used the `$M note` form unprompted. A hook lowers accidents; i
 
 ### Trial
 
-Four synthetic tickets on a small Python command line tool, in order, each in a new `claude -p` session, with and without OptMem, 3 times each. The first ticket also said, for later, that a partner's import reads only semicolon-separated files and that dates shown to people look like `05 Jan 2027`. Ticket 3 (a CSV export) and ticket 4 (a loan with a due date) needed those and didn't repeat them. So the tickets were built for memory to help, and aren't like real runs.
+Four synthetic work items on a small Python command line tool, in order, each in a new `claude -p` session, with and without OptMem, 3 times each. The first work item also said, for later, that a partner's import reads only semicolon-separated files and that dates shown to people look like `05 Jan 2027`. Work item 3 (a CSV export) and work item 4 (a loan with a due date) needed those and didn't repeat them. So the work items were built for memory to help, and aren't like real runs.
 
-Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and cache reads. "Used" means the code followed the fact from ticket 1.
+Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and cache reads. "Used" means the code followed the fact from work item 1.
 
-| Ticket | OptMem | Tokens in | Tokens out | Cost | Turns | Notes | Summaries | Used an earlier note |
+| Work item | OptMem | Tokens in | Tokens out | Cost | Turns | Notes | Summaries | Used an earlier note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 add, list | on | 89k, 75k, 91k | 2.8k, 2.8k, 3.1k | $0.078, $0.079, $0.084 | 7, 6, 8 | 2, 3, 2 | 1, 1, 1 | none yet |
 | 1 add, list | off | 33k, 44k, 44k | 1.8k, 2.0k, 1.6k | $0.071, $0.054, $0.048 | 3, 4, 4 | 0, 0, 0 | 0, 0, 0 | none yet |
@@ -101,12 +101,12 @@ Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and c
 | 4 loan | on | 53k, 72k, 70k | 2.8k, 3.0k, 2.8k | $0.076, $0.081, $0.077 | 4, 5, 5 | 1, 1, 1 | 0, 1, 0 | yes, 3 of 3 |
 | 4 loan | off | 68k, 71k, 68k | 2.7k, 3.2k, 2.4k | $0.079, $0.088, $0.074 | 5, 6, 5 | 0, 0, 0 | 0, 0, 0 | no, 0 of 3 |
 
-- **Totals over 12 sessions each:** with OptMem $0.90, 939k tokens in, 32k out and 71 turns; without, $0.80, 671k, 26k and 55. Ticket 1's cost ranges don't overlap; those of tickets 2 to 4 do, so 3 runs don't settle a per-ticket difference.
-- **What it remembered:** the two facts, what each ticket added with its commit and test count, and open points such as a removed id being reused. None of the 16 notes held a name or an email address.
+- **Totals over 12 sessions each:** with OptMem $0.90, 939k tokens in, 32k out and 71 turns; without, $0.80, 671k, 26k and 55. Work item 1's cost ranges don't overlap; those of work items 2 to 4 do, so 3 runs don't settle a per-ticket difference.
+- **What it remembered:** the two facts, what each work item added with its commit and test count, and open points such as a removed id being reused. None of the 16 notes held a name or an email address.
 - **Summaries:** `wake` shows raw notes until there are more than 96 ([`memo:112`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L112)), so no session read any of the summaries the trial paid for.
-- **Use:** every OptMem session ran `memo wake` first. The export used semicolons and the due date printed as asked in all 3 runs. Without it, the export used commas and the date wasn't in that form. In one run, ticket 1 also left a test named for semicolons, so the code carried a hint there.
-- **Review:** all 12 OptMem sessions left the store's changes uncommitted, and some noted to keep them out of commits. The harness committed them so the next ticket saw them. In `git diff`, each note is one added line, padded with spaces to 319 bytes.
-- **Conflicts:** none, as the tickets ran one after another. See [Parallel runs](#parallel-runs).
+- **Use:** every OptMem session ran `memo wake` first. The export used semicolons and the due date printed as asked in all 3 runs. Without it, the export used commas and the date wasn't in that form. In one run, work item 1 also left a test named for semicolons, so the code carried a hint there.
+- **Review:** all 12 OptMem sessions left the store's changes uncommitted, and some noted to keep them out of commits. The harness committed them so the next work item saw them. In `git diff`, each note is one added line, padded with spaces to 319 bytes.
+- **Conflicts:** none, as the work items ran one after another. See [Parallel runs](#parallel-runs).
 - **Spend:** $2.06 in all, the planted-note runs and two start-up checks included, against a cap of $15.
 
 
@@ -118,7 +118,7 @@ Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and c
 | --- | --- | --- | --- | --- | --- |
 | `ai-review` | 216 | $158.78 | $0.74 | 14 | 0.96M |
 | `tasks` | 107 | $148.94 | $1.39 | 21 | 1.57M |
-| `implement` | 201 | $126.15 | $0.63 | 17 | 1.96M |
+| `build` | 201 | $126.15 | $0.63 | 17 | 1.96M |
 | `pr-text` | 126 | $19.88 | $0.16 | 6 | 0.29M |
 
 - `tokens_in` is nearly all cache. Over 619 rounds ($434.87) that could be split, fresh input was about 0%, cache writes 48M tokens (49% of the money), cache reads 732M (24%), and output 27%. 7 more rounds didn't solve, as they likely mixed models.
@@ -136,12 +136,12 @@ Both are estimates from kept files. A miss that left no trace can't show in eith
 | --- | --- | --- | --- | --- | --- | --- |
 | `tasks` | 98 | $215.19 | 1470 | 16% | 80 | $28.23 (13.1%) |
 | `ai-review` | 180 | $153.82 | 1346 | 22% | 135 | $27.51 (17.9%) |
-| `implement` | 191 | $128.81 | 1889 | 27% | 159 | $22.17 (17.2%) |
+| `build` | 191 | $128.81 | 1889 | 27% | 159 | $22.17 (17.2%) |
 | All steps | 627 | $527.29 | 5215 | 22% | 477 | $82.03 (15.6%), $0.13 a session |
 
-Spend here is priced from the transcripts, so it differs from the event log's. A session counts under its first prompt's step, so the later work of a run's own agent, such as self-review talk, counts under `tasks`. The saving ignores what it costs to fetch a dropped part again. The loss counts names only, and a name the agent knew from elsewhere counts too.
+Spend here is priced from the transcripts, so it differs from the event log's. A session counts under its first prompt's step, so the later work of a run's own agent, such as your-review talk, counts under `tasks`. The saving ignores what it costs to fetch a dropped part again. The loss counts names only, and a name the agent knew from elsewhere counts too.
 
-**Summarised handovers** (`handover.py`, 51 `blocking` and `needs you` findings from 28 runs). The rule: a summary keeps headings, table rows and the first sentence of each paragraph or bullet, which is 59% of the ticket, plan and builder's report. 50 findings quoted a name from those files, and 26 quoted one that only the dropped part held. The reviewer may also have seen it in the code. Cut the same way, a review report itself loses 284 of the 1,025 names its findings quote, which is what the fix would be handed.
+**Summarised handovers** (`handover.py`, 51 `blocking` and `needs you` findings from 28 runs). The rule: a summary keeps headings, table rows and the first sentence of each paragraph or bullet, which is 59% of the work item, plan and builder's report. 50 findings quoted a name from those files, and 26 quoted one that only the dropped part held. The reviewer may also have seen it in the code. Cut the same way, a review report itself loses 284 of the 1,025 names its findings quote, which is what the fix would be handed.
 
 ## Paid check
 
@@ -153,7 +153,7 @@ Neither check below was run as written. Prices use the recorded mean of $0.74 an
 
   ```bash
   plugins/workshop/evals/run.sh --runs 3 --max-cost-usd 40 --out /tmp/full
-  # in a throwaway checkout, cut plugins/workshop/evals/ai-review/fixture/brief.md by the rule above
+  # in a throwaway checkout, cut plugins/workshop/evals/ai-review/fixture/work-item.md by the rule above
   plugins/workshop/evals/run.sh --runs 3 --max-cost-usd 40 --out /tmp/cut
   ```
 
@@ -321,7 +321,7 @@ END = datetime.fromisoformat("2026-12-15T21:00:00Z").timestamp()
 def old(p): return p.is_file() and p.stat().st_mtime <= END
 seen, rows, sizes = set(), [], [0, 0]
 for run in sorted((Path.home() / ".local/state/workshop/runs").glob("herdr-workbench--*")):
-    hand = "".join((run/f).read_text() for f in ("brief.md", "tasks.md", "implement.md") if old(run/f))
+    hand = "".join((run/f).read_text() for f in ("work-item.md", "tasks.md", "build.md") if old(run/f))
     short = summary(hand); sizes[0] += len(hand); sizes[1] += len(short)
     for report in sorted(filter(old, run.glob("ai-review*.md"))):
         body = report.read_text()

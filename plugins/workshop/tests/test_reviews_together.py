@@ -66,8 +66,8 @@ class Case(unittest.TestCase):
         self.tools, self.source = Tools(self.root), FakeSource()
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         by = {s["id"]: s for s in profiles.build("M-medium", profiles.shipped()["M-medium"])["steps"]}
-        later = {"id": "qa", "kind": "agent", "prompt": "implement.md", "verdict": ["PASS", "FAILED"], "then": {"FAILED": {"goto": "implement", "max": 2, "prompt": "fix.md"}}}
-        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"], later]
+        later = {"id": "qa", "kind": "agent", "prompt": "build.md", "verdict": ["PASS", "FAILED"], "then": {"FAILED": {"goto": "build", "max": 2, "prompt": "fix.md"}}}
+        steps = [{"id": "build", "kind": "agent", "prompt": "build.md"}, by["ai-review"], by["security"], later]
         self.run = self.engine.start("r", "1", self.root, "main", {"name": "x", "steps": steps}, self.source)
         self.files = self.engine.store.files(self.run)
 
@@ -78,11 +78,11 @@ class Case(unittest.TestCase):
         step = self.at()
         if step in SAW:
             self.tools.saw[self.run.checking] = SAW[step]
-        self.tools.build += step == "implement"
+        self.tools.build += step == "build"
         (self.files / f"{step}.md").write_text(text)
         self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
         self.run = self.engine.advance(self.run)
-        if step == "implement" and self.run.status == "running" and self.at() == step:
+        if step == "build" and self.run.stands == "working" and self.at() == step:
             self.finish(text)  # a second send-back asks for a design note first
 
     def through(self, *texts):
@@ -110,12 +110,12 @@ class OneRound(Case):
         self.finish()
         self.assertIn("CHANGES_NEEDED: goes on to security, which reads before", (self.files / "where.md").read_text())
         self.finish(BLOCKS)
-        self.assertEqual((self.at(), self.count("implement")), ("security", 1))
+        self.assertEqual((self.at(), self.count("build")), ("security", 1))
         self.assertIn("PASS: leads to what ai-review asked for", (self.files / "where.md").read_text())
         self.finish(INJECTS)
-        self.assertEqual((self.at(), self.count("implement"), self.run.rounds), ("implement", 2, 1))
+        self.assertEqual((self.at(), self.count("build"), self.run.rounds), ("build", 2, 1))
         for name in ("ai-review.md", "security.md", "F1 from security"):
-            self.assertIn(name, self.sent("implement"))
+            self.assertIn(name, self.sent("build"))
         self.assertIn("Sent back by ai-review and security", (self.files / "where.md").read_text())
         self.assertEqual([e["sender"] for e in self.engine.store.events(self.run) if e["type"] == "sent_to"], ["ai-review"])
 
@@ -125,7 +125,7 @@ class OneRound(Case):
         self.tools.fixed = ["a.py"]
         self.finish()
         self.finish(BLOCKS)
-        self.assertEqual((self.at(), self.count("security")), ("implement", 1))
+        self.assertEqual((self.at(), self.count("security")), ("build", 1))
         self.finish()
         self.finish(PASS)
         self.assertEqual(self.at(), "security")
@@ -135,8 +135,8 @@ class OneRound(Case):
 
     def test_a_passed_reviewer_reads_again_where_its_files_changed(self):
         self.through("Done\n", PASS, INJECTS)
-        self.assertIn("security.md", self.sent("implement"))  # one blocking reviewer is named alone
-        self.assertNotIn("asked for changes too", self.sent("implement"))
+        self.assertIn("security.md", self.sent("build"))  # one blocking reviewer is named alone
+        self.assertNotIn("asked for changes too", self.sent("build"))
         self.tools.fixed = ["a.py"]
         self.finish()
         self.assertEqual((self.at(), self.count("ai-review")), ("ai-review", 2))
@@ -163,7 +163,7 @@ class Stops(Case):
         self.through("Done\n", report("NEEDS_YOU", "### F1 needs you: A call"))
         self.assertEqual(self.at(), "security")
         self.finish(PASS)
-        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "ai-review"))
         self.run = self.engine.answer(self.run, "Keep it")
         self.assertEqual((self.at(), self.count("ai-review")), ("ai-review", 2))
         self.finish(PASS)
@@ -172,18 +172,18 @@ class Stops(Case):
     def cap(self):
         self.tools.fixed = ["a.py", "b.py"]
         self.through("Done\n", BLOCKS, PASS, "Done\n", BLOCKS, PASS, "Done\n", BLOCKS)
-        self.assertEqual((self.run.status, self.at()), ("running", "security"))
+        self.assertEqual((self.run.stands, self.at()), ("working", "security"))
         self.finish(INJECTS)
-        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "ai-review"))
         self.assertIn("ai-review still says CHANGES_NEEDED after 2 rounds.", self.run.reason)
 
     def test_a_pass_at_a_cap_sends_back_the_other_findings_without_another_read(self):
         self.cap()
         reads = self.count("security")
         self.run = self.engine.accept(self.run)
-        self.assertEqual((self.at(), self.count("security")), ("implement", reads))
-        self.assertNotIn("ai-review.md", self.sent("implement"))
-        self.assertIn("security.md", self.sent("implement"))
+        self.assertEqual((self.at(), self.count("security")), ("build", reads))
+        self.assertNotIn("ai-review.md", self.sent("build"))
+        self.assertIn("security.md", self.sent("build"))
         self.tools.fixed = []
         self.finish()
         self.assertEqual((self.at(), self.count("ai-review")), ("security", 3))
@@ -191,17 +191,17 @@ class Stops(Case):
     def test_both_at_their_cap_stop_at_ai_review_and_then_at_security(self):
         self.tools.fixed = ["a.py", "b.py"]
         self.through(*["Done\n", BLOCKS, INJECTS] * 3)
-        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "ai-review"))
         self.run = self.engine.accept(self.run)
-        self.assertEqual((self.run.status, self.at()), ("parked", "security"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "security"))
 
     def test_a_reviewer_left_out_reads_before_the_other_stops(self):
         self.through("Done\n", PASS, INJECTS)
         self.tools.fixed = ["b.py"]  # not a file `ai-review` reviewed
         self.through("Done\n", INJECTS, "Done\n", INJECTS)
-        self.assertEqual((self.run.status, self.at()), ("running", "ai-review"))
+        self.assertEqual((self.run.stands, self.at()), ("working", "ai-review"))
         self.finish(PASS)
-        self.assertEqual((self.run.status, self.at()), ("parked", "security"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "security"))
 
     def test_a_hand_pass_of_a_reviewer_that_never_read_leaves_its_next_read_whole(self):
         self.through("Done\n", PASS)
@@ -214,13 +214,13 @@ class Stops(Case):
         self.run.next_prompt, self.run.sent_back, _ = self.run.prompted_with
         self.run.phase = ""
         self.run = self.engine.advance(self.run)
-        self.assertIn("F1 from security", self.sent("implement"))
+        self.assertIn("F1 from security", self.sent("build"))
 
     def test_a_rethink_at_a_cap_lists_the_findings_of_both(self):
         self.cap()
         self.run = self.engine.rethink(self.run)
-        self.assertIn("- F1: A fault", self.sent("implement"))
-        self.assertIn("- F1 from security: An injection", self.sent("implement"))
+        self.assertIn("- F1: A fault", self.sent("build"))
+        self.assertIn("- F1 from security: An injection", self.sent("build"))
 
     def test_the_leads_note_at_a_cap_lists_the_findings_of_security(self):
         self.cap()
@@ -241,13 +241,13 @@ class OldState(Case):
         """A tree that stays the same until a build changes it."""
         self.tools.snapshot = lambda work: f"{self.tools.build}.same"
 
-    def parked(self):
+    def held(self):
         self.engine._park(self.run, f"{self.at()} ran past its time limit.", "broken")
 
     def test_retry_to_security_after_files_moved_leaves_ai_review_its_own_tree(self):
         self.through("Done\n", PASS, PASS)
         mine = self.run.seen_by["ai-review"]
-        self.parked()
+        self.held()
         self.tools.fixed = ["a.py"]
         self.tools.build += 1
         self.run = self.engine.retry(self.run, to="security")
@@ -257,25 +257,25 @@ class OldState(Case):
 
     def test_a_plain_retry_of_a_stopped_reviewer_reads_it_again_and_keeps_the_other(self):
         self.through("Done\n", BLOCKS)
-        self.parked()
+        self.held()
         self.run = self.engine.retry(self.run)
         self.assertEqual((self.at(), self.count("security")), ("security", 2))
         self.finish(PASS)
-        self.assertEqual((self.at(), self.count("ai-review")), ("implement", 1))
+        self.assertEqual((self.at(), self.count("ai-review")), ("build", 1))
 
     def test_an_answer_at_security_keeps_the_findings_of_ai_review(self):
         self.through("Done\n", BLOCKS)
-        self.parked()
+        self.held()
         self.run = self.engine.answer(self.run, "Carry on")
         self.finish(PASS)
-        self.assertEqual(self.at(), "implement")
-        self.assertIn("ai-review.md", self.sent("implement"))
+        self.assertEqual(self.at(), "build")
+        self.assertIn("ai-review.md", self.sent("build"))
 
     def test_a_reject_from_a_gate_to_security_leaves_ai_review_passed(self):
         self.still()
-        self.run.pipeline["steps"][-1] = {"id": "approve", "kind": "gate", "report": "implement"}
+        self.run.pipeline["steps"][-1] = {"id": "approve", "kind": "gate", "report": "build"}
         self.through("Done\n", PASS, PASS)
-        self.assertEqual((self.run.status, self.at()), ("waiting", "approve"))
+        self.assertEqual((self.run.stands, self.at()), ("wait", "approve"))
         self.run = self.engine.reject(self.run, "Look again", to="security")
         self.assertEqual(self.at(), "security")
         self.whole("security")
@@ -284,7 +284,7 @@ class OldState(Case):
 
     def test_a_retry_to_ai_review_reads_both_whole(self):
         self.through("Done\n", PASS, PASS)
-        self.parked()
+        self.held()
         self.run = self.engine.retry(self.run, to="ai-review")
         self.whole("ai-review")
         self.finish(PASS)
@@ -306,7 +306,7 @@ class OldState(Case):
 
     def test_a_hand_pass_of_ai_review_leaves_its_next_read_whole(self):
         self.finish()
-        self.parked()
+        self.held()
         self.run = self.engine.accept(self.run)
         self.finish(PASS)
         theirs = self.run.seen_by["security"]
@@ -339,8 +339,8 @@ class OldState(Case):
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         self.run = self.engine.store.load("r", "1")
         self.finish(PASS)
-        self.assertEqual(self.at(), "implement")
-        self.assertIn("ai-review.md", self.sent("implement"))
+        self.assertEqual(self.at(), "build")
+        self.assertIn("ai-review.md", self.sent("build"))
 
     def test_a_run_started_again_has_read_nothing(self):
         self.through("Done\n", PASS)
@@ -357,12 +357,12 @@ class OldState(Case):
     def line(self, verdict):
         return next(one for one in (self.files / "where.md").read_text().splitlines() if one.startswith(f"- {verdict}:"))
 
-    def test_where_parks_a_reviewer_at_its_cap_once_the_other_passed(self):
+    def test_where_stops_a_reviewer_at_its_cap_once_the_other_passed(self):
         self.through("Done\n", PASS, INJECTS)
         self.tools.fixed = ["b.py"]
         self.through("Done\n", INJECTS, "Done\n")
         self.assertEqual(self.at(), "security")
-        self.assertIn("parks the run", self.line("CHANGES_NEEDED"))
+        self.assertIn("stops the run", self.line("CHANGES_NEEDED"))
         self.assertIn("though ai-review reads first", self.line("CHANGES_NEEDED"))
 
     def test_where_says_a_held_stop_wins_over_the_route_of_security(self):
@@ -403,7 +403,7 @@ class Kept(Case):
         copy.write_text("test")
         self.tools.read_file = lambda path: path.read_text() if path.exists() else None
         self.through(self.TESTED, PASS)
-        self.assertIn("TEST=t.Case.test", self.sent("implement"))
+        self.assertIn("TEST=t.Case.test", self.sent("build"))
 
     def test_a_dispute_of_securitys_finding_leaves_the_test_of_ai_review_on(self):
         said = "## Disputed\n\n- F1 from security: no\n- F2 from ai-review: no\n- F3: no\n"
@@ -411,12 +411,12 @@ class Kept(Case):
 
     def test_a_round_from_both_counts_as_one_failed_fix_for_each(self):
         self.through("Done\n", BLOCKS, INJECTS, "Done\n")
-        self.assertEqual([a["sender"] for a in self.run.premises["implement"]], ["ai-review security"])
+        self.assertEqual([a["sender"] for a in self.run.premises["build"]], ["ai-review security"])
         self.tools.fixed = ["a.py"]
         self.engine._check_passed(self.run, "ai-review")
-        self.assertEqual([a["sender"] for a in self.run.premises["implement"]], ["security"])
+        self.assertEqual([a["sender"] for a in self.run.premises["build"]], ["security"])
         self.engine._check_passed(self.run, "security")
-        self.assertEqual(self.run.premises["implement"], [])
+        self.assertEqual(self.run.premises["build"], [])
 
 
     def test_a_run_saved_before_the_update_goes_back_straight_from_ai_review(self):
@@ -427,7 +427,7 @@ class Kept(Case):
         saved.write_text(json.dumps(data))
         self.run = self.engine.store.load("r", "1")
         self.through("Done\n", BLOCKS)
-        self.assertEqual((self.at(), self.count("security")), ("implement", 0))
+        self.assertEqual((self.at(), self.count("security")), ("build", 0))
 
 
 class SteppedBetween(Case):
@@ -439,7 +439,7 @@ class SteppedBetween(Case):
         self.finish()
         self.clash_below()
         if clash:  # a step of `fix-conflict`, which stands between the two the same way
-            self.run.pipeline["steps"].insert(self.run.index_of("security"), {"id": "fix-conflict", "kind": "agent", "prompt": "implement.md", "clash": True})
+            self.run.pipeline["steps"].insert(self.run.index_of("security"), {"id": "fix-conflict", "kind": "agent", "prompt": "build.md", "clash": True})
         self.finish(text)
         self.assertEqual(self.at(), "restack")
         self.tools.ancestor, self.tools.conflict = True, False
@@ -454,17 +454,17 @@ class SteppedBetween(Case):
     def test_both_reports_go_back_in_one_round(self):
         self.held(BLOCKS)
         self.joined()
-        self.assertEqual((self.at(), self.run.rounds), ("implement", 1))
-        self.assertIn("`security` asked for changes too", self.sent("implement"))
+        self.assertEqual((self.at(), self.run.rounds), ("build", 1))
+        self.assertIn("`security` asked for changes too", self.sent("build"))
 
     def test_needs_you_stops_once_security_has_read(self):
         self.held(NEEDS, clash=True)
         self.joined()
-        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "ai-review"))
 
 
 class Restacked(Case):
-    """The branch below clashes after the reviewers sent work back, and before `implement` starts."""
+    """The branch below clashes after the reviewers sent work back, and before `build` starts."""
 
     SAVED = ("fix.md", "ai-review")
 
@@ -484,9 +484,9 @@ class Restacked(Case):
         return self.run.next_prompt, self.run.sent_back
 
     def fixes(self, *reviewers):
-        self.assertEqual(self.at(), "implement")
+        self.assertEqual(self.at(), "build")
         for name in SAW:
-            self.assertEqual(f"{name}.md" in self.sent("implement"), name in reviewers, name)
+            self.assertEqual(f"{name}.md" in self.sent("build"), name in reviewers, name)
 
     def test_restack_gets_its_own_prompt(self):
         self.sent_back()
@@ -500,7 +500,7 @@ class Restacked(Case):
         self.sent_back()
         self.assertNotIn(told, self.sent("restack"))
         self.moved()
-        self.assertIn(told, self.sent("implement"))
+        self.assertIn(told, self.sent("build"))
 
     def test_what_became_of_a_protected_diff_is_still_told_after_restack(self):
         self.sent_back(held="usage")
@@ -508,7 +508,7 @@ class Restacked(Case):
         self.engine.throttle.held = ""
         self.run = self.engine.advance(self.run)
         self.moved()
-        self.assertIn("The diff was not applied.", self.sent("implement"))
+        self.assertIn("The diff was not applied.", self.sent("build"))
 
     def test_the_saved_prompt_waits_until_restack_is_done(self):
         self.sent_back(held="usage")
@@ -518,7 +518,7 @@ class Restacked(Case):
         self.assertEqual((self.count("restack"), self.saved()), (1, self.SAVED))
         self.engine.throttle.held = "usage"
         self.moved()
-        self.assertEqual((self.at(), self.saved()), ("implement", self.SAVED))
+        self.assertEqual((self.at(), self.saved()), ("build", self.SAVED))
         self.assertNotIn("restack", self.run.premises)
         self.engine.throttle.held = ""
         self.run = self.engine.advance(self.run)
@@ -549,9 +549,9 @@ class Restacked(Case):
     def failed(self):
         self.sent_back()
         self.finish(report("FAILED"))
-        self.assertEqual((self.run.status, self.at(), self.saved()), ("parked", "restack", self.SAVED))
+        self.assertEqual((self.run.stands, self.at(), self.saved()), ("stop", "restack", self.SAVED))
 
-    def test_a_retry_of_a_parked_restack_keeps_the_findings(self):
+    def test_a_retry_of_a_held_restack_keeps_the_findings(self):
         self.failed()
         self.run = self.engine.retry(self.run)
         self.assertNotIn("ai-review.md", self.sent("restack"))
@@ -562,12 +562,12 @@ class Restacked(Case):
         self.sent_back()
         note.note(self.engine, ["note", "1", "Take their side.", "--stop", "--no-done-line"])
         self.run = self.engine.store.load("r", "1")
-        self.assertEqual((self.run.status, self.at(), self.saved()), ("parked", "restack", self.SAVED))
+        self.assertEqual((self.run.stands, self.at(), self.saved()), ("stop", "restack", self.SAVED))
         self.run = self.engine.retry(self.run)
         self.moved()
         self.fixes("ai-review", "security")
 
-    def test_a_pass_of_a_parked_restack_keeps_the_findings(self):
+    def test_a_pass_of_a_held_restack_keeps_the_findings(self):
         self.failed()
         self.tools.ancestor, self.tools.conflict = True, False  # moved by hand
         self.run = self.engine.accept(self.run)
@@ -577,7 +577,7 @@ class Restacked(Case):
 class ClashFix(Case):
     def test_fix_conflict_uses_up_the_prompt_qa_sends_it_back_with(self):
         first, qa = self.run.pipeline["steps"][0], self.run.pipeline["steps"][-1]
-        fix = {"id": "fix-conflict", "kind": "agent", "prompt": "implement.md", "clash": True}
+        fix = {"id": "fix-conflict", "kind": "agent", "prompt": "build.md", "clash": True}
         self.run.pipeline["steps"] = [first, fix, qa | {"then": {"FAILED": {"goto": "fix-conflict", "max": 2, "prompt": "fix-conflict.md"}}}]
         self.through("Done\n", "Done\n", report("FAILED"))
         self.assertIn("mechanical", self.sent("fix-conflict"))
@@ -594,15 +594,15 @@ class SentOn(Case):
         for _ in range(2):
             self.tools.statuses[self.run.step_agent or self.run.agent] = "gone"
             self.run = self.engine.advance(self.run)
-        self.assertEqual(self.run.status, "parked")
+        self.assertEqual(self.run.stands, "stop")
 
     def passed(self):
-        return [e["step"] for e in self.engine.store.events(self.run) if e["type"] == "passed"]
+        return [e["step"] for e in self.engine.store.events(self.run) if e["type"] == "overridden"]
 
     def test_a_review_it_goes_past_never_reads_again(self):
         self.stop()
         self.run = self.engine.send_to(self.run, "security", "Go on")
-        self.assertEqual((self.at(), self.passed()), ("security", ["implement", "ai-review"]))
+        self.assertEqual((self.at(), self.passed()), ("security", ["build", "ai-review"]))
         self.finish(PASS)
         self.assertEqual((self.at(), self.count("ai-review")), ("qa", 0))
 
@@ -629,8 +629,8 @@ class SentOn(Case):
 
     def test_a_send_within_a_conflict_fix_leaves_the_reviews_to_read_the_merge(self):
         self.through("Done\n", PASS, PASS)
-        self.run.pipeline["steps"][self.run.step : self.run.step] = [{"id": name, "kind": "agent", "prompt": "implement.md", "clash": True} for name in ("fix-conflict", "fix-check")]
-        self.run.base_tip, self.run.status, self.run.phase = "tip", "parked", ""
+        self.run.pipeline["steps"][self.run.step : self.run.step] = [{"id": name, "kind": "agent", "prompt": "build.md", "clash": True} for name in ("fix-conflict", "fix-check")]
+        self.run.base_tip, self.run.stands, self.run.phase = "tip", "stop", ""
         self.tools.build, self.tools.fixed = self.tools.build + 1, ["a.py", "b.py"]  # the merge changed what both read
         self.run = self.engine.send_to(self.run, "fix-check", "Go on")
         self.assertEqual((self.at(), self.passed()), ("fix-check", ["fix-conflict"]))
@@ -648,16 +648,16 @@ class Backstop(Case):
 
     def test_held_findings_go_back_before_the_next_step(self):
         self.broken(BLOCKS)
-        self.assertEqual((self.at(), self.run.rounds), ("implement", 1))
-        self.assertIn("ai-review.md", self.sent("implement"))
+        self.assertEqual((self.at(), self.run.rounds), ("build", 1))
+        self.assertIn("ai-review.md", self.sent("build"))
         self.through("Done\n", PASS, PASS)
         self.assertEqual(self.at(), "qa")
 
     def test_a_held_question_stops_the_run(self):
         self.broken(NEEDS)
-        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.assertEqual((self.run.stands, self.at()), ("stop", "ai-review"))
         self.run = self.engine.accept(self.run)
-        self.assertEqual((self.run.status, self.at()), ("running", "security"))
+        self.assertEqual((self.run.stands, self.at()), ("working", "security"))
         self.finish(PASS)
         self.assertEqual(self.at(), "qa")
 

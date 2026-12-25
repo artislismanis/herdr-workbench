@@ -6,4 +6,4 @@ It knows the tokens that the [commit scan](../../../../docs/reference/safety.md#
 
 ### A failed hook shows on the run
 
-Claude Code notes in the transcript where the hook breaks or runs out of time. It does the same where the hook finds a token in a failed call. The next tick reads that note, logs `output_unhidden` on the run and notifies you. `workshop explain` lists the event. A hook of your own that times out after a tool call counts too. The note doesn't say whose hook it was. The Lead tab has no run, and nor has a talk in your main checkout. There the error shows in the pane alone.
+Claude Code notes in the transcript where the hook breaks or runs out of time. It does the same where the hook finds a token in a failed call. The next tick reads that note, logs `output_unhidden` on the run and notifies you. `workshop explain` lists the event. A hook of your own that times out after a tool call counts too. The note doesn't say whose hook it was. The Principal has no run, and nor has a talk in your main checkout. There the error shows in the pane alone.

@@ -23,7 +23,7 @@ class OddFileName(base.World):
         git(self.work, "commit", "-q", "-m", "sub")
         copy = base.TestCopies.copy(self, "workshop/7")
         base.TestCopies.session(self, copy)
-        self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+        self.stopped(stands="finished", landed="merged", merged_by="ann", worktree="")
         (copy / "sub").mkdir(exist_ok=True)
         (copy / "sub" / os.fsdecode(b"caf\xe9")).write_text("mine")
         self.look()

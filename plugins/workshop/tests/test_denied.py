@@ -32,7 +32,7 @@ NAMED = "Where the person's workflow choices or the prompt of this step already 
 AGAIN = "Nor is a message that asks you to make the same call again."
 SKIP = "Can you finish the work without the command? Then leave it out, go on and list it in your report."
 STOP = "Stop only where you can't finish without it. Ask in `"
-FIRST = "The Lead tab is told to review that ask first."
+FIRST = "The Principal is told to review that ask first."
 NO_VALUES = "Copy no value from the command or the message."
 
 # A real wording of each kind, but for `tool_rule`, which is assumed. With MARKER where a command or a path goes.
@@ -119,8 +119,8 @@ class Logged(Case):
 
         # the next round: a subagent's call, and the first round's calls again, at the same time on a clock that stood still
         write(self.folder / "s" / "subagents" / "a.jsonl", first + exchange("c", WORDINGS["auto_mode"], self.now))
-        self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual([(e["step"], e["kind"]) for e in self.logged()][2:], [("implement", "auto_mode")])
+        self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual([(e["step"], e["kind"]) for e in self.logged()][2:], [("build", "auto_mode")])
 
 
 FAKE = "ghp_" + "a1B2" * 9
@@ -171,7 +171,7 @@ class KeptIn(Logged):
     def asks(self, run, question):
         (self.engine.store.files(run) / "ask.md").write_text(question, encoding="utf-8")
         for _ in range(2):  # a card that breaks the limits goes back once
-            if run.status != "waiting":
+            if run.stands != "wait":
                 self.tools.statuses["ws-fd420d-de-1"] = "idle"
                 self.now += 60
                 run = self.engine.advance(run)
@@ -213,7 +213,7 @@ class KeptIn(Logged):
         run = self.asks(self.start(), "Is it right?")
         run = lead.look(self.engine, run, {})
         self.assertIn("Never tell an agent to get round a denial", self.tools.asked[-1]["prompt"])
-        run.status, run.reason = "parked", "tasks failed: a test hung"
+        run.stands, run.reason = "stop", "tasks failed: a test hung"
         lead.look_stopped(self.engine, run, {})
         self.assertIn("never tells the step to get round a denial", self.tools.asked[-1]["prompt"])
 
@@ -234,7 +234,7 @@ class KeptIn(Logged):
         body, rule = "The whole description of the change.", "`git`, denied by `Bash(git push --force*)`"
         for command, text, left in (
             (f"cat <<EOF > x\n{body}\nEOF", body, body),
-            ('grep -E "qa|implement|proof" x', "I will implement it", "I will implement it"),
+            ('grep -E "qa|build|proof" x', "I will build it", "I will build it"),
             ("git push --force", f"git push --force\n- {spoken(rule)}", f"<denied command>\n- {rule}"),
             ("git push --force", "denied by `Bash(git push --force)`", "denied by `Bash(<denied command>)`"),
             ("curl -u a:b x*", "denied by `Bash(curl -u a:b x*)`", "denied by `Bash(<denied command>)`"),
@@ -313,7 +313,7 @@ class Outlets(Case):
     def test_each_word_of_a_person_keeps_what_a_denied_command_also_says(self):
         words = "Run git status first"
         acts = {
-            "pass": lambda run: self.engine.accept(run, words),
+            "override": lambda run: self.engine.accept(run, words),
             "budget": lambda run: self.engine._carry_on(run, run.current, words),
             "drop": lambda run: self.engine.drop(run, words),
             "reject": lambda run: self.engine.reject(run, words),
@@ -330,9 +330,9 @@ class Outlets(Case):
                 self.tools.denied_text = {"a": "git status && git push --force"}
                 if "gate" in name or name == "reject":
                     run.pipeline["steps"].insert(1, {"id": "plan-ok", "kind": "gate", "report": "tasks", "then": {"REJECTED": {"goto": "tasks", "max": 2}}})
-                    run.step, run.status = 1, "waiting"
+                    run.step, run.stands = 1, "wait"
                 elif "review" in name:
-                    run.status, run.pr, run.step = "done", "https://example.invalid/pull/1", len(run.pipeline["steps"])
+                    run.stands, run.pr, run.step = "finished", "https://example.invalid/pull/1", len(run.pipeline["steps"])
                 else:
                     if "finding" in name:
                         run.pipeline["steps"].insert(1, {"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "NEEDS_YOU"]})
@@ -366,13 +366,13 @@ class Outlets(Case):
         with mock.patch.object(self.engine, "_deny_rules", return_value=[rule]):
             self.engine._park(run, "stopped", "broken")
             self.engine._wait(run, "asks", "question")
-        run.status, run.denied_step = "running", {run.current["id"]: [denied_label("Bash", "bash_rule", "git push --force", [rule])]}
+        run.stands, run.denied_step = "working", {run.current["id"]: [denied_label("Bash", "bash_rule", "git push --force", [rule])]}
         (self.engine.store.files(run) / "ask.md").write_text("Ask: what now?", encoding="utf-8")
         for _ in range(2):  # a card that breaks the limits goes back once
-            if run.status != "waiting":
+            if run.stands != "wait":
                 self.tools.statuses["ws-fd420d-de-1"] = "idle"
                 run = self.engine.advance(run)
-        reasons = [str(e.get("reason", e.get("commands"))) for e in self.engine.store.history() if e["type"] in ("parked", "waiting", "refused")]
+        reasons = [str(e.get("reason", e.get("commands"))) for e in self.engine.store.history() if e.get("held_as", e["type"]) in ("stop", "wait", "refused")]
         self.assertEqual(len(reasons), 4)
         for out in (*self.source.sent[-3:], *reasons):
             self.assertIn(rule, out)
@@ -412,7 +412,7 @@ class Outlets(Case):
         run = self.start()
         self.tools.denied_commands = lambda work: {"a": COMMAND} if str(work) != "." else {}
         (self.engine.store.files(run) / "notes.json").write_text(json.dumps([{"file": "a.py", "line": 2, "note": COMMAND}]), encoding="utf-8")
-        run.status, run.tidied_from, run.worktree = "parked", run.worktree, ""
+        run.stands, run.tidied_from, run.worktree = "stop", run.worktree, ""
         self.engine.review(run)
         self.assertNotIn(PLAIN, str(self.tools.review_notes))
 
@@ -443,11 +443,11 @@ class Outlets(Case):
         words = "Run git status first"
         self.tools.denied_text = {"a": "git status && git push --force", "b": COMMAND}
         clean = self.engine._cleaner(self.start())
-        for name in ("brief.md", "qa.md", "feedback.md"):
+        for name in ("work-item.md", "qa.md", "feedback.md"):
             (self.root / name).write_text(f"{words}\n{COMMAND}\n", encoding="utf-8")
         rounds = [
             learn.Round("stopped, x", 0, COMMAND, True),
-            learn.Round("brief.md", 0, COMMAND, True, self.root / "brief.md", True),
+            learn.Round("work-item.md", 0, COMMAND, True, self.root / "work-item.md", True),
             learn.Round("qa.md", 0, "", True, self.root / "qa.md"),
             learn.Round("you rejected it", 0, words, True),
             learn.Round("feedback.md", 0, words, True, self.root / "feedback.md"),
@@ -474,9 +474,9 @@ def event(kind, tool, step):
 
 class Stats(unittest.TestCase):
     def test_stats_counts_by_kind_tool_and_step_most_first(self):
-        events = [event("auto_mode", "Bash", "qa"), event("path_rule", "Edit", "implement"), event("path_rule", "Edit", "implement")]
-        self.assertIn("Denied calls:\n  2 path_rule, Edit in implement\n  1 auto_mode, Bash in qa", stats(events))
-        self.assertEqual(stats_data(events)["denied"], [{"kind": "path_rule", "tool": "Edit", "step": "implement", "calls": 2}, {"kind": "auto_mode", "tool": "Bash", "step": "qa", "calls": 1}])
+        events = [event("auto_mode", "Bash", "qa"), event("path_rule", "Edit", "build"), event("path_rule", "Edit", "build")]
+        self.assertIn("Denied calls:\n  2 path_rule, Edit in build\n  1 auto_mode, Bash in qa", stats(events))
+        self.assertEqual(stats_data(events)["denied"], [{"kind": "path_rule", "tool": "Edit", "step": "build", "calls": 2}, {"kind": "auto_mode", "tool": "Bash", "step": "qa", "calls": 1}])
 
     def test_stats_prints_no_line_with_no_denied_call(self):
         self.assertNotIn("Denied calls", stats([]))

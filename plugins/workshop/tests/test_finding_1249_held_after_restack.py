@@ -31,7 +31,7 @@ class HeldAfterRestack(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         case.setUp()
         engine, tools = case.engine, case.tools
-        engine.store.save(Run(repo="repo", key="DE-0", repo_path=str(case.root), base="main", pipeline=to_draft(), branch="workshop/de-0", status="done"))
+        engine.store.save(Run(repo="repo", key="DE-0", repo_path=str(case.root), base="main", pipeline=to_draft(), branch="workshop/de-0", stands="finished"))
         run = engine.start("repo", "DE-1", case.root, "workshop/de-0", to_draft(), case.source, below="DE-0")
         run = case.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         tools.tips, tools.ancestor, tools.conflict = {"workshop/de-0": "new"}, False, True
@@ -41,7 +41,7 @@ class HeldAfterRestack(unittest.TestCase):
         run = case.finish_agent(run, run.step_agent, "restack", "VERDICT: DONE\n")
         self.assertEqual(run.current["id"], "ai-review")
         run = case.finish_agent(run, run.step_agent, "ai-review", SENT_BACK)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         case.other("DE-9")
         case.labelled.add("DE-9")
         run = case.built(run)  # a priority run took the same file while the builder reworked

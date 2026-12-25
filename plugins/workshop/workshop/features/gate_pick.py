@@ -15,7 +15,7 @@ from ..store import Run, read_state
 from ..workstreams import talked
 from . import asks, question_guard
 
-FULL = 100  # a saved backlog this long can lack an open ticket: gate_pick.md
+FULL = 100  # a saved backlog this long can lack an open work item: gate_pick.md
 QUESTION = {"ask": str, "why_now": list, "begun": (int, float), "at": (int, float)}
 
 
@@ -27,7 +27,7 @@ def on_a_plan(gate: dict[str, Any]) -> bool:
 
 
 def counts(run: Run, gate: dict[str, Any]) -> bool:
-    """Whether this gate asks about the plan of a ticket or of a rework. The others take no pick as a yes."""
+    """Whether this gate asks about the plan of a work item or of a rework. The others take no pick as a yes."""
     return on_a_plan(gate) and not (run.reviewing or run.fixing or run.analysing or run.sweeping or run.merged_by or run.deployed)
 
 
@@ -84,12 +84,12 @@ def named(run: Run, paths: list[str]) -> list[str]:
 
 
 def shares(engine: Engine, run: Run, gate: dict[str, Any]) -> str:
-    """Which deliveries that haven't landed share the ticket's files, whether or not the file hold would wait for them. `nothing` is only for a list that matched none."""
+    """Which deliveries that haven't landed share the work item's files, whether or not the file hold would wait for them. `nothing` is only for a list that matched none."""
     try:
         line = re.findall(r"^FILES:(.*)$", plan_of(engine, run, gate), re.MULTILINE)[-1:]
-        if not (ours := named(run, talked(engine.store, run.repo, run.ticket)) or named(run, listed(line) if "".join(line).strip() else [])):
-            return "not known, as the ticket has no list of files"
-        others = [one for one in engine.store.all() if one.repo == run.repo and one.key != run.ticket and delivers(one) and not (one.landed or one.merged_by)]
+        if not (ours := named(run, talked(engine.store, run.repo, run.work_item)) or named(run, listed(line) if "".join(line).strip() else [])):
+            return "not known, as the work item has no list of files"
+        others = [one for one in engine.store.all() if one.repo == run.repo and one.key != run.work_item and delivers(one) and not (one.landed or one.merged_by)]
         hits = {hit.run.key: hit.path for hit in reversed(list(sharing(engine.store, engine.tools, others, ours, set(), engine.clock(), [])))}
         blank = [name(one) for one in others if one.key not in hits and not named(run, counted(engine.store, engine.tools, one)[0])]
     except Exception as failed:
@@ -99,20 +99,20 @@ def shares(engine: Engine, run: Run, gate: dict[str, Any]) -> str:
 
 
 def ask_queue(engine: Engine, cfg: dict[str, Any], run: Run, gate: dict[str, Any]) -> None:
-    """Saves the question with its facts, as the list reads files alone. It shows once the run has left the ticket designed."""
-    ref, lines = f"{run.repo}/{run.ticket}", []
+    """Saves the question with its facts, as the list reads files alone. It shows once the run has left the work item designed."""
+    ref, lines = f"{run.repo}/{run.work_item}", []
     try:
-        title = question_guard.titled(cfg, run.repo, run.ticket)
+        title = question_guard.titled(cfg, run.repo, run.work_item)
     except Exception as failed:
         title = ref
         lines.append(f"Title: {question_guard.unread(failed)}.")
     try:
-        lines.append(question_guard.rated(engine, cfg, run.repo, run.ticket, "not known, as no label or prepare talk gave one"))
+        lines.append(question_guard.rated(engine, cfg, run.repo, run.work_item, "not known, as no label or prepare talk gave one"))
     except Exception as failed:
         lines.append(f"Size: {question_guard.unread(failed)}. Risk: {question_guard.unread(failed)}.")
-    lines += [f"Waits on: {question_guard.waits_on(cfg, run.repo, run.ticket)}.", f"Shares files with: {shares(engine, run, gate)}."]
+    lines += [f"Waits on: {question_guard.waits_on(cfg, run.repo, run.work_item)}.", f"Shares files with: {shares(engine, run, gate)}."]
     try:
-        if run.ticket in rules.prepare_source(cfg, run.repo).queued():
+        if run.work_item in rules.prepare_source(cfg, run.repo).queued():
             return
     except Exception as failed:
         lines.append(f"In the queue already: {question_guard.unread(failed)}.")
@@ -125,7 +125,7 @@ def _kept(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def queue_rows(engine: Engine, state: dict[str, Any], runs: list[Run], old: bool) -> list[asks.Found]:
-    """Each question on the queue that still stands. One whose ticket moved some other way goes, unless `old` says the runs may be out of date."""
+    """Each question on the queue that still stands. One whose work item moved some other way goes, unless `old` says the runs may be out of date."""
     kept = _kept(state)
     if not kept:
         return []
@@ -139,12 +139,12 @@ def queue_rows(engine: Engine, state: dict[str, Any], runs: list[Run], old: bool
                 del kept[ref]
         elif prep.landed:
             options = [(1, "Queue it", "queue", ""), (2, "Leave it designed", "", "")]
-            found.append(asks.Found(f"{asks.QUEUE_ROW}{ref}|{entry['at']}", "queue", entry["ask"], ref=ref, why_now=entry["why_now"], options=options, holds_up="Only this ticket waits.", order=(False, rank("decide")), holds=[ref], repo=repo, key=key))
+            found.append(asks.Found(f"{asks.QUEUE_ROW}{ref}|{entry['at']}", "queue", entry["ask"], ref=ref, why_now=entry["why_now"], options=options, holds_up="Only this work item waits.", order=(False, rank("decide")), holds=[ref], repo=repo, key=key))
     return found
 
 
 def _moved(backlog: dict[str, Any], key: str, since: float) -> bool:
-    """Whether a read of the backlog since the question opened has the ticket queued, or proves it's no longer open."""
+    """Whether a read of the backlog since the question opened has the work item queued, or proves it's no longer open."""
     if backlog.get("polled_at", 0) <= since:
         return False
     items = backlog.get("items", [])
@@ -153,7 +153,7 @@ def _moved(backlog: dict[str, Any], key: str, since: float) -> bool:
 
 
 def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
-    """Asks the source about each ticket with a question on the queue that the saved backlog doesn't list. The list and the board read files alone, so they can't."""
+    """Asks the source about each work item with a question on the queue that the saved backlog doesn't list. The list and the board read files alone, so they can't."""
     backlog, unread = read_state(engine.store, SNAPSHOT).get("repos", {}), None
     for ref in _kept(read_state(engine.store, asks.STATE)):
         repo, _, key = ref.partition("/")
@@ -163,7 +163,7 @@ def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
             source = rules.prepare_source(cfg, repo)
             if source.closed(key) or key in source.queued():
                 close_queue(engine, ref)
-        except STOPS as failed:  # one ticket that can't be read holds up no other
+        except STOPS as failed:  # one work item that can't be read holds up no other
             unread = failed
     if unread:
         raise unread

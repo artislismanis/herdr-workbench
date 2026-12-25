@@ -12,7 +12,7 @@ Caused by: the line of the change that causes it
 
 Four faults always block and need none of the three. The body then has the line `Always blocks:` with one of these values:
 
-- `done line`: a done line of the ticket isn't met.
+- `done line`: a done line of the work item isn't met.
 - `security`: a security fault. A heading that starts with the word `Security` counts too.
 - `data`: lost or corrupt data.
 - `empty test`: a test that tests nothing.
@@ -30,4 +30,4 @@ Workshop turns a `blocking` finding into a `note`, unless it has all three lines
 
 A light review can end up with notes alone. Workshop then asks the reviewer for the verdict that fits. After two asks, workshop writes `PASS` itself.
 
-Workshop goes by the prompt it sent for that round. Where that prompt didn't ask for the lines, each finding keeps its kind. The full review prompts, `security` and an independent review never ask.
+Workshop goes by the prompt it sent for that round. Where that prompt didn't ask for the lines, each finding keeps its kind. The full review prompts, `security` and a second AI review never ask.

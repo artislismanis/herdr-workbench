@@ -20,14 +20,14 @@ from test_plan_check import repo  # noqa: E402
 
 BEFORE = {"a.py": "def one():\n    return 1\n\n\ndef two():\n    return 2\n"}
 AFTER = {"a.py": "def one():\n    return 3\n\n\ndef two():\n    return 2\n"}
-PIPELINE = {"name": "ticket", "steps": [{"id": "tasks"}, {"id": "implement"}, {"id": "qa"}]}
+PIPELINE = {"name": "ticket", "steps": [{"id": "tasks"}, {"id": "build"}, {"id": "qa"}]}
 CODE = "class Run:\n    a: int = 0\n    b: int = 0\n\n\nEVENTS = {\n    \"x\": 1,\n    \"y\": 2,\n}\n\n\ndef one():\n    return 1\n"
 FIELD, ROW = "    b: int = 0\n", "    \"y\": 2,\n"
 HELD = "Waits for DE-0, which has changed `a.py#one` too, until its PR merges."
 
 
 class BuiltParts(Case):
-    """A run that has left implement is counted by what its branch changes, not by its plan."""
+    """A run that has left build is counted by what its branch changes, not by its plan."""
 
     def setUp(self):
         super().setUp()
@@ -115,12 +115,12 @@ class BuiltParts(Case):
             with self.subTest(after=after, planned=planned):
                 self.assertEqual(self.reason_beside(code, after, planned), part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
 
-    def test_a_run_that_has_not_left_implement_counts_by_its_plan(self):
+    def test_a_run_that_has_not_left_build_counts_by_its_plan(self):
         self.other(step=1)
         self.assertEqual(self.tasks_ends("a.py#two").reason, "Waits for DE-0, which plans to change `a.py#two` too, until its PR merges.")
 
-    def test_a_run_sent_back_to_implement_counts_by_its_diff(self):
-        self.other(step=1, ran=["tasks", "implement"])
+    def test_a_run_sent_back_to_build_counts_by_its_diff(self):
+        self.other(step=1, ran=["tasks", "build"])
         self.assertEqual(self.tasks_ends("a.py#two").reason, "")
 
     def test_a_held_run_goes_on_once_the_diff_shares_nothing_with_it(self):
@@ -253,7 +253,7 @@ class BuiltParts(Case):
         self.engine.advance(run)
         self.assertEqual(self.failures(), ["built parts: ToolError('no origin/main')"])
 
-    def test_a_queued_ticket_is_checked_against_the_diff(self):
+    def test_a_queued_work_item_is_checked_against_the_diff(self):
         self.other()
         cfg = {"repos": {"repo": {"overlap_waits_for": "merge"}}}
         for listed, reason in (("a.py#two", ""), ("a.py#one", HELD)):

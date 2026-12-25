@@ -144,7 +144,7 @@ class Runs(Case):
         self.engine.advance(run)
         self.assertEqual(self.tools.stopped, [4242])  # the limit counts from the start
 
-    def test_a_ticket_whose_pipeline_never_watches_ci_is_refused(self):
+    def test_a_work_item_whose_pipeline_never_watches_ci_is_refused(self):
         with self.assertRaisesRegex(Park, "no `ci` step after `qa`"):
             self.at("qa", load("gated"))
         self.commands.pop("touched")
@@ -154,8 +154,8 @@ class Runs(Case):
         for touched in (True, False):
             if not touched:
                 self.commands.pop("touched")
-            run = self.engine.advance(self.at("implement", **({} if touched else {"restart": True})))
-            sent = max(self.engine.store.files(run).glob("prompt-implement-*.md"), key=lambda path: path.stat().st_mtime_ns).read_text(encoding="utf-8")
+            run = self.engine.advance(self.at("build", **({} if touched else {"restart": True})))
+            sent = max(self.engine.store.files(run).glob("prompt-build-*.md"), key=lambda path: path.stat().st_mtime_ns).read_text(encoding="utf-8")
             self.assertEqual("Never run the full test suite" in sent, touched)
             self.assertEqual("workshop suite --" in sent, not touched)
 
