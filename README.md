@@ -62,7 +62,7 @@ The run ends in a draft PR for you to review. The board says when it needs you.
 
 ### If a step fails
 
-- **The install warned of a missing tool:** add the tool, then run `./install.sh` again. Without herdr, the install skips the plugins and the `workshop` command.
+- **A tool is missing:** `./install.sh --check` lists it. Add it, then run `./install.sh` again. Without herdr, the install skips the plugins and the `workshop` command.
 - **The shell can't find `workshop`:** put `~/.local/bin` on your `PATH`.
 - **GitHub says a label is missing:** a new repo has neither. Create them once with `gh label create size-s` and `gh label create risk-low`.
 - **Someone else changed the issue last:** workshop won't start it. The text of an issue steers the agent. Read it, then add `--over-cap` to the start command.

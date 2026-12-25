@@ -22,7 +22,8 @@ generated: { by: claude-code/opus-5.6, at: "2026-12-25T19:15:01Z" }
 The install needs herdr, `wt`, hunk and `gh` on your `PATH`. The minimum of each is in the file `pins`.
 
 - When a tool is too old, the install stops before it writes anything. It says which tool to upgrade.
-- When a tool is missing, the install warns and goes on. Without `herdr`, it skips each part marked "needs herdr" below. Without hunk, it skips the `hunk-review` skill.
+- When herdr or hunk is missing, the install warns and goes on. Without `herdr`, it skips each part marked "needs herdr" below. Without hunk, it skips the `hunk-review` skill.
+- When `wt` or `gh` is missing, the install goes on without a warning. `./install.sh --check` lists them, and `workshop doctor` fails on them.
 - When it can't read a version, it warns and goes on.
 
 [wsl-starter-script](https://github.com/artislismanis/wsl-starter-script) installs the tools. It then runs this installer at a pinned commit.
