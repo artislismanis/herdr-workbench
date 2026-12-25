@@ -529,10 +529,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if not tip:
             return
         # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
-        sat = [*known, *(e[k] for e in self.store.events(run) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
+        on_branch = [r for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch)]
+        sat = [*known, *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
         if not run.held_theirs:
-            shared = any(r.held_theirs for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch))
-            if not shared and not self.tools.made_elsewhere(work, run.branch, tip, sat):
+            if not any(r.held_theirs for r in on_branch) and not self.tools.made_elsewhere(work, run.branch, tip, sat):
                 return
             run.held_theirs = True
             self.save(run)
