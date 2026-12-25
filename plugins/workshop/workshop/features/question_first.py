@@ -44,6 +44,10 @@ def hung(lead: str, text: str, width: int, style: str = "") -> list[Line]:
     return [plain(f"{' ' * len(lead) if n else lead}{row.text}", style) for n, row in enumerate(rows)]
 
 
+def key_line(keys: list[tuple[str, int]]) -> list[Line]:
+    return [Line([span for label, key in keys for span in (Span(f" {label} ", "button", f"key:{key}"), Span(" "))])] if keys else []
+
+
 def view(one: Found, about: str, keys: list[tuple[str, int]], rest: list[Line], width: int) -> list[Line]:
     lines: list[Line] = []
     for n, part in enumerate(parts(one)):
@@ -57,5 +61,5 @@ def view(one: Found, about: str, keys: list[tuple[str, int]], rest: list[Line], 
             lines += hung(f"{'›' if first else ' '} {at}. ", text, width, "bold" if first else "")
         lines += [plain()] * bool(part.advice) + [row for line in part.advice for row in wrapped(line, width)]
     if keys:
-        lines += [plain(), Line([span for label, key in keys for span in (Span(f" {label} ", "button", f"key:{key}"), Span(" "))])]
+        lines += [plain(), *key_line(keys)]
     return [*lines, plain(), rule(BELOW, width), *rest] if rest else lines

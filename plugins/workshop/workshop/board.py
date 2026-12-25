@@ -363,7 +363,8 @@ class Board:
 
         one = question_first.asked(self.standing(), ref)
         if one is None:
-            return self.story(ref, width)
+            keys = question_first.key_line(self.question_keys(ref, None))
+            return [*keys, *[plain()] * bool(keys), *self.story(ref, width)]
         rest: list[Line] = []
         if one.kind not in question_first.WHOLE:
             try:
@@ -377,13 +378,13 @@ class Board:
         """The keys under a question, for the run they act on. None while you type, as a click would add its letter."""
         if self.asking or self.finding:
             return []
-        if one.kind == "lead":
+        if one and one.kind == "lead":
             return [("a answer", ANSWER)]
-        run = self.run_of(ref)
-        if run is None or one.run is None or named(run) != named(one.run) or ANSWER not in self.run_actions(run):
+        run, row = self.run_of(ref), self.standing().row_of(ref)
+        if run is None or ANSWER not in self.run_actions(run) or (one.run is None if one else row is None or row.group not in ("Needs you", "Snoozed")):
             return []
         code, key = LINK_KEYS["diff"]
-        return [*[("a answer", ANSWER), ("t talk", TALK_FIRST)] * bool(one.cards), *[("v report", REPORT)] * bool(self.step_file(run)), *[(f"{key} diff", code)] * bool(run.worktree and run.pane)]
+        return [*[("a answer", ANSWER), ("t talk", TALK_FIRST)] * bool(one is None or one.cards), *[("v report", REPORT)] * bool(self.step_file(run)), *[(f"{key} diff", code)] * bool(run.worktree and run.pane)]
 
     def story(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
         if (item := self.ticket(ref)) and ref:

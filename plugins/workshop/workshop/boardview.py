@@ -614,7 +614,7 @@ def pull_rank(pr: dict[str, Any], run: Run | None) -> tuple[int, str]:
 
 
 def run_for(runs: list[Run], ref: tuple[str, str] | None) -> Run | None:
-    """The run behind a row. On a PR, what's working on it now comes before the delivery that made it."""
+    """The run behind a row, whose question it has and which its keys act on. On a PR, what's working on it now comes before the delivery that made it."""
     found = [r for r in runs if ref in ((r.repo, r.key), ("#pr", r.pr))]
     return next((r for r in found if r.on_a_pr and not r.landed), found[0] if found else None)
 
@@ -775,6 +775,7 @@ class Standing:
         """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
         self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
         self.events, self.admin, self.landing = events, admin, landing or Landing()
+        self.runs = runs
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
         self.prs = {p["url"]: p for p in items}
         self.settled: dict[tuple[str, str], float] = {}
@@ -932,11 +933,17 @@ class Standing:
     def take(self, found: list[Any]) -> "Standing":
         """Gives each row its decision from the numbered list, and each open question of the Lead a row on Now."""
         runs = {(one.run.repo, one.run.key): one for one in found if one.run}
-        urls = {url: one for one in sorted(found, key=lambda one: not one.run) for url in one.names}
+        urls = {url: one for one in found if not one.run for url in one.names}
+        behind: dict[tuple[str, str], list[Run]] = {}
+        for run in self.runs:  # by row, so each row isn't a scan of all the runs
+            for ref in ((run.repo, run.key), ("#pr", run.pr)):
+                behind.setdefault(ref, []).append(run)
         for row in self.rows:
             if row.group in ("Needs you", "Snoozed"):
-                both = [runs.get((run.repo, run.key)) for run in (run_for(row.people, row.ref), row.run) if run]  # the run the keys act on first: features/question_first.md
-                row.asked = next(filter(None, both), None) if row.run and heading(row.run) == "Needs you" else urls.get(row.url)
+                run = None if row.red else run_for(behind.get(row.ref, []), row.ref)
+                row.asked = runs.get((run.repo, run.key)) if run else None
+                if not row.asked and not live(run):
+                    row.asked = urls.get(row.url)  # of the PR, never of another run: features/question_first.md
         for one in (one for one in found if one.kind == "lead"):
             entry = self.hold.snoozed.get(one.ident)
             aside = bool(entry) and asleep(entry, one.ident, self.now)

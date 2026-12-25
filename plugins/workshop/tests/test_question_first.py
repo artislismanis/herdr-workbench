@@ -14,6 +14,7 @@ from test_board_keys import Screen
 from test_card import GOOD
 from workshop import stopcards
 from workshop.boardview import columns, wrapped
+from workshop.engine_base import DROPPED, MERGES, MERGING
 from workshop.stopcards import ACCEPTS_HOOKS, numbered
 
 WIDE = 169
@@ -125,32 +126,88 @@ class Side(World):
         self.assertEqual(self.question(board, ("#pr", url(7))).splitlines()[0], board.detail(("r", "1"), 90)[0].text)
 
     def test_the_list_the_right_side_and_a_agree_with_many_runs_on_one_pr(self):
-        """Any mix of a delivery, a fix, a reply and a review, each at any place."""
+        """Any mix of a delivery, a fix, a reply and a review, each at any place. You gave your go on what one of them lists."""
         rng = random.Random(1158)
         stops = (dict(status="parked", step=1), dict(status="waiting"), dict(status="running"), dict(status="running", your_turn=True), dict(status="done"))
         kinds = {"1": {"opened": True}, "ci-7": {"fixing": True}, "reply-7": {"replying": True}, "review-7": {"reviewing": True}}
-        opened = 0
-        for n in range(60):
+        opened = none = 0
+        for n in range(90):
             chosen = rng.sample(sorted(kinds), rng.randint(2, 4))
             for run in self.store.all():
                 self.store.path("r", run.key).unlink()
             for key in chosen:
                 self.add(key, pr=url(7), reason=f"{key} broke.", **rng.choice(stops), **kinds[key])
+            given = rng.choice(["", *chosen])
+            for run in self.store.all():
+                (self.store.files(run) / MERGES).write_text(url(8) + "\n" if run.key == given else "", encoding="utf-8")
+            self.store.write(MERGING, {url(8): {"run": f"r/{given}"}} if given else {})
             self.pr(7, mine=True, state="open")
             board = self.board()
-            for row in [row for row in board.standing().rows if row.asked]:
-                with self.subTest(n, runs=[(run.key, run.status, run.your_turn) for run in board.runs], ref=row.ref):
-                    self.assertTrue(self.question(board, row.ref).startswith(f"{row.asked.number}  "))
-                    text = self.question(board)
+            for row in [row for row in board.standing().rows if row.group == "Needs you"]:
+                with self.subTest(n, runs=[(run.key, run.status, run.your_turn) for run in board.runs], given=given, ref=row.ref):
+                    text = self.question(board, row.ref)
+                    if row.asked:
+                        self.assertTrue(text.startswith(f"{row.asked.number}  "))
+                        self.assertIn(row.asked.run, (None, board.run_of(row.ref)))
                     board.press(ord("a"), WIDE)
-                    if board.asking:
+                    self.assertEqual(" a answer" in text, bool(board.asking))
+                    if board.asking and row.asked:
                         opened += 1
                         self.assertIn(board.asking.question, text)
-                        self.assertIn(" a answer", text)
+                    elif board.asking:
+                        none += 1
+                        self.assertEqual(board.asking.key, f"r/{given}")
+                    if not row.asked:
+                        self.assertNotRegex(text, r"(?m)^[› ] \d+\. ")
+                    if board.asking:
                         board.press(27, WIDE)
-                    else:
-                        self.assertNotIn(" a answer", text)
         self.assertGreater(opened, 20)
+        self.assertGreater(none, 5)
+
+    def test_a_fix_at_work_hides_the_question_of_its_ticket(self):
+        self.add("1", status="parked", step=1, reason="The delivery broke.", opened=True, pr=url(7))
+        self.add("ci-7", status="running", fixing=True, pr=url(7))
+        self.pr(7, mine=True, state="open")
+        board = self.board()
+        [row] = [row for row in board.standing().rows if row.group == "Needs you"]
+        text = self.question(board, row.ref)
+        self.assertIsNone(row.asked)
+        self.assertNotRegex(text, r"^\d+  |(?m:^[› ] \d+\. )| a answer")
+        self.click(board, row.ref)
+        self.assertNotIn("peeked", [e.get("what") for e in self.store.history()])
+        self.assertIn("The delivery broke.", self.cli("needs-you")[1])
+
+    def test_the_merge_of_a_pr_is_not_asked_where_a_opens_the_card_of_its_fix(self):
+        fix = self.add("ci-7", status="waiting", reason="tasks asks: " + GOOD, fixing=True, pr=url(7))
+        (self.store.files(fix) / MERGES).write_text(url(8) + "\n", encoding="utf-8")
+        self.store.write(MERGING, {url(8): {"run": "r/ci-7"}})
+        self.add("reply-7", status="parked", reason="The reply broke.", replying=True, pr=url(7))
+        self.store.write(DROPPED, {url(7): {"why": "Checks failed.", "run": "", "told": True}})
+        self.pr(7, mine=True, state="open")
+        board = self.board()
+        self.assertIn("Merge it?", " ".join(one.ask for one in board.decisions))
+        text = self.question(board, ("#pr", url(7)))
+        self.assertNotRegex(text, r"Merge it\?|(?m:^[› ] \d+\. )")
+        self.assertIn(" a answer", text)
+
+    def test_the_merge_of_a_pr_is_not_asked_while_its_fix_is_at_work(self):
+        self.add("1", status="parked", step=1, reason="The delivery broke.", opened=True, pr=url(7))
+        self.add("ci-7", status="running", fixing=True, pr=url(7))
+        self.store.write(DROPPED, {url(7): {"why": "Checks failed.", "run": "", "told": True}})
+        self.pr(7, mine=True, state="open")
+        board = self.board()
+        self.assertIn("Merge it?", " ".join(one.ask for one in board.decisions))
+        [row] = [row for row in board.standing().rows if row.group == "Needs you"]
+        self.assertNotRegex(self.question(board, row.ref), r"Merge it\?|(?m:^[› ] \d+\. )| a answer")
+
+    def test_a_pr_that_a_fix_lists_has_no_question_of_the_fix(self):
+        fix = self.add("ci-7", status="waiting", reason="tasks asks: " + GOOD, fixing=True, pr=url(7))
+        (self.store.files(fix) / MERGES).write_text(url(8) + "\n", encoding="utf-8")
+        self.pr(7, mine=True, state="open"), self.pr(8, mine=True, state="approved")
+        board = self.board()
+        self.assertIn("Store widgets", self.question(board, ("#pr", url(7))))
+        self.assertIn(("#pr", url(8)), [row.ref for row in board.standing().rows if row.group == "Needs you"])
+        self.assertNotRegex(self.question(board, ("#pr", url(8))), r"Store widgets|(?m:^[› ] \d+\. )")
 
     def test_a_drafted_reply_comes_before_the_stop_of_its_ticket(self):
         self.add("1", status="parked", reason="The delivery broke.", opened=True, pr=url(7))

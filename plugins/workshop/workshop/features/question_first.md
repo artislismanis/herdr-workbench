@@ -18,11 +18,16 @@ A row under `Parked` or `Merging by itself` asks nothing. Its detail has no ques
 
 ## Two runs on one PR
 
-More than one run on a PR can wait for you. The keys pick one of them. A fix, reply or review comes before the ticket. You see the question of that run. Its row under `Needs you` has the same number.
+The keys on a PR act on one run. A fix, reply or review comes before the ticket. You see the question of that run and never of another. The list has the number of that same question.
 
-That run can have no question, as when it is at work. You then see the question of another run that waits. It has no keys under it.
+That run can have no question. You then see its state without options, and the list has no number. This happens in two cases:
 
-A drafted reply has a question and no keys.
+- The run is at work. No keys show.
+- The run is a fix, and you gave your go on the PRs it lists. `a` still opens its card. The keys show at the top.
+
+Other runs on the PR can wait for you too. `workshop needs-you` lists their questions.
+
+A drafted reply has a question and no keys. A red base is the one exception. Its row has the question on the base. A run that waits on the PR doesn't change that.
 
 ## Its keys
 
