@@ -1041,6 +1041,7 @@ class Steps:
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
         text += f"\n\n{run.edit_told}" if run.edit_told else ""
+        text += f"\n\n{step['answered']}" if "answered" in step else ""  # last, so nothing fills a mark in your answer
         text += self._restart_told(run, step)
         run.prompted_with = ["" if waits else run.next_prompt, "" if waits else run.sent_back, str(last or "")]
         if not waits:
@@ -1052,6 +1053,7 @@ class Steps:
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        step.pop("answered", None)  # only once sent, so a prompt that fails keeps your answer
         guidance.got(run, step, text)
         ladder.prompted(self, run, step)
         run.phase, run.started_at = "prompted", self.clock()

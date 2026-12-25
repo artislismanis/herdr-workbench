@@ -935,7 +935,9 @@ class JsonOutput(unittest.TestCase):
 
     def run_main(self, *argv, engine=None):
         out, err = io.StringIO(), io.StringIO()
-        with cli_patch("Engine", return_value=engine or mock.Mock()), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        engine = engine or mock.Mock()
+        engine.prompt_up.return_value = False
+        with cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             return main(list(argv)), out.getvalue(), err.getvalue()
 
     def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
@@ -952,7 +954,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, stands="wait")
-        with cli_patch("waited", side_effect=lambda root, work: work()):
+        with cli_patch("waited",side_effect=lambda root, work: work()):
             code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)
         self.assertEqual(code, 0)
         engine.wait_on_data.assert_called_once_with(engine.store.find.return_value)
@@ -1068,6 +1070,7 @@ class JsonOutput(unittest.TestCase):
 
 class Counting(unittest.TestCase):
     def run_main(self, engine, argv, config="[repos]\n"):
+        engine.prompt_up.return_value = False
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "config.toml").write_text(config, encoding="utf-8")
             with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
