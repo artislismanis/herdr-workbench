@@ -993,6 +993,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, stands="wait", step=1)
+        engine.prompt_up.return_value = False
         engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "answer")
         code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
         self.assertEqual(code, 0)
@@ -1003,6 +1004,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, stands="wait")
+        engine.prompt_up.return_value = False
         with cli_patch("waited", side_effect=lambda root, work: work()):
             code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)
         self.assertEqual(code, 0)
