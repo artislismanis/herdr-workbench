@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import workshop.engine  # noqa: E402,F401  # first, or the next imports form a cycle when run alone
 from workshop.board import Board  # noqa: E402
-from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
+from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, next_move, pull,pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES, SELF_REVIEW_FILES, SIDE_FILES  # noqa: E402
 from workshop.store import HERDR, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -714,6 +714,10 @@ class PRs(unittest.TestCase):
         posted = run("pr-7", "done", pr="u", reviewing=True, reviewed="abc", posted="abc")
         self.assertIn("With people 1", joined(pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted)))
         self.assertIn("waiting", next(line for line in pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted) if line.pr).text)
+
+    def test_the_next_move_on_your_unreviewed_green_pr_is_to_merge_it(self):
+        said = next_move(pr(move="you", state="ready to merge") | {"mine": True}, None, "")
+        self.assertEqual(said, "Nobody has to review it, so it's ready to merge.")
 
     def test_the_detail_leads_with_the_next_move_then_the_briefing(self):
         done = run("pr-7", "done", pr="u", reviewing=True)

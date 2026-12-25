@@ -7,3 +7,31 @@ status = { to = "state", values = ["running", "parked", "waiting", "done"] }
 
 [strings]
 "your turn" = "held"
+
+# `saved` is for saved runs and events. scripts/move_state.py reads it, and rename_words.py leaves it alone.
+[saved.state]
+"status" = "state"
+
+[saved.states]
+"running" = "working"
+"parked" = "held"
+"waiting" = "held"
+"done" = "finished"
+
+# The state of a run that has `your_turn` set.
+[saved.your_turn]
+"running" = "held"
+
+[saved.events]
+"parked" = "held"
+"waiting" = "held"
+
+# What each of these old events was, kept in the field that `mark` names.
+[saved.marks]
+"parked" = "stop"
+"waiting" = "wait"
+"held" = "limit"
+
+[saved.added]
+"mark" = "held_as"
+"no_code" = "unknown"

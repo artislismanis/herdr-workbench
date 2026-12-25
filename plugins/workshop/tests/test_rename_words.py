@@ -133,8 +133,8 @@ class Swaps(Repo):
         self.assertEqual(self.read(root), BEFORE)
 
     def test_an_untracked_file_the_history_and_its_own_files_stay(self):
-        kept = {name: "implement\n" for name in ("CHANGELOG.md", "docs/decisions/1.md", "scripts/rename_words.py",
-                "scripts/rename/t.toml", "plugins/workshop/tests/test_rename_words.py", "plugins/workshop/evals/free/recorded/gh.json")}
+        kept = {name: "# implement\n" for name in ("CHANGELOG.md", "docs/decisions/1.md", "scripts/rename_words.py",
+                "scripts/rename/t.toml", "scripts/move_state.py", "plugins/workshop/tests/test_rename_words.py", "plugins/workshop/tests/test_move_state.py", "plugins/workshop/evals/free/recorded/gh.json")}
         root = self.repo(kept)
         self.write(root, {"untracked.md": "implement\n"})
         self.run_script(root)
@@ -230,6 +230,11 @@ class Tables(Repo):
             self.assertIn("bad.toml: ", out)
             self.assertIn(key, out)
         self.assertEqual(self.read(root), {"implement.md": "implement\n"})
+
+    def test_the_names_of_saved_data_swap_nothing_in_a_checkout(self):
+        saved = '[saved.states]\nticket = "held"\nbuild = "implement"\n'
+        self.assertEqual(rename_words.load([self.table(TABLE + saved)]), rename_words.load([self.table(TABLE)]))
+        self.assertEqual(self.faults("saved = 1\n"), ["0.toml: unknown section `saved`"])
 
     def test_the_real_tables_swap_each_article_plural_and_capital_of_a_word(self):
         tables = rename_words.load(sorted(rename_words.TABLES.glob("*.toml")))[0]

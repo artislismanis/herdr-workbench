@@ -1843,9 +1843,9 @@ class Tools:
         self.reads[owner_repo(url)] += 1
         return _health(run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup"))
 
-    def conversation(self, url: str) -> dict[str, Any]:
-        """The PR's reviews, comments and threads, and viewer, your own login. The reply's brief and the watch both read it."""
-        if (hit := self._warmed("conversation", url)) is not None:
+    def conversation(self, url: str, fresh: bool = False) -> dict[str, Any]:
+        """The PR's reviews, comments and threads, and viewer, your own login. The reply's brief and the watch both read it. `fresh` is as in `pr_state`."""
+        if not fresh and (hit := self._warmed("conversation", url)) is not None:
             return hit
         self.reads[owner_repo(url)] += 1
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]

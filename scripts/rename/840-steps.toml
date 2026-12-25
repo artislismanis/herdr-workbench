@@ -37,3 +37,16 @@
 "self-review" = "your-review"
 "independent-review" = "second-ai-review"
 "prompt-evals-implement" = "prompt-evals-build"
+
+[saved.steps]
+"implement" = "build"
+"self-review" = "your-review"
+"independent-review" = "second-ai-review"
+"grill-plan" = "interview-work-item"
+"draft-plan" = "write-work-item"
+
+[saved.events]
+"independent_review" = "second_ai_review"
+
+[saved.config]
+"independent_review" = "second_ai_review"

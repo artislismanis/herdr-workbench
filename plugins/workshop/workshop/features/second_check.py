@@ -45,8 +45,18 @@ def covers(engine: Engine, cfg: Mapping[str, Any], run: Run) -> bool:
         return False
     if run.check_due:
         return True
-    found = [risk for risk in (run.cell.partition("-")[2], run.risk, engine.store.rated(run.repo, run.key)) if risk in RISKS]
+    found = [risk for risk in ratings(engine, run) if risk in RISKS]
     return bool(found) and max(found, key=RISKS.index) in wanted
+
+
+def ratings(engine: Engine, run: Run) -> tuple[str, str, str]:
+    """The risks workshop itself has given the run's ticket."""
+    return run.cell.partition("-")[2], run.risk, engine.store.rated(run.repo, run.key)
+
+
+def round_limit(run: Run) -> int:
+    """The rounds a failed second check has on a delivery, which a rework built with no yes shares."""
+    return next((s["then"]["CHANGES_NEEDED"]["max"] for s in run.pipeline["steps"] if s["id"] in ("security", "ai-review") and "CHANGES_NEEDED" in s.get("then", {})), 2)
 
 
 def holds(engine: Engine, run: Run, head: str) -> str:
@@ -359,8 +369,7 @@ def _send_back(engine: Engine, run: Run, said: dict[str, str]) -> None:
     engine._end_wait(run)
     engine._end_github_wait(run)
     run.status, run.reason, run.wake_at, run.your_turn = "running", "", 0.0, False
-    most = next((s["then"]["CHANGES_NEEDED"]["max"] for s in steps if s["id"] in ("security", "ai-review") and "CHANGES_NEEDED" in s.get("then", {})), 2)
-    rule = {"goto": "implement", "max": most, "prompt": "fix-check.md"}
+    rule = {"goto": "implement", "max": round_limit(run), "prompt": "fix-check.md"}
     try:
         engine._follow(run, {"id": SENDER, "kind": "agent"}, rule, "NOT_SAFE", f"See {engine.store.files(run) / SECOND_CHECK}.")
     except Park as stop:

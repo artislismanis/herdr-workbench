@@ -96,6 +96,31 @@ class Lands(Case):
         self.assertEqual(self.tick(), [(URL, "a1")])
         self.assertEqual([(e["key"], e["pr"]) for e in self.kinds("landed_by_tick")], [("DE-1", URL)])
 
+    def your_go(self, **pr):
+        self.engine.person = True
+        self.tools.pr.update(pr)
+        merge(self.engine, self.cfg(), URL)
+        return self.merged
+
+    def test_your_go_merges_a_pr_that_nobody_has_to_review(self):
+        self.assertEqual(self.your_go(), [(URL, "a1")])
+
+    def test_your_go_is_refused_where_changes_are_requested_and_no_review_is_asked_for(self):
+        for fields, blocked in (({"reviewDecision": "CHANGES_REQUESTED"}, ()), ({}, ("them",))):
+            with self.subTest(fields=fields, blocked=blocked):
+                self.tools.blocked = blocked
+                with self.assertRaisesRegex(ToolError, "has changes requested"):
+                    self.your_go(**fields)
+        self.assertEqual(self.merged, [])
+
+    def test_your_go_is_refused_where_the_base_asks_for_an_approval_or_it_cannot_be_read(self):
+        for asks, why in ((True, "isn't approved"), (ToolError("HTTP 403"), "can't read whether main asks for a review")):
+            with self.subTest(why=why):
+                self.tools.asks_review = asks
+                with self.assertRaisesRegex(ToolError, why):
+                    self.your_go()
+        self.assertEqual(self.merged, [])
+
     def test_no_merge_in_act_makes_no_call_to_github(self):
         self.tools.pr_state = self.tools.checks = mock.Mock(side_effect=AssertionError)
         self.assertEqual(self.tick(act=()), [])
