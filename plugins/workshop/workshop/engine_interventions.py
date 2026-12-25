@@ -938,7 +938,7 @@ class Interventions:
         if seen := run.head_owed:  # the wait gave others time to push
             for sha in (head, self.tools.remote_tip(work, run.branch)):
                 if not self._workshops_update(run, sha, lambda found: found == seen):
-                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you answered, so {MOVED}. Nothing was pushed. Look before going on.", "changed")
+                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you retried, so {MOVED}. Nothing was pushed. Look before going on.", "changed")
         if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
             self._push_ci(run, theirs=True)
         else:

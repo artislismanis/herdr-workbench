@@ -690,7 +690,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_wait(run)
         owed = run.ci_owed
         self._end_github_wait(run)
-        run.ci_owed = owed  # its push is out, so your answer still runs it: features/github_limit.md
+        run.ci_owed = owed  # its push is out, so your retry still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_by(code)
         run.stopped_at = self.clock()
