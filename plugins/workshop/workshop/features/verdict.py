@@ -15,7 +15,7 @@ SMALL = 0.2  # a gap below this share of the main arm is too small to act on
 SURE = NormalDist().inv_cdf(0.975)  # for a 95% range
 KEEP, DROP, SAME, EARLY = "keep the trial", "keep main", "no difference", "too early"
 ARMS = ("main", "trial")
-SAID = {"cost": "cost of the run", "minutes": "minutes of the run", "rounds": "rounds of the step", "stops": "stops for you", "later_bugs": "later bugs a checked PR", "ci_failures": "CI failures a run"}
+SAID = {"cost": "cost of the run", "minutes": "minutes of the run", "rounds": "rounds of the step", "stops": "stops for you", "later_bugs": "later bugs a checked PR", "ci_failures": "CI failures a PR"}
 EVENTS = {
     "trial_verdict": Event(
         "2026-12-25",
@@ -77,17 +77,17 @@ def trials(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _joins(events: list[dict[str, Any]]) -> dict[str, str]:
-    """By step, the trial that runs from before the hash count in: the first that names no effort, unless its model is another."""
+    """By step, the trial that runs from before the hash count in: the first with no `effort` and no `later`, once both ran the same model on the trial arm."""
     first: dict[str, str] = {}
     models: dict[tuple[str, str], set[str]] = defaultdict(set)  # those of the trial arm
     for e in events:
         if e["type"] == "step" and "arm" in e:
             name = e.get("trial", "")
-            if name and "effort" not in e:
+            if name and not {"effort", "later"} & e.keys():
                 first.setdefault(e["step"], name)
             if e["arm"] == "trial":
                 models[e["step"], name].add(e["model"])
-    return {step: name for step, name in first.items() if not (old := models[step, ""]) or not (new := models[step, name]) or old & new}
+    return {step: name for step, name in first.items() if not (old := models[step, ""]) or old & models[step, name]}
 
 
 def _add(mine: Trial, one: trial.Attempt, line: dict[str, Any], bugs: list[float]) -> None:
@@ -101,7 +101,8 @@ def _add(mine: Trial, one: trial.Attempt, line: dict[str, Any], bugs: list[float
     values["minutes"].append(round(whole["minutes"], 4))
     values["rounds"].append(_totals([e for e in taken if e["type"] == "spent"])["rounds"])
     values["stops"].append(trial.stops(taken))
-    values["ci_failures"].append(one.ci_failures)
+    if trial.opened(one):
+        values["ci_failures"].append(one.ci_failures)
     values["later_bugs"] += bugs
 
 

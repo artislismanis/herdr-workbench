@@ -53,7 +53,7 @@ class Loading(unittest.TestCase):
 
     def test_the_step_fields_are_marked_safe_to_send(self):
         step = events.table()["step"]
-        self.assertEqual({name for name, one in {**step.required, **step.optional}.items() if one.safe}, {"arm", "model", "share", "effort", "trial", "decides", "guards"})
+        self.assertEqual({name for name, one in {**step.required, **step.optional}.items() if one.safe}, {"arm", "model", "share", "effort", "trial", "decides", "guards", "later"})
 
 
 class Running(Case):

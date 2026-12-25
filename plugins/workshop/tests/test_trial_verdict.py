@@ -155,6 +155,10 @@ class Trials(unittest.TestCase):
         self.assertEqual(found, {trial.trial_id(plain): (10, 11), trial.trial_id(SETTINGS): (0, 1)})
         other = run("902", "trial", on=drawn("trial", {"model": "fable", "share": 50}))
         self.assertEqual(sorted(one["trial_runs"] for one in verdict.trials([*before, *other])), [1, 10])
+        later = run("903", "trial", on=drawn("trial", plain | {"later": True}))
+        self.assertEqual(sorted(one["trial_runs"] for one in verdict.trials([*before, *later])), [1, 10])
+        mains = [e for e in before if e["key"].endswith("0")]
+        self.assertEqual([(one["main_runs"], one["trial_runs"]) for one in verdict.trials([*mains, *other])], [(10, 1)])
 
     def test_what_makes_a_new_trial(self):
         base = {"model": "opus", "effort": "low", "prompt": "a.md", "again": "b.md", "share": 50}
@@ -187,6 +191,22 @@ class AlwaysHolds(unittest.TestCase):
             for one in first:
                 self.assertEqual(one["runs_to_come"] > 0, one["verdict"] == "too early")
                 self.assertIsInstance(one["runs_to_come"], int)
+
+    def test_runs_with_no_hash_join_only_a_trial_of_their_model_and_none_is_lost(self):
+        joined = 0
+        for n, (log, home) in enumerate(self.logs(200)):
+            older = [("main",), ("main", "trial")][n % 2] * 3
+            log = [e for number, arm in enumerate(older, 1000) for e in run(str(number), arm, on=old(arm))] + log
+            own = {name: tuple(list(home.values()).count((name, arm, True)) for arm in ("main", "trial")) for name in {name for name, _, _ in home.values()}}
+            lines = {e["trial"]: e for e in log if e.get("trial") and e["arm"] == "trial"}
+            found = {one["trial"]: (one["main_runs"], one["trial_runs"]) for one in verdict.trials(log)}
+            grown = [name for name in found if found[name] != own.get(name)]
+            self.assertEqual(len(grown), 1)
+            self.assertEqual(found[grown[0]], tuple(own.get(grown[0], (0, 0))[at] + older.count(arm) for at, arm in enumerate(("main", "trial"))))
+            if grown[0] and "trial" in older:
+                joined += 1
+                self.assertEqual((lines[grown[0]]["model"], lines[grown[0]].keys() & {"effort", "later"}), ("opus", set()))
+        self.assertGreater(joined, 0)
 
     def test_each_run_counts_in_its_own_trial_and_no_other(self):
         for log, home in self.logs(60):

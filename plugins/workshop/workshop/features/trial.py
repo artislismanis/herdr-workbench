@@ -47,6 +47,8 @@ def draw(step: dict[str, Any]) -> dict[str, Any]:
     trial = step["trial"]
     decides = trial.get("decides", DECIDES)
     drawn = main_arm(step) | {"share": trial["share"], "trial": trial_id(trial), "decides": decides, "guards": [name for name in trial.get("guards", GUARDS) if name != decides]}
+    if trial.get("later"):
+        drawn["later"] = True
     if scoring.RNG.random() * 100 < trial["share"]:
         drawn |= {"arm": "trial"} | {key: trial[key] for key in ("model", "effort") if key in trial}
     return drawn

@@ -127,7 +127,7 @@ Below the rows, each trial has both arms side by side. The gap is the mean of th
 - `cost` and `minutes`: the whole run, as a weak build costs more in later steps.
 - `rounds` and `stops`: the step on trial.
 - `later_bugs`: bugs for each PR that the second check read.
-- `ci_failures`: the times the `ci` step ended `FAILED`, for each run.
+- `ci_failures`: the times the `ci` step ended `FAILED`, for each run that opened a PR.
 
 `cost` decides unless `decides` names another figure. With no `guards` set, `later_bugs` and `ci_failures` guard it. The deciding figure never guards itself. The newest run of the trial says which figures to use. The first rule that fits gives the verdict:
 
@@ -147,7 +147,7 @@ A verdict is advice, and the trial runs on until you end it. Set `decides` and `
 - A run with rounds in both arms counts in neither, though the rows count it in each.
 - `cost` leaves out a run with an unpriced round. The print has the count of those runs.
 - A changed `model`, `effort`, `prompt`, `again` or `later` in `trial` makes a new trial. An edit inside a prompt file does not. Nor does a change to the step outside `trial`.
-- Some runs logged no hash of their trial. They count in the first trial of that step with no `effort`. Where the two `trial` arms ran different models, they stay apart.
+- Some runs logged no hash of their trial. They can join the first trial of that step with no `effort` and no `later`. If any of them had the `trial` arm, they all wait. They join once that trial runs one of their models on its `trial` arm.
 
 Each print logs a `trial_verdict` event for each trial. `--json` lists the verdicts in `trials`, with each figure.
 
