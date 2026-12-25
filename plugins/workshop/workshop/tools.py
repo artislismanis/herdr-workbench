@@ -54,6 +54,7 @@ CHAT_TIMEOUT = 120
 COMPARE_TIMEOUT = 60
 # How git's log of HEAD words a commit it wrote here, unlike one it only moved to.
 WRITTEN = re.compile(r"(?:commit|revert|am)\b|cherry-pick: (?!fast-forward$)|(?:merge|pull)\b.*: Merge made by|(?:rebase|pull)[^(]*\((?:pick|continue|reword|edit|squash|fixup|skip)\)")
+AUTHORED = re.compile(r"commit(?: \((?:initial|merge)\))?:|revert:|(?:merge|pull)\b.*: Merge made by")  # and with an author of its own, as a replay or an amend keeps the old one
 REBASE_TURN = re.compile(r"(?:rebase|pull)\b[^(:]*\((start|finish|abort)\):")
 COPIED_FROM = re.compile(r"\(cherry picked from commit ([0-9a-f]{40,64})\)")
 # 100 reviews, as each reply you make to a thread is a review too.
@@ -533,7 +534,7 @@ def _replayed(work: Path, heads: list[tuple[str, ...]], moves: list[tuple[str, .
     moved = {(before[0], after[0]) for after, before in zip(moves, moves[1:]) if REBASE_TURN.match(after[1])}
     made: list[tuple[list[str], list[str]]] = []
     was, start = "", ("", "")
-    for sha, said in reversed(heads):
+    for sha, said, *_ in reversed(heads):
         if turn := REBASE_TURN.match(said):
             if turn[1] == "finish" and (start[0], sha) in moved:  # or it rebased a branch HEAD wasn't on
                 before, after = named(*start, sha), named(sha, *start)  # a commit on both sides is no copy
@@ -2878,10 +2879,12 @@ class Tools:
         found = _log_rows(work, "%H %h %P %an", "--reverse", "--topo-order", tip, "--not", ref, *known)
         if not found:
             return []
-        heads, moves, pushed = (_log_rows(work, "%H %gs", "--walk-reflogs", at) for at in ("HEAD", ref, tracking_ref(branch)))
-        written = {sha for sha, said in heads + moves if WRITTEN.match(said)}
+        who = "%an %ae %at"
+        heads, moves, pushed = (_log_rows(work, f"%H %gs {who}", "--walk-reflogs", at) for at in ("HEAD", ref, tracking_ref(branch)))
+        written = {sha for sha, said, *_ in heads + moves if WRITTEN.match(said)}
+        authored = {tuple(author) for _, said, *author in heads + moves if AUTHORED.match(said)}
         # Once the branch has held a commit made elsewhere, a commit written here can hold that work too: docs/reference/safety.md.
-        if written.issuperset(sha for sha, in _log_rows(work, "%H", tip, *dict.fromkeys(sha for sha, _ in moves + pushed), "--not", *known)):
+        if all(sha in written and tuple(author) in authored for sha, *author in _log_rows(work, f"%H {who}", tip, *dict.fromkeys(row[0] for row in moves + pushed), "--not", *known)):
             return []
         kept = {sha for sha, in _log_rows(work, "%H", "--no-merges", ref, "--not", *known)}
         for copies, sources in reversed(_replayed(work, heads, moves, known)):
