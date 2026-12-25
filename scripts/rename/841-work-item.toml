@@ -260,6 +260,7 @@
 'getattr(source, "ticket", None)' = 'getattr(source, "work_item", None)'
 'ticket=_cut' = 'ticket=_cut'
 'tickets=shown' = 'tickets=shown'
+'tickets="\n".join(' = 'tickets="\n".join('
 'ticket=ticket' = 'work_item=work_item'
 'state="filed", ticket=work_item' = 'state="filed", ticket=work_item'
 'state="filed", ticket=ticket' = 'state="filed", ticket=work_item'
