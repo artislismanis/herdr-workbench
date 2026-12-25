@@ -55,6 +55,8 @@ COMPARE_TIMEOUT = 60
 # How git's log of HEAD words a commit it wrote here, unlike one it only moved to.
 WRITTEN = re.compile(r"(?:commit|revert|am)\b|cherry-pick: (?!fast-forward)|(?:merge|pull)\b.*: Merge made by|(?:rebase|pull)[^(]*\((?:pick|continue|reword|edit|squash|fixup|skip)\)")
 AUTHORED = re.compile(r"commit(?: \((?:initial|merge)\))?:|revert:|(?:merge|pull)\b.*: Merge made by")  # and with an author of its own, as a replay or an amend keeps the old one
+REBASE_TURN = re.compile(r"(?:rebase|pull)\b[^(:]*\((start|finish|abort)\):")
+COPIED_FROM = re.compile(r"\(cherry picked from commit ([0-9a-f]{40,64})\)")
 # 100 reviews, as each reply you make to a thread is a review too.
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")  # the author_association of someone with a part in the repo
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
@@ -509,6 +511,38 @@ def skipped_edits(work: Path) -> list[str]:
 def submodules(work: Path) -> list[str]:
     """The folder of each submodule in the index."""
     return [entry.split("\t", 1)[1] for entry in _names(work, "ls-files", "-s") if entry.startswith("160000 ")]
+
+
+def _log_rows(work: Path, *args: str) -> list[list[str]]:
+    """The fields of each commit in git's log, split on %x1f."""
+    return [line.split("\x1f") for line in run("git", "log", "--no-show-signature", *args, "--", cwd=work).split("\n") if line]
+
+
+def _replayed(work: Path, heads: list[list[str]], known: list[str]) -> dict[str, str]:
+    """What each copy of a commit in this worktree was made from, by HEAD's log, newest first. Copies git can't tell apart are left out: docs/reference/safety.md."""
+
+    def named(state: str, onto: str) -> dict[tuple[str, ...], list[str]]:
+        found: dict[tuple[str, ...], list[str]] = {}
+        for sha, *name in _log_rows(work, "--reverse", "--topo-order", "--no-merges", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s", state, "--not", onto, *known):
+            found.setdefault(tuple(name), []).append(sha)
+        return found
+
+    made: dict[str, str] = {}
+    was, start = "", ("", "")
+    for sha, said, *_ in reversed(heads):
+        if turn := REBASE_TURN.match(said):
+            if turn[1] == "finish" and start[0]:
+                before, after = named(*start), named(sha, start[1])
+                # One copy short, and any of them could be the one that was skipped.
+                made |= {new: old for name, copies in after.items() if len(copies) == len(before.get(name, [])) for new, old in zip(copies, before[name], strict=True)}
+            start = (was, sha) if turn[1] == "start" else ("", "")
+        elif said.startswith("commit (amend):") and was:
+            made[sha] = was
+        elif said.startswith(("cherry-pick:", "commit (cherry-pick):")):
+            if source := COPIED_FROM.findall(run("git", "log", "-1", "--no-show-signature", "--format=%B", sha, "--", cwd=work)):
+                made[sha] = source[-1]
+        was = sha
+    return made
 
 
 def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
@@ -2835,23 +2869,22 @@ class Tools:
         def ask(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(["git", *args], cwd=work, capture_output=True, text=True)
 
-        def rows(*args: str) -> list[list[str]]:
-            return [line.split("\x1f") for line in run("git", "log", *args, "--", cwd=work).split("\n") if line]
-
         ref, who = f"refs/heads/{branch}", "%an%x1f%ae%x1f%at"
         known = [k for k in known if k and ask("rev-parse", "--verify", "--quiet", f"{k}^{{commit}}").returncode == 0]
-        found = rows("--reverse", "--topo-order", f"--format=%H%x1f%h%x1f%P%x1f{who}", tip, "--not", ref, *known)
+        found = _log_rows(work, "--reverse", "--topo-order", f"--format=%H%x1f%h%x1f%P%x1f{who}", tip, "--not", ref, *known)
         if not found:
             return []
-        log = [row for at in ("HEAD", ref) for row in rows("--walk-reflogs", f"--format=%H%x1f{who}%x1f%gs", at)]
-        written = {row[0] for row in log if WRITTEN.match(row[4])}
-        authored = {tuple(row[1:4]) for row in log if AUTHORED.match(row[4])}
+        heads, moves = (_log_rows(work, "--walk-reflogs", f"--format=%H%x1f%gs%x1f{who}", at) for at in ("HEAD", ref))
+        log = heads + moves
+        written = {row[0] for row in log if WRITTEN.match(row[1])}
+        authored = {tuple(row[2:]) for row in log if AUTHORED.match(row[1])}
         found = [row for row in found if row[0] not in written or tuple(row[3:]) not in authored]
         if not found:
             return []
-        unlike = ("--cherry-pick", "--no-merges", f"{ref}...{tip}")  # no commit on the other side makes the same change
-        missing = {sha for sha, in rows("--right-only", "--format=%H", *unlike)}
-        rewritten = Counter(tuple(row) for row in rows("--left-only", f"--format={who}", *unlike))
+        made, kept = _replayed(work, heads, known), set()
+        for copy, in _log_rows(work, "--no-merges", "--format=%H", ref, "--not", *known):
+            while (copy := made.get(copy, "")) and copy not in kept:
+                kept.add(copy)
         ours = self.head(work, f"{ref}^{{tree}}")
 
         def merged(*args: str) -> str:
@@ -2864,15 +2897,12 @@ class Tools:
         lost = []
         for sha, short, above, *author in found:
             parents = above.split()
-            if len(parents) < 2 and sha not in missing or len(parents) == 2 and merged(*parents) == self.head(work, f"{sha}^{{tree}}"):
-                continue
-            if rewritten[tuple(author)]:
-                rewritten[tuple(author)] -= 1
+            if sha in kept or len(parents) == 2 and merged(*parents) == self.head(work, f"{sha}^{{tree}}"):
                 continue
             # The parent that is on the base, so putting a merge back doesn't bring the base along.
             side = next((n for n, p in enumerate(parents) if not run("git", "rev-list", "--max-count=1", p, "--not", *known, cwd=work).strip()), 0)
             if not parents or merged(f"--merge-base={parents[side]}", ref, sha) != ours:
-                lost.append(Lost(short, author[0], f"git cherry-pick {f'-m {side + 1} ' if len(parents) > 1 else ''}{short}"))
+                lost.append(Lost(short, author[0], f"git cherry-pick {f'-m {side + 1} ' if len(parents) > 1 else ''}-x {short}"))
         return lost
 
     def tip(self, work: Path, branch: str) -> str:

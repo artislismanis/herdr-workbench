@@ -2389,7 +2389,7 @@ class Stacked(Case):
                 self.setUp()
                 run = self.pushed_below_and_beside(stands="wait", **wait)
                 self.tools.made, self.tools.at_risk = ["beside"], [Lost("abc1234", "Ann", "git cherry-pick abc1234")]
-                self.assert_card_kept(run, "would lose their work: abc1234 by Ann")
+                self.assert_card_kept(run, "would lose their work: abc1234 by `Ann`")
                 run.stands = "working"
                 run = self.engine.restack(run)
                 self.assertEqual((run.stands, run.reason_code, hasattr(self.tools, "forced")), ("stop", "changed", False))

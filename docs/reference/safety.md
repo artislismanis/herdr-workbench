@@ -29,11 +29,15 @@ Right before each force push, workshop compares its local branch with the branch
 
 A change of theirs counts as kept in one of these cases:
 
-- The local branch or its base has the same change.
-- The local branch has their commit with new content, as after a conflict. Workshop knows it by the author and the author date.
+- The files on the local branch already hold the change, down to the indentation.
+- The local branch has a copy of their commit. A copy made in a conflict can have other content.
 - Their merge commit adds nothing to a clean merge of its parents.
 
-The stop lists each commit, its author and the command that puts it back. Run the command in the worktree, then retry. To leave their work out, push the branch by hand. Where git fails, workshop pushes nothing. A restack logs `check_failed`. Any other push stops the run.
+Workshop reads the reflog to learn which commit each copy was made from. After a rebase, a copy has the author, date and title of its source. Two commits of theirs can share all three. If the rebase skipped one of those two, workshop can't tell which. It then takes both as lost, unless the files already hold the change.
+
+The stop lists each lost commit, its author and the command that puts it back. It cuts an author name at 40 characters. Run the command in the worktree, then retry. The `-x` in the command writes the id of their commit into the message of the copy. Without it, workshop can't tell where the copy came from.
+
+To leave their work out, push the branch by hand. Where git fails, workshop pushes nothing. A restack logs `check_failed`. Any other push stops the run.
 
 ## What an agent is kept from
 

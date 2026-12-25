@@ -31,6 +31,7 @@ from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
 from .reason_codes import PUSHED_OVER, checked, code_of, is_cap
 from .review import decisions, proposed_places
+from .scanners import safe_name
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
@@ -529,7 +530,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
         known += [e[k] for e in self.store.events(run) if e["type"] == "restacked" for k in ("was", "now") if e.get(k)]
         if lost := self.tools.lost_work(work, run.branch, tip, known):
-            named = ", ".join(f"{one.commit} by {one.author}" for one in lost)
+            named = ", ".join(f"{one.commit} by `{safe_name(one.author)[:40]}`" for one in lost)
             back = " && ".join(one.back for one in lost)
             raise Park(f"{PUSHED_OVER} {run.branch}, and a push from here would lose their work: {named}. Nothing was pushed. Run {back} in {work}, then retry. A run that hasn't stopped tries again by itself. To leave their work out, push the branch by hand.", "changed")
 
