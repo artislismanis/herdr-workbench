@@ -15,20 +15,20 @@ from ..engine import Engine
 from ..events import NAME, NUMBER, Event, Field, ended_as
 from ..launch import work_of
 from ..outcomes import DAY
-from ..share import NOT_A_TICKET
-from ..stats import PR_RUN, _by, _causes, _machine_send_backs, _merges, _step_of, _stops, _ticket_of, _totals, _waits
+from ..share import NOT_A_WORK_ITEM
+from ..stats import PR_RUN, _by, _causes, _machine_send_backs, _merges, _step_of, _stops, _work_item_of, _totals, _waits
 from ..store import read_state
 from ..usage import spent_at
 from . import verdict
 
 STATE, LOCK = "week-figures.json", "week-figures.lock"  # the state is the UTC day the last whole set was logged on
 WEEK = 7 * DAY
-LEAST = 10  # merged tickets each week needs before a figure is judged
+LEAST = 10  # merged work items each week needs before a figure is judged
 QUARTER = 0.25  # how much worse than the week before turns a figure amber
 TOP = 3
 WAITS = "waits on you"  # no step has a space in its id
 WORSE, HELD, FEW, UNJUDGED = "worse", "not worse", "too few merges to judge", "not judged"
-NO_MERGE = re.compile(rf"{NOT_A_TICKET.pattern}|rev-\d+|check-.+")  # runs that never have a merge of their own
+NO_MERGE = re.compile(rf"{NOT_A_WORK_ITEM.pattern}|rev-\d+|check-.+")  # runs that never have a merge of their own
 EVENTS = {
     "week_figure": Event(
         "2026-12-25",
@@ -70,11 +70,11 @@ class Week:
 
 @dataclass
 class Try:
-    """One go at a ticket: week_figures.md."""
+    """One go at a work item: week_figures.md."""
 
     spent: list[dict[str, Any]] = field(default_factory=list)
     end: dict[str, Any] | None = None  # its merge, or else its drop or report
-    built: bool = False  # claimed under the ticket key, so a `prep-` drop says nothing of it
+    built: bool = False  # claimed under the work item key, so a `prep-` drop says nothing of it
     analysis: bool = False  # it delivers no PR, so no drop loses it
 
 
@@ -82,7 +82,7 @@ def _tries(log: list[dict[str, Any]], before: float) -> list[Try]:
     """Each with its end as the whole log has it, and its rounds up to `before`."""
     found: dict[str, list[Try]] = {}
     for e in log:
-        tries = found.setdefault(_ticket_of(e), [Try()])
+        tries = found.setdefault(_work_item_of(e), [Try()])
         last, preparing = tries[-1], e["key"].startswith("prep-")
         if e["type"] == "claimed":
             if last.end:
@@ -103,7 +103,7 @@ def _week(log: list[dict[str, Any]], end: float, claimed: dict[tuple[str, str], 
     events = [e for e in past if spent_at(e) >= end - WEEK]
     merges = [m for m in _merges(past) if spent_at(m.event) >= end - WEEK]
     first = {(m.repo, m.key): m.at for m in reversed(merges)}
-    hours = [(at - claimed[ticket]) / 3600 for ticket, at in first.items() if ticket in claimed]
+    hours = [(at - claimed[work_item]) / 3600 for work_item, at in first.items() if work_item in claimed]
     spent = [e for e in events if e["type"] == "spent"]
     causes = _causes(events)
     on_pr = {id(m.event): [e for e in m.spent if PR_RUN.fullmatch(e["key"])] for m in merges}

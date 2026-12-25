@@ -1,7 +1,7 @@
 """Paces work against Claude's limits, using the file the status line saves and each tick updates from Claude's /usage.
 
 A reading can only rise until its window resets, so an old high reading still holds. An old
-low one says little, so tickets then run one at a time. Holding outright would deadlock
+low one says little, so work items then run one at a time. Holding outright would deadlock
 overnight, if /usage can't be read and only running agents refresh the file.
 """
 
@@ -23,7 +23,7 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 STALE_AFTER = 30 * 60
 BURN_OVER = 30 * 60  # how far back the 5h window's burn rate looks
 BURN_LEAST = 10 * 60  # a shorter stretch gives no rate, as one point of rounding over a minute would hold everything
-DEFAULTS = {"pause_new_at": 80, "pause_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "reserve": 10, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
+DEFAULTS = {"hold_new_at": 80, "hold_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "reserve": 10, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
 WINDOWS = {"session": "five_hour", "week (all models)": "seven_day"}
 LENGTHS = {"5h": 5 * 60 * 60, "7d": WEEK}
 SHORT = {"five_hour": "5h", "seven_day": "7d"}
@@ -209,7 +209,7 @@ class Throttle:
         said = f"The 5h limit is {used:.0f}% used"
         if self.working() and used >= self.limits[at]:
             return f"{said}, and in working hours the rest is kept for you."
-        if used >= self.limits["pause_steps_at"]:
+        if used >= self.limits["hold_steps_at"]:
             return f"{said}, and the rest is kept for you at any hour."
         if used >= 100 - self.limits["reserve"] and working(opens, opens + LENGTHS["5h"], self.hours):
             return f"{said}, and its window reaches your hours, so the rest is kept for you."
@@ -228,12 +228,12 @@ class Throttle:
 
     def hold_steps(self) -> str:
         """Why no new agent step may start, or nothing. Running steps always finish."""
-        return self._hold("pause_steps_at", "weekly_pace_stop")
+        return self._hold("hold_steps_at", "weekly_pace_stop")
 
     def hold_new(self, active: int) -> str:
-        """Why no new ticket may start, or nothing."""
-        if held := self._hold("pause_new_at", "weekly_pace_margin"):
+        """Why no new work item may start, or nothing."""
+        if held := self._hold("hold_new_at", "weekly_pace_margin"):
             return held
         if active and self.clock() - self._read().get("at", 0) > STALE_AFTER:
-            return "Usage data is missing or old, so one ticket runs at a time."
+            return "Usage data is missing or old, so one work item runs at a time."
         return ""

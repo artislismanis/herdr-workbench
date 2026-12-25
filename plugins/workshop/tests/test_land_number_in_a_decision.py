@@ -1,4 +1,4 @@
-"""A plain number in the text of a decision names no ticket."""
+"""A plain number in the text of a decision names no work item."""
 
 import isolation  # noqa: F401
 import unittest
@@ -12,7 +12,7 @@ class NumberInADecision(test_land.Lands):
         old = self.engine.store.load("repo", "DE-1")
         old.pr = ""
         self.engine.save(old)
-        self.other("DE-7", pr="", status="parked", reason="qa failed after 3 rounds.")
+        self.other("DE-7", pr="", stands="stop", reason="qa failed after 3 rounds.")
         self.assertEqual(self.tick(), [(test_land.URL, "a1")])
 
 

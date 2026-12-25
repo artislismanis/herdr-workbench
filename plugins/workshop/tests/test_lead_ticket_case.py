@@ -23,7 +23,7 @@ class Configured:
     repo_name, repo_extra = "r", ""
 
     def config_text(self, act):
-        """No room for new tickets, so the tick only moves on what's there."""
+        """No room for new work items, so the tick only moves on what's there."""
         lead = f"[lead]\nact = {json.dumps(list(act))}\n" if act is not None else ""
         return f'max_active = 0\n{lead}[repos.{self.repo_name}]\npath = "{self.root}"\nmerge = "admin"\nwithout_me = {{ merge = ["S-low"], admin = ["S-low"] }}\n{self.repo_extra}'
 
@@ -60,7 +60,7 @@ GREEN = [{"name": "ci", "state": "SUCCESS", "link": ""}]
 
 
 class MergeActs(Configured, Case):
-    """The ticket case: a go on a PR behind and conflicting merges through ticks, with nothing asked."""
+    """The work item case: a go on a PR behind and conflicting merges through ticks, with nothing asked."""
 
     repo_name = "repo"
 
@@ -89,7 +89,7 @@ class MergeActs(Configured, Case):
 
     def delivered(self):
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         return run
 
     def fixed(self, run):
@@ -108,7 +108,7 @@ class MergeActs(Configured, Case):
         self.tools.stale = 1
         return self.run_main(["merge", URL], act)
 
-    def test_the_ticket_case_a_go_on_a_pr_behind_and_conflicting_merges_through_ticks_without_asking(self):
+    def test_the_work_item_case_a_go_on_a_pr_behind_and_conflicting_merges_through_ticks_without_asking(self):
         act = ["fix", "merge"]
         self.engine.save(self.go(self.delivered()))
         self.engine.store.write(MERGING, {})
@@ -118,11 +118,11 @@ class MergeActs(Configured, Case):
         self.assertTrue(self.engine.store.exists("repo", "conflict-9"))
         for _ in range(3):
             fix = self.engine.store.load("repo", "conflict-9")
-            if fix.status == "running" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
+            if fix.stands == "working" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
                 self.fixed(fix)
             self.tick(act)
             fix = self.engine.store.load("repo", "conflict-9")
-            self.assertNotIn(fix.status, ("waiting", "parked"), fix.reason)
+            self.assertNotIn(fix.stands, ("wait", "stop"), fix.reason)
             if self.tools.pushes > pushed:
                 self.tools.stale, self.tools.mergeable = 0, "MERGEABLE"
             self.now += 3600

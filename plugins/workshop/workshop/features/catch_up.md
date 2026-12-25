@@ -1,6 +1,6 @@
 # What happened since you last spoke
 
-`workshop catch-up` prints what happened since you last spoke in the Lead chat. It writes no file and calls no model. The Lead runs it as its chat opens.
+`workshop catch-up` prints what happened since you last spoke in the Principal chat. It writes no file and calls no model. The Principal runs it as its chat opens.
 
 ## When you last spoke
 
@@ -17,11 +17,11 @@ With no typed message to count from, it covers the last 24 hours. It says so.
 | Part | What is in it |
 |---|---|
 | Merged | Each merged PR |
-| Retried | Each retry with its reason and source: `rule`, `lead agent` or `person or lead`. A retry rule that reruns red checks counts too |
-| Answered | Each answer and how it came: from you, the lead agent or workshop. Follow-up drafts make one line of counts |
+| Retried | Each retry with its reason and source: `rule`, `Operator` or `person or lead`. A retry rule that reruns red checks counts too |
+| Answered | Each answer and how it came: from you, the Operator or workshop. Follow-up work items make one line of counts |
 | Still stuck | Each run stopped for you or held on shared files, however old. It gives why and since when |
 
-Where the lead agent has a suggestion for a stopped run, `stuck` gives it. The board shows the same one. Words from an agent or a person are on one line, in quotes.
+Where the Operator has a suggestion for a stopped run, `stuck` gives it. The board shows the same one. Words from an agent or a person are on one line, in quotes.
 
 Still stuck leaves out a run that has [settled](../../../../docs/reference/board.md#settled-and-snoozed-runs). It also leaves out a finished run, such as a draft for you to review.
 
@@ -29,7 +29,7 @@ Still stuck leaves out a run that has [settled](../../../../docs/reference/board
 
 One act can log more than one event:
 
-- A retry by the lead agent logs up to four, and they make one entry.
+- A retry by the Operator logs up to four, and they make one entry.
 - A retry you sent as your answer is under Answered alone.
 - The run, its helpers and the tick can each log a merge. It comes once, at the first of those.
 
@@ -46,4 +46,4 @@ A retry or an answer takes in events for under a minute. Later events make a new
 | `merged` | `ref`, `at` and `pr` |
 | `retried` | `ref`, `at`, `by` and `why` |
 | `answered` | `ref`, `at`, `ask`, `choice` and `via`. `ask` is empty where the log has no `decided` event |
-| `stuck` | `ref`, `at` and `why`. Where the lead agent has a suggestion, `suggest` holds it |
+| `stuck` | `ref`, `at` and `why`. Where the Operator has a suggestion, `suggest` holds it |

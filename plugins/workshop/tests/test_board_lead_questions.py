@@ -1,4 +1,4 @@
-"""An open question from the Lead is a row on Now, and its card answers it: features/asks.md."""
+"""An open question from the Principal is a row on Now, and its card answers it: features/asks.md."""
 
 import isolation  # noqa: F401
 import json
@@ -34,7 +34,7 @@ class LeadQuestions(World):
         self.assertEqual(self.questions(board), [])
         number = self.ask()
         self.now += HOUR + 60  # the question is stamped by the real clock, which can be a second ahead
-        self.assertRegex(self.questions(board)[0].text, rf"^ {number} .*\bask\b +Lead +Which table holds widgets\? .* 1h")
+        self.assertRegex(self.questions(board)[0].text, rf"^ {number} .*\bask\b +Principal +Which table holds widgets\? .* 1h")
         self.assertEqual((self.count(board, "Now"), self.questions(board, DELIVERY)), (1, []))
         self.assertEqual(self.cli("decide", number, "1")[0], 0)
         self.assertEqual(self.questions(board), [])
@@ -73,7 +73,7 @@ class LeadQuestions(World):
         self.assertEqual((self.decided(), board.pending, board.asking, len(self.questions(board))), ([], [], None, 1))
 
     def test_the_other_keys_on_its_row(self):
-        self.add("101", status="waiting", reason="Pick one.")
+        self.add("101", stands="wait", reason="Pick one.")
         board = self.board()
         self.ask()
         ref = self.questions(board)[0].ref
@@ -104,11 +104,11 @@ class LeadQuestions(World):
         self.look()
         self.now += 2 * HOUR
         board = self.look()
-        self.assertEqual(self.reminded(), {"Lead"})
+        self.assertEqual(self.reminded(), {"Principal"})
         self.assertEqual((TABS[board.tab], board.picked[0]), ("Now", "#ask"))
 
     def test_it_adds_no_chip_and_stays_under_one(self):
-        self.add("101", status="waiting", reason="Pick one.")
+        self.add("101", stands="wait", reason="Pick one.")
         board = self.board()
         self.ask()
         self.questions(board)
@@ -117,7 +117,7 @@ class LeadQuestions(World):
         self.assertEqual(len(self.questions(board)), 1)
 
     def test_a_question_that_names_a_pr_is_still_in_the_list_with_a_hold(self):
-        self.add("926", status="waiting", pr=url(926), reason="Pick one.", hold_reason="later")
+        self.add("926", stands="wait", pr=url(926), reason="Pick one.", hold_reason="later")
         self.ask()
         code, out = self.cli("needs-you", "--json")
         self.assertEqual((code, sorted(one["kind"] for one in json.loads(out)["decisions"])), (0, ["lead", "stop"]))

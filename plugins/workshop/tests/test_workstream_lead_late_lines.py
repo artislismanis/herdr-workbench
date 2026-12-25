@@ -35,7 +35,7 @@ class LateLines(Case):
                     out.write(json.dumps({"type": "assistant", "timestamp": datetime.fromtimestamp(at, UTC).isoformat(), "message": {"id": message, "model": "claude-opus-5-5", "usage": {"input_tokens": 100_000, "output_tokens": 1000}}}) + "\n")
 
         def turns():
-            return sum(e["turns"] for e in store.history() if e["type"] == "spent" and e["step"] == "workstream-lead")
+            return sum(e["turns"] for e in store.history() if e["type"] == "spent" and e["step"] == "lead")
 
         self.now = 1000.0
         workstream_lead.collect(self.engine)  # the first message is under way, and none of it is in the file yet

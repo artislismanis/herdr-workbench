@@ -17,7 +17,7 @@ from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS,
 from .engine_base import MERGING
 from .engine_reviews import blocking_ids
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, work_item_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates, review_due, saved_landing
 from .open_prs import TICK_AGE, shared
 from .pipeline import PipelineError
@@ -36,10 +36,10 @@ WATCH_CALLS = "watch_calls.json"  # each repo's totals since its last watch_read
 WATCH_READ_EVERY = 3600  # one event an hour, as a line a tick would soon be most of the log
 DNS = "dns.json"  # why ticks are doing nothing, empty once names resolve
 HOOKS = "hooks.json"  # the last error of each feature hook on a tick, so each is logged once
-UNSTARTED = "unstarted.json"  # why each ticket didn't start, so it's said once and not every tick
+UNSTARTED = "unstarted.json"  # why each work item didn't start, so it's said once and not every tick
 
 def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
-    """Sweeps are due by the calendar, but they queue behind the same limits and slots as tickets. One waiting for your answer isn't joined by another."""
+    """Sweeps are due by the calendar, but they queue behind the same limits and slots as work items. One waiting for your answer isn't joined by another."""
     seen = engine.store.read(SWEEPS)
     for name, repo in cfg["repos"].items():
         for sweep, every in repo.get("sweeps", {}).items():
@@ -98,7 +98,7 @@ def advance_talks(engine: Engine) -> None:
     """Cheap enough for a refresh: one look at each talk's agent, so one you closed is noticed without the timer."""
     engine.tools.begin_tick()
     for run in engine.store.all():
-        if run.status == "running" and run.phase == "prompted" and run.current and run.current.get("interactive"):
+        if run.stands == "working" and run.phase == "prompted" and run.current and run.current.get("interactive"):
             engine.advance(run)
     note_herdr(engine)
 
@@ -107,22 +107,22 @@ def advance_all(engine: Engine) -> None:
     for found in engine.store.all():
         run = engine.store.load(found.repo, found.key)  # a rework ends its review, which an older copy would undo
         run = engine.end_if_merged(run)
-        run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
-        if run.status == "running":
+        run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the your-review agent goes idle once it has written the plan
+        if run.stands == "working":
             engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
-        if run.status == "running":
+        if run.stands == "working":
             engine.advance(run)
     note_herdr(engine)
 
 def resume_answers(engine: Engine) -> None:
-    """Answers that waited for a slot go first, in the order they came, before any new ticket."""
+    """Answers that waited for a slot go first, in the order they came, before any new work item."""
     for run in sorted((r for r in engine.store.all() if r.queued_at), key=lambda r: r.queued_at):
         if engine.full():
             break
         engine.resume_answer(run)
 
-def warm_tickets(engine: Engine) -> None:
-    """The GitHub reads check_tickets makes, done before the lock so a tick holds it briefly. One that differs by then is read again live."""
+def warm_work_items(engine: Engine) -> None:
+    """The GitHub reads check_work_items makes, done before the lock so a tick holds it briefly. One that differs by then is read again live."""
     for run in engine.store.all():
         if run.fixing and run.landed == "green" and run.pr:
             try:
@@ -136,7 +136,7 @@ def warm_tickets(engine: Engine) -> None:
             except STOPS:
                 pass  # end_if_merged reads it live and reports what failed
             continue
-        if run.status != "done" or not run.pr or run.landed or not engine.prod_due(run):
+        if run.stands != "finished" or not run.pr or run.landed or not engine.prod_due(run):
             continue
         try:
             pr = engine.tools.warm("pr_state", run.pr)
@@ -145,21 +145,21 @@ def warm_tickets(engine: Engine) -> None:
             if pr["state"] == "MERGED" and (run.environments or ENVIRONMENTS).get(pr.get("baseRefName", run.base)) == "preprod":
                 engine.tools.warm("reached", Path(run.repo_path), run.pr, pr["mergeCommit"]["oid"], engine.prod_branches(run))
         except STOPS:
-            pass  # check_tickets reads it live and reports what failed
+            pass  # check_work_items reads it live and reports what failed
 
-def check_tickets(engine: Engine) -> None:
+def check_work_items(engine: Engine) -> None:
     for found in engine.store.all():
         run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
         if run.found_late:
             continue
         if run.reviewing and not run.check_of and not run.claimed and not run.landed:
             run = engine.watch(run)
-        if run.independent and not run.check_of and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
-            engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its ticket from
+        if run.independent and not run.check_of and not run.landed and run.stands in ("stop", "wait") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
+            engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its work item from
             continue
         if run.blocked_at and run.takes_word:  # a saved run can be done and still carry it
             engine.advance(engine.unblock(run))
-        elif run.status == "done" and run.pr and not run.landed:
+        elif run.stands == "finished" and run.pr and not run.landed:
             engine.land(run)
         elif run.fixing and run.landed == "green" and run.pr:
             engine.follow_green(run)
@@ -293,7 +293,7 @@ def end_watches(engine: Engine, cfg: dict[str, Any]) -> None:
 
 @dataclass
 class Look:
-    """What one look found about a merged PR. closed is None where the ticket couldn't be read."""
+    """What one look found about a merged PR. closed is None where the work item couldn't be read."""
 
     merged: outcomes.Merged
     at: float
@@ -338,7 +338,7 @@ def look_outcomes(engine: Engine, cfg: dict[str, Any]) -> list[Look]:
         try:
             look.closed = make_source(merged.repo, repo, cfg.get("jira", {})).closed(merged.key)
         except STOPS as failed:
-            look.failed.append(f"ticket of {merged.pr}: {failed}")
+            look.failed.append(f"work item of {merged.pr}: {failed}")
         found.append(look)
     return found
 
@@ -351,7 +351,7 @@ def check_outcomes(engine: Engine, cfg: dict[str, Any], looked: list[Look] | Non
     noted = {(e["type"], e["repo"], e["pr"], e.get("fix", "")) for e in history if e["type"] in ("reverted", "followed_up", "reopened")}
     auto = {(e["repo"], e["pr"]): e["source"] for e in history if e["type"] == "auto_approved"}
     state = engine.store.read(outcomes.STATE)
-    closed: dict[str, float] = state.get("closed", {})  # each PR whose ticket it saw closed, and when it last did
+    closed: dict[str, float] = state.get("closed", {})  # each PR whose work item it saw closed, and when it last did
     for look in looked:
         repo, key, pr = look.merged.repo, look.merged.key, look.merged.pr
         for reason in look.failed:
@@ -502,7 +502,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
     count_watch(engine, watched, batch.calls + (earlier or Counter()) + (Counter(engine.tools.reads) - before), batch.failed)
 
 def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
-    """The second checks, then one independent review for each other drafted PR that's due one, then a reply run for each blocking verdict. All obey max_active and the usage limits, and none needs the watch."""
+    """The second checks, then one second AI review for each other drafted PR that's due one, then a reply run for each blocking verdict. All obey max_active and the usage limits, and none needs the watch."""
     from .features import second_check
 
     hooked(engine, "second_check", "tick_reviews", partial(second_check.tick_reviews, engine, cfg))
@@ -525,14 +525,14 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             if not (first or review_due(engine, cfg, run, head)):
                 continue
         except STOPS as failed:  # the next tick asks again
-            engine.store.event(run, "check_failed", reason=f"reading {run.pr} before its independent review: {failed}")
+            engine.store.event(run, "check_failed", reason=f"reading {run.pr} before its second AI review: {failed}")
             continue
-        print(f"{run.repo}: starting the independent review of {run.pr}")
+        print(f"{run.repo}: starting the second AI review of {run.pr}")
         try:
             begin_independent(engine, cfg, run, head)
         except (Park, PipelineError, *STOPS) as failed:
-            engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
-            engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
+            engine.store.event(run, "check_failed", reason=f"The second AI review didn't start: {failed}")
+            engine.tools.notify(f"Workshop: the second AI review of {run.key} didn't start", f"{failed} {run.pr}")
     merged_prs = {pr["url"] for pr in engine.store.read(SNAPSHOT).get("prs", {}).get("items", []) if pr["state"] == "merged"}
     for run in engine.store.all():
         if not (run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed):
@@ -553,7 +553,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         try:
             merged = engine.tools.pr_state(run.pr, fresh=True)["state"] == "MERGED"
         except STOPS as failed:  # the next tick asks again
-            engine.store.event(run, "check_failed", reason=f"reading {run.pr} before a reply to its independent review: {failed}")
+            engine.store.event(run, "check_failed", reason=f"reading {run.pr} before a reply to its second AI review: {failed}")
             continue
         if merged:
             engine.card_late(run, text)
@@ -562,7 +562,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             continue
         run.handed = True  # first, so a start that fails isn't tried again every tick
         engine.save(run)
-        print(f"{run.repo}: starting a reply on {run.pr} for the independent review's findings")
+        print(f"{run.repo}: starting a reply on {run.pr} for the second AI review's findings")
         try:
             begin_reply(engine, cfg, run.pr, found)
             engine.store.event(run, "independent_reply", pr=run.pr, findings=blocking)
@@ -573,7 +573,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
                 engine.save(run)
                 print(f"{run.repo}: the reply on {run.pr} waits for GitHub's hourly limit")
                 continue
-            engine.store.event(run, "check_failed", reason=f"The reply to the independent review didn't start: {failed}")
+            engine.store.event(run, "check_failed", reason=f"The reply to the second AI review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{failed} {run.pr}")
 
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -604,7 +604,7 @@ def hooked(engine: Engine, name: str, hook: str, act: Callable[[], Any]) -> Any:
     return found
 
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
-    """The lead agent's looks, which change no run, so they run outside the lock."""
+    """The Operator's looks, which change no run, so they run outside the lock."""
     found: list[tuple[str, str, str, dict[str, Any]]] = []
     settings = cfg.get("lead", {})
     for run in engine.store.all():
@@ -622,7 +622,7 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
     return found
 
 def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
-    """Applies what the lead agent found, only where the run still asks the same thing: you may have answered meanwhile."""
+    """Applies what the Operator found, only where the run still asks the same thing: you may have answered meanwhile."""
     for repo, key, kind, found in consult_lead(engine, cfg) if consulted is None else consulted:
         if kind == "decisions":
             lead.settle_proposals(engine, found)
@@ -666,7 +666,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
 
     try:
         read_limits(engine)
-        warm_tickets(engine)
+        warm_work_items(engine)
         before = Counter(engine.tools.reads)
         failed = warm_watched(engine, cfg)
         batch = Batch(failed, Counter(engine.tools.reads) - before, open_health(engine, cfg)[1])
@@ -695,7 +695,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     last()
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
-    """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
+    """Move every run on, then start ready work items while there's room. Polling costs no tokens, except the Operator's look at a new question or stop. Given what the Operator found outside the lock, the chat check ran there too."""
     engine.github_meter().probes = True  # one read a tick: features/github_limit.md
     engine.acts = acts_of(cfg)
     set_room(engine, cfg)
@@ -705,7 +705,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     for run in engine.store.all():
         lead.resume(engine, run)
     ask_lead(engine, cfg, consulted)
-    check_tickets(engine)
+    check_work_items(engine)
     before = Counter(engine.tools.reads)
     check_approvals(engine)
     approvals = Counter(engine.tools.reads) - before
@@ -733,7 +733,7 @@ def why_unstarted(pipeline: str, failed: Exception) -> str:
     return f"{pipeline} pipeline: {said}" if faulty and not named else said
 
 def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tuple[list[tuple[str, Any, list[str]]], Exception | None]:
-    """The ready tickets of each repo in the order of its queue, with those labelled `priority` in any repo ahead of the rest. The label is as the last poll saw it, so it costs no call. Also what stopped a repo being read, to raise once the others have started."""
+    """The ready work items of each repo in the order of its queue, with those labelled `priority` in any repo ahead of the rest. The label is as the last poll saw it, so it costs no call. Also what stopped a repo being read, to raise once the others have started."""
     saved = engine.store.read(SNAPSHOT).get("repos", {})
     first, rest, broken = [], [], None
     for name, repo in cfg["repos"].items():
@@ -751,7 +751,7 @@ def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tup
     return first + rest, broken
 
 def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
-    """A ticket or a repo that can't start says why in skipped.json, and the rest go on."""
+    """A work item or a repo that can't start says why in skipped.json, and the rest go on."""
     if no_room(engine, cfg):
         return
     skipped: dict[str, str] = queue_held(cfg)
@@ -767,63 +767,63 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             if engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
             if held := open_prs_held(engine, cfg, name):
-                skipped[f"{name}/{key}"] = held  # by ticket, which status and the board's Backlog both look up
+                skipped[f"{name}/{key}"] = held  # by work item, which status and the board's Backlog both look up
                 continue
-            below, ticket = None, f"{name}/{key}"
+            below, work_item = None, f"{name}/{key}"
             settings = for_key(repo, key)
             pipeline = settings.get("pipeline", "ticket")
             try:
                 if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason, key)):
-                    skipped[ticket] = reason
+                    skipped[work_item] = reason
                     continue
-                if pipeline not in checked:  # before "starting" is said, and once, so a bad file is one line however many tickets are ready
+                if pipeline not in checked:  # before "starting" is said, and once, so a bad file is one line however many work items are ready
                     try:
-                        ticket_pipeline(name, settings)
+                        work_item_pipeline(name, settings)
                         checked[pipeline] = ""
                     except (PipelineError, OSError) as failed:
                         where = f"nothing from {key.partition(':')[0]}" if "pipeline" in settings and "sources" in repo else "nothing"
                         print(f"{name}: {where} starts here, {failed}")
                         checked[pipeline] = why_unstarted(pipeline, failed)
                 if checked[pipeline]:
-                    skipped[ticket] = checked[pipeline]
+                    skipped[work_item] = checked[pipeline]
                     continue
-                labels = getattr(source, "guarded", {}).get(key)  # spares a held ticket a read on every tick
-                if labels is None and ticket in unread:  # such as a script's, whose guard reads no labels
+                labels = getattr(source, "guarded", {}).get(key)  # spares a held work item a read on every tick
+                if labels is None and work_item in unread:  # such as a script's, whose guard reads no labels
                     labels = source.labels(key)
                 if labels is not None and needs_labels(settings, key) and (why := prepare_source(cfg, name).unrated(labels)):
-                    skipped[ticket] = failing[ticket] = " ".join(filter(None, (f"{key} {why}", unread.get(ticket))))
-                    if said.get(ticket) != failing[ticket]:
-                        print(f"{name}: {key} didn't start, {failing[ticket]}")
+                    skipped[work_item] = failing[work_item] = " ".join(filter(None, (f"{key} {why}", unread.get(work_item))))
+                    if said.get(work_item) != failing[work_item]:
+                        print(f"{name}: {key} didn't start, {failing[work_item]}")
                     continue
                 if gone := left_queue(source, key):
-                    skipped[ticket] = gone
+                    skipped[work_item] = gone
                     continue
-                try:  # here and not around begin, so one ticket's floor never stops the rest
+                try:  # here and not around begin, so one work item's floor never stops the rest
                     floor = floor_of(engine, cfg, name, key)
                 except BadFloor as bad:
-                    skipped[ticket] = str(bad)
+                    skipped[work_item] = str(bad)
                     continue
             except STOPS as failed:
-                skipped[ticket] = str(failed)  # its source can't be read, and the others still start
+                skipped[work_item] = str(failed)  # its source can't be read, and the others still start
                 continue
             left_out: list[dict[str, str]] = []
             if held := overlap_held(engine, cfg, name, key, below, left_out):
-                skipped[ticket] = held
+                skipped[work_item] = held
                 continue
-            if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
+            if work_item not in said:  # one that failed last time is quiet until it starts or its reason changes
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             try:
                 run = begin(engine, cfg, name, key, below=below, floor=floor)
                 if left_out:
                     run.left_out += [one for one in left_out if one not in run.left_out]
                     engine.save(run)
-            except (Park, PipelineError, *STOPS) as failed:  # it stops no other ticket, and the next tick tries again
-                skipped[ticket] = failing[ticket] = why_unstarted(pipeline, failed)
-                if said.get(ticket) != failing[ticket]:
-                    print(f"{name}: {key} didn't start, {failing[ticket]}")
+            except (Park, PipelineError, *STOPS) as failed:  # it stops no other work item, and the next tick tries again
+                skipped[work_item] = failing[work_item] = why_unstarted(pipeline, failed)
+                if said.get(work_item) != failing[work_item]:
+                    print(f"{name}: {key} didn't start, {failing[work_item]}")
                 if not engine.store.exists(name, key):
                     continue  # one that failed with its run made can hold a slot
-            if ticket not in failing and said.pop(ticket, None):
+            if work_item not in failing and said.pop(work_item, None):
                 print(f"{name}: started {key}")
             if no_room(engine, cfg):
                 save_skipped(skipped)

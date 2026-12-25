@@ -1,4 +1,4 @@
-"""A page of an analysis report that the Lead publishes as an artifact: features/published.md."""
+"""A page of an analysis report that the Principal publishes as an artifact: features/published.md."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -61,11 +61,11 @@ class Paged(Analysing):
         return self.engine.store.find(key)
 
     def comments(self):
-        """The comments that hold the report, whatever else workshop said on the ticket."""
+        """The comments that hold the report, whatever else workshop said on the work item."""
         return [said for said in self.source.reports if "The whole report" in said or "The whole report is in the attachment" in said]
 
     def events(self, run, kind):
-        return [e for e in self.engine.store.events(run) if e["type"] == kind]
+        return [e for e in self.engine.store.events(run) if e.get("held_as", e["type"]) == kind]
 
 
 class Config(unittest.TestCase):
@@ -110,7 +110,7 @@ class Gate(Paged):
                     else:
                         self.engine.approve(run, places and f"wiki: Eng;{SPEND}")
                 run = self.engine.store.find(key)
-                self.assertEqual((run.status, run.current["id"], self.links(run), self.comments()), ("waiting", "approve", [], []))
+                self.assertEqual((run.stands, run.current["id"], self.links(run), self.comments()), ("wait", "approve", [], []))
 
     def test_a_report_with_no_place_for_the_lead_never_waits(self):
         for key, paged in (("DE-1", True), ("DE-2", False)):
@@ -136,27 +136,27 @@ class Wait(Paged):
         for key, places in (("DE-1", f"{SPEND};wiki: Eng"), ("DE-2", f"wiki: Eng;{SPEND}")):
             with self.subTest(places):
                 run = self.waiting(places, key)
-                self.assertEqual((run.status, run.current), ("waiting", None))
+                self.assertEqual((run.stands, run.current), ("wait", None))
                 self.assertEqual([found["place"] for found in self.links(run)], ["wiki: Eng"])
-                self.assertIn(SPEND, self.events(run, "waiting")[-1]["reason"])
-                self.assertEqual(self.engine.store.find(key).status, "waiting")  # saved, so the next command sees it
+                self.assertIn(SPEND, self.events(run, "wait")[-1]["reason"])
+                self.assertEqual(self.engine.store.find(key).stands, "wait")  # saved, so the next command sees it
 
-    def test_nothing_but_the_link_reaches_the_ticket(self):
+    def test_nothing_but_the_link_reaches_the_work_item(self):
         run = self.waiting()
         self.engine.advance(run)
         self.engine.retry(run)
         with self.assertRaises(KeyError):
             self.engine.approve(run)
-        self.assertEqual((run.status, self.comments(), self.source.finished), ("waiting", [], []))
+        self.assertEqual((run.stands, self.comments(), self.source.finished), ("wait", [], []))
         self.assertNotIn("done", self.source.moves)
         run = self.give()
-        self.assertEqual((run.status, run.landed, self.source.moves[-1]), ("done", "done", "done"))
+        self.assertEqual((run.stands, run.landed, self.source.moves[-1]), ("finished", "done", "done"))
         self.assertIn(f"- {SPEND}: {LINK}", self.comments()[0])
 
     def test_two_places_take_a_call_each_in_order(self):
         run = self.waiting(f"{SPEND};{OTHER}")
         run = self.give()
-        self.assertEqual((run.status, [found["place"] for found in self.links(run)]), ("waiting", [SPEND]))
+        self.assertEqual((run.stands, [found["place"] for found in self.links(run)]), ("wait", [SPEND]))
         self.assertIn(OTHER, run.reason)
         with self.assertRaisesRegex(ToolError, "already has that link"):
             self.give()
@@ -166,7 +166,7 @@ class Wait(Paged):
         self.source = FakeJira(fails=True)
         run = self.waiting(f"wiki: Eng;{SPEND}")
         run = self.give()
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         links = self.links(run)
         with self.assertRaisesRegex(ToolError, "isn't waiting"):
             self.give(LINK + "2")
@@ -184,13 +184,13 @@ class Wait(Paged):
         with self.assertRaisesRegex(KeyError, "is missing"):
             self.engine.approve(run, SPEND)
         self.page(run)
-        self.assertEqual(self.engine.approve(run, SPEND).status, "waiting")
+        self.assertEqual(self.engine.approve(run, SPEND).stands, "wait")
 
     def test_a_report_sent_back_from_the_wait_needs_a_new_link(self):
         run = self.waiting(f"{SPEND};{OTHER}")
         run = self.give()
         run = self.engine.retry(run, "Chart it by month", to="write-up")
-        self.assertEqual((run.status, run.current["id"], self.links(run)), ("running", "write-up", []))
+        self.assertEqual((run.stands, run.current["id"], self.links(run)), ("working", "write-up", []))
         self.assertTrue((self.engine.store.files(run) / "page" / "index.html").exists())  # write-up starts from it
 
     def test_a_report_planned_again_loses_its_page(self):
@@ -239,7 +239,7 @@ class Always(Paged):
             with self.subTest(number=number, places=places):
                 yield self.waiting(";".join(places), f"DE-{number}"), places
 
-    def test_the_ticket_hears_nothing_while_a_place_for_the_lead_has_no_link(self):
+    def test_the_work_item_hears_nothing_while_a_place_for_the_lead_has_no_link(self):
         for run, places in self.rounds():
             for _ in range(8):
                 run = self.act(run, self.random.choice(["tick", "retry", "approve", "accept", "resume", "bad link", LINK, LINK + "2"]))
@@ -295,7 +295,7 @@ class CommandLine(Paged):
         self.assertEqual(self.events(run, "published")[-1]["link"], LINK)
         self.assertEqual(len(self.events(run, "decided")), 1)
         self.assertIn(f"- wiki: Eng: https://wiki.test/Eng\n- {SPEND}: {LINK}", self.comments()[0])
-        self.assertEqual((self.engine.store.find("DE-1").status, self.source.moves[-1]), ("done", "done"))
+        self.assertEqual((self.engine.store.find("DE-1").stands, self.source.moves[-1]), ("finished", "done"))
 
     def test_each_refusal_says_why_and_changes_nothing(self):
         run = self.waiting(f"wiki: Eng;{SPEND}")
@@ -306,13 +306,13 @@ class CommandLine(Paged):
             (("DE-1", "artifact", f"{LINK} {LINK}2"), "isn't one"),
             (("DE-1", "artifact"), "isn't one"),
             (("DE-1", "wiki", LINK), "no place waiting for wiki"),
-            ((gate.key, "artifact", LINK), "isn't waiting for the Lead"),
+            ((gate.key, "artifact", LINK), "isn't waiting for the Principal"),
         ):
             with self.subTest(argv):
                 code, _, err = self.main("published", *argv)
                 self.assertEqual(code, 1)
                 self.assertIn(why, err)
-        self.assertEqual((self.links(run), self.engine.store.find("DE-1").status, self.comments()), (kept, "waiting", []))
+        self.assertEqual((self.links(run), self.engine.store.find("DE-1").stands, self.comments()), (kept, "wait", []))
 
 
 class Told(unittest.TestCase):

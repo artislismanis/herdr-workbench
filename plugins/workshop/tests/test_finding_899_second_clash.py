@@ -1,4 +1,4 @@
-"""A new clash with a ticket that had one settled is weighed again."""
+"""A new clash with a work item that had one settled is weighed again."""
 import isolation  # noqa: F401
 import sys
 import unittest
@@ -23,7 +23,7 @@ class SecondClash(Clashes):
         self.look()
         run = self.engine.answer(self.load(), "DE-1 holds")
         run = self.ends(run, plan(block("high, a guard", settled="DE-1")))
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual(self.plans_again(run, "").current["id"], "tasks")
 
     def test_after_the_lead_settled_the_first_and_the_old_line_stays(self):
@@ -31,7 +31,7 @@ class SecondClash(Clashes):
         self.says()
         self.look()
         run = self.ends(self.load(), plan(block(settled="DE-1")))
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual(self.plans_again(run, "- Settled: DE-1\n").current["id"], "tasks")
 
 

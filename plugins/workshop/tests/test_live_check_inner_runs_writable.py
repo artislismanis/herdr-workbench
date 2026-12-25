@@ -34,7 +34,7 @@ class InnerRunFolders(unittest.TestCase):
         with mock.patch.dict(os.environ, {**outside, "HOME": str(home)}):
             rules = own_folder_rules()
         run_folder = livecheck.inner(where).root / "runs" / "s--1"
-        self.assertFalse(denied(rules, run_folder / "implement.md"), "a deny on the outer live-checks folder takes in the runs inside")
+        self.assertFalse(denied(rules, run_folder / "build.md"), "a deny on the outer live-checks folder takes in the runs inside")
         self.assertTrue(denied(rules, where / "check.json") or f"Edit(/{where}/check.json)" in rules, "check.json must stay denied")
 
     def test_agents_in_one_check_are_denied_the_state_of_another_check(self):

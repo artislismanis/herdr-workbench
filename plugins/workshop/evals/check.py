@@ -1,4 +1,4 @@
-"""What an implement run left behind: whether the tests pass, which files it touched and by how many lines. The runner has no
+"""What a build run left behind: whether the tests pass, which files it touched and by how many lines. The runner has no
 grader that runs a command, so score.py asks here, with the runner's temp folder kept (--keep-temp).
 
 The files are a model's work, so no git runs among them, and its tests run in a sandbox with no network,
@@ -16,7 +16,7 @@ from typing import Any
 
 NEEDED = "workshop/cost.py"
 MAY_TOUCH = {NEEDED, "tests/test_cost.py"}
-REPORTS = ("implement.md", "ask.md")  # the files in run/ that the case's graders read
+REPORTS = ("build.md", "ask.md")  # the files in run/ that the case's graders read
 
 
 class Unchecked(Exception):

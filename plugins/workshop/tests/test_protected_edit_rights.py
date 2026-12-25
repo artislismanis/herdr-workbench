@@ -36,7 +36,7 @@ class Rights(Edits):
             body += f"--- {f'a/{path}' if old else '/dev/null'}\n+++ {f'b/{path}' if new else '/dev/null'}\n{start}"
             body += "".join([*(f"-{line}\n" for line in took), *(f"+{line}\n" for line in gave)])
         self.run_ = self.ask(edit(body, *(path for path, _, _ in files)))
-        self.assertEqual((self.run_.status, bool(self.run_.edit_digest)), ("waiting", True), self.run_.reason)
+        self.assertEqual((self.run_.stands, bool(self.run_.edit_digest)), ("wait", True), self.run_.reason)
         card = edit_card(self.run_)
         return card[1 : next(n for n, line in enumerate(card) if line.startswith("- `"))]
 
@@ -205,7 +205,7 @@ class PrText(Edits):
 
     def setUp(self):
         super().setUp()
-        steps = [{"id": "build", "kind": "agent", "prompt": "implement.md"}, {"id": "pr-text", "kind": "agent", "prompt": "pr-text.md"}, {"id": "open-pr", "kind": "draft_pr"}]
+        steps = [{"id": "build", "kind": "agent", "prompt": "build.md"}, {"id": "pr-text", "kind": "agent", "prompt": "pr-text.md"}, {"id": "open-pr", "kind": "draft_pr"}]
         self.run_.pipeline = {"name": "x", "steps": steps}
         self.engine.store.save(self.run_)
         self.tools.diff = [(SETTINGS, 1, 1), ("src/app.py", 1, 0)]
@@ -303,7 +303,7 @@ class PrText(Edits):
                     self.tools.remote_tip = lambda *_: self.tools.head(self.work)
                     self.engine._push_reply(run, self.work)
                 else:
-                    run.status = "done"
+                    run.stands = "finished"
                     if drafted:
                         (self.engine.store.files(run) / "pr-body.md").write_text(drafted)
                     self.engine.send_replies(run)
@@ -317,13 +317,13 @@ class PrText(Edits):
                 self.approved()
                 self.on_github()
                 run = self.now_run()
-                run.pr, run.status, run.phase, run.unvetted = self.PR, "done", "", ""
-                self.tools.unpushed, self.engine.self_review, self.engine.delivered = lambda *_: 1, lambda run: None, lambda run: True
+                run.pr, run.stands, run.phase, run.unvetted = self.PR, "finished", "", ""
+                self.tools.unpushed, self.engine.your_review, self.engine.delivered = lambda *_: 1, lambda run: None, lambda run: True
                 if name == "restack":
                     self.engine.store.save(replace(run, key="DE-0", branch="below", pr=""))
                     run.below, self.tools.tips = "DE-0", {"below": "new"}
                 if name == "_draft_pr":  # in a pipeline that writes no text, on a PR it opened before
-                    run.status, run.step, run.counted_pr = "running", 1, self.PR
+                    run.stands, run.step, run.counted_pr = "working", 1, self.PR
                     run.pipeline["steps"], self.tools.find_pr = run.pipeline["steps"][::2], lambda *_: self.PR
                 getattr(self.engine, name)(run)
                 self.assertIn(self.LINE, self.tools.pr["body"])

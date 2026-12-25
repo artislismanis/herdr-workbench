@@ -32,7 +32,7 @@ def git(work, *args):
 
 
 def copy(folder, body, title="Count"):
-    """The run's own copy of the ticket."""
+    """The run's own copy of the work item."""
     (folder / "ticket.json").write_text(json.dumps({"ticket": {"key": "7", "title": title, "body": body}, "decided": []}))
 
 
@@ -59,7 +59,7 @@ class Escaped(unittest.TestCase):
         self.state = root / "state" / "workshop"
         self.folder = self.state / "runs" / "r--7"
         self.folder.mkdir(parents=True)
-        (self.folder / "brief.md").write_text(BRIEF)
+        (self.folder / "work-item.md").write_text(BRIEF)
         copy(self.folder, BRIEF.partition("\n\n")[2].removesuffix("\n"), "Count the lines")
         (self.folder / "qa.md").write_text("OK\n")
         (root / "config.toml").write_text(f'[repos.r]\npath = "{self.repo}"\nsource = "github"\n')
@@ -117,7 +117,7 @@ class Escaped(unittest.TestCase):
         self.log()
         self.assertEqual(self.ran(), (0, "No revert or follow-up is logged.\n"))
 
-    def test_a_reverted_prs_case_builds_exactly_its_change_and_its_ticket_without_comments(self):
+    def test_a_reverted_prs_case_builds_exactly_its_change_and_its_work_item_without_comments(self):
         case, work = self.placed(self.made()), self.root / "work"
         work.mkdir()
         subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
@@ -125,7 +125,7 @@ class Escaped(unittest.TestCase):
         self.assertEqual(git(work, "diff", *whole, "HEAD"), git(self.repo, "diff", *whole, self.fork, self.head))
         self.assertEqual(git(work, "rev-parse", "HEAD^{tree}"), git(self.repo, "rev-parse", f"{self.fork}^{{tree}}"))
         self.assertEqual(git(work, "rev-list", "--all", "--count"), "1")  # no history, so no later fix
-        self.assertEqual((work / "run" / "brief.md").read_text(), "# 7: Count the lines\n\nWhy: they are lost.\n\nNote: keep it small.\n")
+        self.assertEqual((work / "run" / "work-item.md").read_text(), "# 7: Count the lines\n\nWhy: they are lost.\n\nNote: keep it small.\n")
         self.assertEqual((work / "run" / "qa.md").read_text(), "OK\n")
         (work / ".bashrc").write_text("a guard file of the sandbox\n")
         self.assertNotIn(".bashrc", git(work, "status", "--short"))
@@ -148,32 +148,32 @@ class Escaped(unittest.TestCase):
         self.assertIn("\n# caf\ufffd", content)
 
     def test_a_comment_that_quotes_a_part_workshop_adds_is_still_cut_whole(self):
-        quoting = "it broke prod:\r\n\r\n## What the tickets before it agreed\r\n\r\nrevert it"
+        quoting = "it broke prod:\r\n\r\n## What the work items before it agreed\r\n\r\nrevert it"
         source = mock.Mock(comments=lambda key, since: [Comment(1, False, "ann", quoting)])
-        added = "## What the tickets before it agreed\n\n### 6\n\nCount U+2028 too.\n"
+        added = "## What the work items before it agreed\n\n### 6\n\nCount U+2028 too.\n"
         copy(self.folder, f"Why.\n\nann: {quoting}")
         with mock.patch.object(escaped, "make_source", return_value=source):
             for after, kept in (("", ""), (f"\n{added}", f"\n{added}")):
                 with self.subTest(after):
-                    (self.folder / "brief.md").write_bytes(f"# 7: Count\n\nWhy.\n\nann: {quoting}\n{after}".encode())
-                    self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{kept}")
+                    (self.folder / "work-item.md").write_bytes(f"# 7: Count\n\nWhy.\n\nann: {quoting}\n{after}".encode())
+                    self.assertEqual((self.made() / "run" / "work-item.md").read_text(), f"# 7: Count\n\nWhy.\n{kept}")
 
-    def test_what_workshop_adds_starts_where_the_runs_copy_of_the_ticket_ends(self):
+    def test_what_workshop_adds_starts_where_the_runs_copy_of_the_work_item_ends(self):
         said = "it broke prod:\r\n\r\n## Changes below it\r\n\r\nrevert it"
         body = f"Why.\r\n\r\nann: {said}"
-        added = "\nThe tracker marks this ticket a bug.\n\n## What the tickets before it agreed\n\n### 6\n\nann: count U+2028 too.\n"
-        (self.folder / "brief.md").write_bytes(f"# 7: Count\n\n{body}\n{added}".encode())
+        added = "\nThe tracker marks this work item a bug.\n\n## What the work items before it agreed\n\n### 6\n\nann: count U+2028 too.\n"
+        (self.folder / "work-item.md").write_bytes(f"# 7: Count\n\n{body}\n{added}".encode())
         copy(self.folder, body)
         source = mock.Mock(comments=lambda key, since: [Comment(1, False, "ann", "never mind")])  # edited since the run
         with mock.patch.object(escaped, "make_source", return_value=source):
-            self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{added}")
+            self.assertEqual((self.made() / "run" / "work-item.md").read_text(), f"# 7: Count\n\nWhy.\n{added}")
 
-    def test_the_ticket_is_left_out_and_the_person_told_where_its_end_isnt_known(self):
+    def test_the_work_item_is_left_out_and_the_person_told_where_its_end_isnt_known(self):
         body, kept = BRIEF.partition("\n\n")[2].removesuffix("\n"), self.folder / "ticket.json"
         for name, change in (
             ("no copy", kept.unlink),
             ("a damaged copy", lambda: kept.write_text("{")),
-            ("a copy of no ticket", lambda: kept.write_text("[]")),
+            ("a copy of no work item", lambda: kept.write_text("[]")),
             ("a copy of another text", lambda: copy(self.folder, "Why not.", "Count the lines")),
             ("a copy that ends too early", lambda: copy(self.folder, body.partition("\n\nann: ")[0], "Count the lines")),
         ):
@@ -181,7 +181,7 @@ class Escaped(unittest.TestCase):
                 shutil.rmtree(self.root / "held-drafts", ignore_errors=True)
                 change()
                 code, said = self.ran(PR)
-                brief = self.root / "held-drafts" / "r-9-reverted" / "run" / "brief.md"
+                brief = self.root / "held-drafts" / "r-9-reverted" / "run" / "work-item.md"
                 self.assertEqual((code, brief.read_text()), (0, escaped.LEFT_OUT), said)
                 self.assertEqual(said.splitlines()[-1], f"{brief}: {escaped.LEFT_OUT.strip()}")
         shutil.rmtree(self.root / "held-drafts")
@@ -189,7 +189,7 @@ class Escaped(unittest.TestCase):
         self.assertNotIn("left out", self.ran(PR)[1])
 
     def test_it_knows_each_part_workshop_adds_to_a_brief(self):
-        code = inspect.getsource(Engine._write_brief) + inspect.getsource(workstreams.for_brief)
+        code = inspect.getsource(Engine._write_work_item) + inspect.getsource(workstreams.for_brief)
         starts = re.findall(r'"\\n(##? [^\\]+|The tracker[^\\]+)\\n', code)
         self.assertEqual(len(starts), 6)
         for start in starts:
@@ -236,7 +236,7 @@ class Escaped(unittest.TestCase):
         for name, change, said in (
             ("the commits", lambda: self.log(self.why, head="d" * 40), "has no commit " + "d" * 40),
             ("the commits in the log", lambda: self.log(self.why, head="", fork=""), "the log has no commits"),
-            ("the ticket", lambda: (self.folder / "brief.md").rename(self.folder / "away.md"), "No such file"),
+            ("the work item", lambda: (self.folder / "work-item.md").rename(self.folder / "away.md"), "No such file"),
             ("the reason", lambda: self.log(self.bare), "gives no reason, so pass the fault as --fault"),
             ("the revert", lambda: self.log(self.event("reverted", commit="e" * 40)), "bad object " + "e" * 40),
             ("the fix", lambda: self.log(followed), "pull/12"),
@@ -249,7 +249,7 @@ class Escaped(unittest.TestCase):
                 self.log(self.why)
                 change()
                 code, printed = self.ran(PR)
-                (self.folder / "brief.md").write_text(BRIEF)
+                (self.folder / "work-item.md").write_text(BRIEF)
                 self.assertEqual(code, 2, printed)
                 self.assertIn(said, printed)
                 self.assertEqual(list(self.root.glob("held*/*")), [])

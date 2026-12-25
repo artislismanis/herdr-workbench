@@ -19,7 +19,7 @@ class NoToAClashFixBothRead(Case):
             self.tools.pr, self.tools.behind = {"isDraft": False}, 1
 
         run = self.fixed_and_read_by_both(ready)
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "ci"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "ci"), run.reason)
         run = self.engine.reject(run, "keep both lists")
         self.assertEqual(run.current["id"], "fix-conflict", run.reason)
 

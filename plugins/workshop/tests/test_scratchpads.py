@@ -51,7 +51,7 @@ class Scratchpads(unittest.TestCase):
         return pad
 
     def run_of(self, key="7", **fields):
-        run = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), step=5, pr=URL, opened=True, worktree=str(self.tools.work), **{"status": "done", **fields})
+        run = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), step=5, pr=URL, opened=True, worktree=str(self.tools.work), **{"state": "finished", **fields})
         self.engine.store.save(run)
         self.files(key).mkdir(exist_ok=True)
         return run
@@ -85,7 +85,7 @@ class Scratchpads(unittest.TestCase):
 
     def test_a_run_dropped_keeps_its_worktree_and_loses_its_scratchpads(self):
         pad = self.session("a", [self.files()])
-        run = self.engine.drop(self.run_of(status="parked", landed=""), "no longer needed")
+        run = self.engine.drop(self.run_of(stands="stop", landed=""), "no longer needed")
         self.assertEqual((self.gone(pad), run.worktree, self.tools.removed), ([True], str(self.tools.work), []))
 
     def test_a_kept_worktree_still_loses_its_scratchpads(self):

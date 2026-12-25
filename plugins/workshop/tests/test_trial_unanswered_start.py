@@ -26,7 +26,7 @@ class Silent(unittest.TestCase):
         run = self.case.engine.start("repo", "DE-1", self.case.root, "main", test_trial.reviewed(), self.case.source)
         self.case.tools.pane_agent_active = silent
         with test_trial.drawing("trial"):
-            run = self.case.finish_agent(run, run.step_agent, "implement")
+            run = self.case.finish_agent(run, run.step_agent, "build")
             self.ticks(run)
 
     def test_a_refused_model_counts_once_while_herdr_is_silent(self):

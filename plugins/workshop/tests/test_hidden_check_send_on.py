@@ -8,15 +8,15 @@ from test_hidden_check import ENTRIES, WITH_QA, Checked, hidden
 
 class SendOnFromARewrite(Checked):
     def writer_stop(self):
-        run = self.build(self.to_implement(WITH_QA))
+        run = self.build(self.to_build(WITH_QA))
         run = self.build(self.red(run, 1, 0))
         self.tools.replies = ["1 | test | too much"]
         self.write_again(self.red(run, 1, 0), report="Nothing to test.\nVERDICT: BLOCKED\n")
         return self.engine.store.load("repo", "DE-1")
 
-    def test_send_to_implement_goes_to_implement(self):
-        run = self.engine.send_to(self.writer_stop(), "implement", "Look at the lock first.")
-        self.assertEqual(run.current["id"], "implement")
+    def test_send_to_build_goes_to_build(self):
+        run = self.engine.send_to(self.writer_stop(), "build", "Look at the lock first.")
+        self.assertEqual(run.current["id"], "build")
 
     def test_send_to_qa_reaches_qa(self):
         run = self.writer_stop()
@@ -39,7 +39,7 @@ class AStoppedRewriteKeepsTheTests(Checked):
         self.assert_the_last_tests_run(self.engine.accept(self.stopped()))
 
     def test_a_rewrite_left_for_the_builder_leaves_proof_the_last_finished_tests(self):
-        run = self.engine.send_to(self.stopped(), "implement", "")
+        run = self.engine.send_to(self.stopped(), "build", "")
         self.assert_the_last_tests_run(self.build(run))
 
     def test_a_passed_set_that_wasnt_handed_back_gives_way_to_the_last_one(self):
@@ -72,7 +72,7 @@ class SendToTheWriterAfterAWrongAgainStop(Checked):
 
     def test_a_finished_rewrite_leaves_nothing_to_write_again(self):
         run = self.write_again(self.sent())
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertFalse((self.kept() / "hidden-tests" / "rewrite.md").exists())
 
     def test_a_passed_stop_of_that_writer_keeps_the_tests(self):

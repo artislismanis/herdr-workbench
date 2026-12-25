@@ -18,7 +18,7 @@ TREE = "tree"  # the test files, each at the path it takes in the worktree
 EARLIER = "earlier"  # the finished sets before the newest, numbered from 1, inside `FOLDER` so its deny rules cover them
 UNFINISHED = "unfinished"  # there while a writer's set isn't done
 PLAN = "plan.md"  # the plan a finished set was written from
-STOP_REASON = "stop-reason.md"  # each stop or question that was kept off the ticket, in full
+STOP_REASON = "stop-reason.md"  # each stop or question that was kept off the work item, in full
 BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
@@ -230,7 +230,7 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
     ask = "The builder reads it, so take all test code out of it."
     found += [f"The report holds a line of `{path.relative_to(folder)}`. {ask}" for path in dict.fromkeys(files) if quoted(path)]
     if any(quoted(path) for path in old):
-        found.append(f"The report holds test code from an earlier set. {ask}")  # this reaches the ticket, so it names no path
+        found.append(f"The report holds test code from an earlier set. {ask}")  # this reaches the work item, so it names no path
     return found
 
 
@@ -287,7 +287,7 @@ def quotes(folder: Path, text: str, entries: list[dict[str, Any]], public: str) 
 
 
 def withhold(folder: Path, reason: str, entries: list[dict[str, Any]]) -> str:
-    """A stop or question as the ticket may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
+    """A stop or question as the work item may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
     if not names_one(folder, reason, entries):
         return reason
     folder.mkdir(parents=True, exist_ok=True)

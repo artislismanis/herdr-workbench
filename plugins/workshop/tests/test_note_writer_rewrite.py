@@ -13,11 +13,11 @@ from test_note import NEW, Noted  # noqa: E402
 
 class SecondLine(Noted):
     def test_a_second_changed_line_leaves_the_test_writer_at_work(self):
-        self.to_implement()
+        self.to_build()
         self.leave("--done-line", "1", NEW)
-        self.assertEqual(self.at(), ("running", "acceptance-tests"))
+        self.assertEqual(self.at(), ("working", "acceptance-tests"))
         run = self.leave("--done-line", "2", NEW)
-        self.assertEqual(self.at(), ("running", "acceptance-tests"), run.reason)
+        self.assertEqual(self.at(), ("working", "acceptance-tests"), run.reason)
 
 
 if __name__ == "__main__":

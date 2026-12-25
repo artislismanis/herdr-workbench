@@ -76,12 +76,12 @@ class Steps(Case):
         self.assertEqual(self.throttle.hold_steps(), "")
 
 
-class Tickets(Case):
+class WorkItems(Case):
     def test_clear_when_low(self):
         self.usage(five=10, week=10)
         self.assertEqual(self.throttle.hold_new(1), "")
 
-    def test_held_at_pause_new_at(self):
+    def test_held_at_hold_new_at(self):
         self.usage(five=80)
         self.assertIn("80%", self.throttle.hold_new(0))
 
@@ -97,18 +97,18 @@ class Tickets(Case):
         self.usage(week=70, week_resets=NOW - 1)
         self.assertEqual(self.throttle.hold_new(0), "")
 
-    def test_missing_data_runs_one_ticket(self):
+    def test_missing_data_runs_one_work_item(self):
         self.assertEqual(self.throttle.hold_new(0), "")
-        self.assertIn("one ticket", self.throttle.hold_new(1))
+        self.assertIn("one work item", self.throttle.hold_new(1))
 
-    def test_stale_data_runs_one_ticket(self):
+    def test_stale_data_runs_one_work_item(self):
         self.usage(five=1, at=NOW - STALE_AFTER - 1)
         self.assertEqual(self.throttle.hold_new(0), "")
-        self.assertIn("one ticket", self.throttle.hold_new(1))
+        self.assertIn("one work item", self.throttle.hold_new(1))
 
     def test_settings_replace_the_defaults(self):
         self.usage(five=81)
-        self.assertEqual(Throttle(self.path, {"pause_new_at": 85}, lambda: NOW).hold_new(0), "")
+        self.assertEqual(Throttle(self.path, {"hold_new_at": 85}, lambda: NOW).hold_new(0), "")
 
 
 class Outside(Case):
@@ -168,7 +168,7 @@ class Burn(Case):
     def test_a_slow_burn_with_a_third_left_runs(self):
         self.assertEqual(self.held(66, (24, 65), (12, 66)), ("", ""))
 
-    def test_a_burn_reaching_pause_new_at_holds_only_new_work(self):
+    def test_a_burn_reaching_hold_new_at_holds_only_new_work(self):
         steps, new = self.held(66, (24, 62))  # 10 an hour, so 86 at the reset
         self.assertEqual(steps, "")
         self.assertIn("would reach 86% before its reset in 2h 0m. It's held at 80%.", new)
@@ -209,7 +209,7 @@ class Ceiling(Case):
         self.usage(five_resets=now + 600, **usage)
         self.throttle = Throttle(self.path, settings or {}, lambda: now)
 
-    def test_it_holds_steps_and_tickets_out_of_hours(self):
+    def test_it_holds_steps_and_work_items_out_of_hours(self):
         self.at(EVENING, five=90)
         for held in (self.throttle.hold_steps(), self.throttle.hold_new(0)):
             self.assertIn("kept for you at any hour", held)
@@ -224,7 +224,7 @@ class Ceiling(Case):
 
 
 class Reserve(Case):
-    HOURS = {"pause_steps_at": 99, "hours": {"mon": [20, 23]}}  # no samples, so only the reserve can hold
+    HOURS = {"hold_steps_at": 99, "hours": {"mon": [20, 23]}}  # no samples, so only the reserve can hold
     MONDAY = datetime(2026, 11, 2, 17).timestamp()
     TUESDAY = datetime(2026, 11, 3, 17).timestamp()
 

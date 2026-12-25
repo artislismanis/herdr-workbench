@@ -21,7 +21,7 @@ class Overwritten(Hidden):
             mock.patch.object(self.tools, "unlay", side_effect=ToolError("git checkout failed: tests/test_lock.py")),
         ):
             run = self.ran(run, "hidden-0", 0)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         kept = self.file("hidden-tests/stop-reason.md")
         self.assertIn("git checkout failed: tests/test_lock.py", kept)
         self.assertIn("src/app.py", kept)

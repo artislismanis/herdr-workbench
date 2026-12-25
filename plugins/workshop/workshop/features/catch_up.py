@@ -1,4 +1,4 @@
-"""`workshop catch-up`: what happened since you last spoke in the Lead chat: catch_up.md."""
+"""`workshop catch-up`: what happened since you last spoke in the Principal chat: catch_up.md."""
 
 import json
 import sys
@@ -20,9 +20,9 @@ from .lead_wait import quoted
 
 WITHOUT_A_MESSAGE = 24 * 60 * 60
 SAME_ACT = 60  # seconds: catch_up.md, "Each act is one entry"
-BY_LEAD, BY_RULE, BY_HAND = "lead agent", "rule", "person or lead"
-LEAD_NOTE = "The lead agent: "
-NAMES_PR = ("finished", "landed_by_tick", "merged_early", "independent_review", "independent_reply")
+BY_LEAD, BY_RULE, BY_HAND = "Operator", "rule", "person or lead"
+LEAD_NOTE = "The Operator: "
+NAMES_PR = ("finished", "landed_by_tick", "merged_early", "second_ai_review", "independent_reply")
 FILED = {"file": "filed", "File it": "filed", "skip": "skipped", "Skip it": "skipped"}
 
 
@@ -35,7 +35,7 @@ class Open:
     takes: bool = False  # a `decided` makes it an answer
     by_hand: bool = False  # a command of yours began it, so it can stop again before its `decided`
     stopped: bool = False  # the run has stopped again since
-    awaited: bool = False  # the lead agent's or a rule's, whose `retried` is still to come
+    awaited: bool = False  # the Operator's or a rule's, whose `retried` is still to come
 
 
 def ref_of(event: dict[str, Any]) -> str:
@@ -100,11 +100,11 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
         opened[entry["ref"]] = Open(entry, answered, **marks)
 
     for event in events:
-        ref, kind, note = ref_of(event), event["type"], str(event.get("note") or "")
+        ref, kind, note = ref_of(event), event.get("held_as", event["type"]), str(event.get("note") or "")
         if ref in opened and not near(opened[ref].entry["at"], event):
             del opened[ref]
         one = opened.get(ref)
-        if kind in ("intervened", "parked", "waiting"):
+        if kind in ("intervened", "stop", "wait"):
             covered.pop(ref, None)
             if kind == "intervened":
                 by_hand.add(ref)
@@ -112,7 +112,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
             elif one:
                 one.stopped = True
         elif kind == "guided" and event.get("comments"):
-            answer(event, "ticket comment")
+            answer(event, "work item comment")
         elif kind == "lead_answered":
             answer(event, BY_LEAD, choice=str(event.get("rule") or ""))
         elif kind == "rule_retried":  # its own entry, so it leaves an open act as it is
@@ -138,7 +138,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
         elif kind == "decided":
             entry = {"ref": ref, "at": event["at"], "ask": str(event.get("ask") or ""), "choice": str(event.get("choice") or ""), "via": str(event.get("via") or "")}
             answered.append(entry)
-            if entry["ask"].startswith(FOLLOW_ASK):  # logged under its ticket, whose run it doesn't answer
+            if entry["ask"].startswith(FOLLOW_ASK):  # logged under its work item, whose run it doesn't answer
                 continue
             if one and one.takes and (one.by_hand or not one.stopped):
                 one.among.remove(one.entry)
@@ -150,7 +150,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
 
 def stuck(engine: Engine, cfg: dict[str, Any], events: list[dict[str, Any]], runs: list[Run]) -> list[dict[str, str]]:
     """Each run stopped for you or waiting on a file hold now, whenever that began."""
-    stops = {ref_of(event): event["at"] for event in events if event["type"] in ("parked", "waiting")}
+    stops = {ref_of(event): event["at"] for event in events if event.get("held_as") in ("stop", "wait")}
     prs = read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])
     settled = Standing(runs, prs, lambda run: False, events, engine.clock(), settle.load(engine.store), cfg.get("done_hours", DONE_HOURS), rows=False).settled
     found = []
@@ -160,9 +160,9 @@ def stuck(engine: Engine, cfg: dict[str, Any], events: list[dict[str, Any]], run
             continue
         if run.on_hold:
             found.append({"ref": ref, "at": utc(run.held_since), "why": run.reason})
-        elif heading(run) == "Needs you" and run.status != "done":  # a draft to self-review is delivered, not stuck
+        elif heading(run) == "Needs you" and run.stands != "finished":  # a draft to your-review is delivered, not stuck
             why = run.reason or (f"waits for you to talk at {run.current['id'] if run.current else 'its step'}" if run.your_turn else "")
-            stopped = run.status in ("parked", "waiting")  # a talk is no stop, so it has its own start and no suggestion
+            stopped = run.stands in ("stop", "wait")  # a talk is no stop, so it has its own start and no suggestion
             at = stops.get(ref) if stopped else ""
             said = suggestion(engine, run, events) if stopped else ""
             found.append({"ref": ref, "at": at or utc(run.turn_at if run.your_turn else run.stopped_at), "why": why} | ({"suggest": said} if said else {}))
@@ -184,18 +184,18 @@ def part(title: str, lines: list[str]) -> list[str]:
 
 def text_of(found: dict[str, Any]) -> str:
     """Everything an agent or a person wrote goes in quotes."""
-    start = "your last message in the Lead chat" if found["spoke"] else "24 hours ago, as no message of yours was found in the Lead chat"
+    start = "your last message in the Principal chat" if found["spoke"] else "24 hours ago, as no message of yours was found in the Principal chat"
     drafts = Counter(FILED.get(one["choice"], "answered another way") for one in found["answered"] if one["ask"].startswith(FOLLOW_ASK))
     answers = [f"{one['ref']} at {one['at']} by {one['via']}" + (f": {quoted(one['ask'])} got {quoted(one['choice'])}" if one["ask"] else f": {quoted(one['choice'])}" if one["choice"] else "") for one in found["answered"] if not one["ask"].startswith(FOLLOW_ASK)]
     if drafts:
-        answers.append(f"Follow-up drafts: {', '.join(f'{count} {what}' for what, count in sorted(drafts.items()))}.")
+        answers.append(f"Follow-up work items: {', '.join(f'{count} {what}' for what, count in sorted(drafts.items()))}.")
     return "\n".join(
         [
             f"Since {found['since']}, {start}.",
             *part("Merged", [f"{one['ref']} at {one['at']}: {one['pr'] or 'its PR is unknown'}" for one in found["merged"]]),
             *part("Retried", [f"{one['ref']} at {one['at']} by {one['by']}: {quoted(one['why'])}" for one in found["retried"]]),
             *part("Answered", answers),
-            *part("Still stuck", [f"{one['ref']} since {one['at']}: {quoted(one['why'])}" + (f" Lead agent: {quoted(one['suggest'])}" if "suggest" in one else "") for one in found["stuck"]]),
+            *part("Still stuck", [f"{one['ref']} since {one['at']}: {quoted(one['why'])}" + (f" Operator: {quoted(one['suggest'])}" if "suggest" in one else "") for one in found["stuck"]]),
         ]
     )
 

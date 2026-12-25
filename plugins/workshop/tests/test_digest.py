@@ -43,17 +43,17 @@ class Digest(unittest.TestCase):
             digest.settle(self.engine, found)
         return found
 
-    def test_names_self_review_send_backs_first_with_one_action(self):
+    def test_names_your_review_send_backs_first_with_one_action(self):
         self.log([rework("1"), rework("2"), rework("3"), spent("1", "build", 1.0), spent("1", "qa", 1.0), spent("1", "design", 1.0), {"at": "2026-12-01T10:00:00Z", "type": "sent_back", "repo": "a", "key": "1", "step": "build", "by": "qa", "verdict": "FAILED"}])
         first = self.week()["findings"][0]
         self.assertEqual(first["source"], "send-backs")
-        self.assertIn("Your self-review feedback", first["finding"])
+        self.assertIn("Your review feedback", first["finding"])
         self.assertTrue(first["action"])
 
     def test_findings_stop_at_five(self):
         events = [rework(str(n)) for n in range(4)]
         events += [spent(str(n), "build", 1.0) for n in range(4)] + [spent("9", "build", 30.0)]
-        events += [{"at": "2026-12-01T10:00:00Z", "type": "parked", "repo": "a", "key": "1", "reason": "x"}] * 3
+        events += [{"at": "2026-12-01T10:00:00Z", "type": "held", "held_as": "stop", "repo": "a", "key": "1", "reason": "x"}] * 3
         self.log(events)
         shares = self.engine.store.root / "shares"
         shares.mkdir()

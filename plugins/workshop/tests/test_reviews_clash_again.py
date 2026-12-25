@@ -12,10 +12,10 @@ class OwnClashAgain(own.OwnClashReview):
     test_it_reads_the_fix_and_where_md_leaves_the_pair_out = None  # the parent file runs it
 
     def test_its_second_round_starts_at_its_own_first(self):
-        pipeline = validate(expand({"steps": ["implement", "ai-review", "ci"]}, "mine"))
+        pipeline = validate(expand({"steps": ["build", "ai-review", "ci"]}, "mine"))
         self.tools.tree = "built"
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        for step, said in (("implement", []), ("ai-review", ["VERDICT: PASS\n"])):
+        for step, said in (("build", []), ("ai-review", ["VERDICT: PASS\n"])):
             run = self.finish_agent(run, run.step_agent or run.agent, step, *said)
         self.engine._add_clash_fix(run, Path(run.worktree), "newbase", ["app.py"])
         run = self.engine.advance(run)

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import FakeThrottle, FakeTickets, FakeTools
+from fakes import FakeThrottle, FakeWorkItems, FakeTools
 from workshop.engine import Engine
 from workshop.engine_base import AGENT_MARK, AGENT_NAME
 from workshop.pipeline import PREPARES, expand, load, validate
@@ -31,19 +31,19 @@ def pipeline(step, parts=None, then=("queue",)):
 
 
 class Talk(unittest.TestCase):
-    """A run that prepares ticket 7, and all it does to the ticket."""
+    """A run that prepares work item 7, and all it does to the work item."""
 
     def setUp(self):
         self.fresh()
 
     def fresh(self):
         self.root = Path(tempfile.mkdtemp())
-        self.tools, self.ticket, self.calls = FakeTools(self.root), FakeTickets(), []
-        self.source = PrepareSource(self.ticket, {})
-        self.ticket.label, self.ticket.queue = "ai", ["3"]
-        self.ticket.forward = lambda key, move: self.calls.append(("forward", key, move))
-        self.ticket.hand_on = lambda key, target, what: self.calls.append(("hand_on", key, target, what))
-        self.ticket.add_part = lambda original, blocker, title, body: self.calls.append(("add_part", blocker, title, body)) or f"8{len(self.calls)}"
+        self.tools, self.work_item, self.calls = FakeTools(self.root), FakeWorkItems(), []
+        self.source = PrepareSource(self.work_item, {})
+        self.work_item.label, self.work_item.queue = "ai", ["3"]
+        self.work_item.forward = lambda key, move: self.calls.append(("forward", key, move))
+        self.work_item.hand_on = lambda key, target, what: self.calls.append(("hand_on", key, target, what))
+        self.work_item.add_part = lambda original, blocker, title, body: self.calls.append(("add_part", blocker, title, body)) or f"8{len(self.calls)}"
         self.source.set_estimate = lambda key, value: self.calls.append(("estimate", key, value))
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         self.engine.off_list_for = lambda run, keys: ""
@@ -61,7 +61,7 @@ class Talk(unittest.TestCase):
         return self.tools.prompts[-1][1]
 
     def untouched(self):
-        self.assertEqual((self.ticket.text, self.ticket.tags, self.ticket.reports, self.calls), ("Body", [], [], []))
+        self.assertEqual((self.work_item.text, self.work_item.tags, self.work_item.reports, self.calls), ("Body", [], [], []))
 
 
 class StartToSignOff(Talk):
@@ -73,12 +73,12 @@ class StartToSignOff(Talk):
                 self.assertEqual((run.current["id"], run.current["parts"]), (step, parts))
                 self.tools.statuses[run.step_agent] = "idle"
                 run = self.engine.advance(run)
-                self.assertEqual((run.status, run.label), ("running", "your turn"))
+                self.assertEqual((run.stands, run.label), ("working", "held"))
                 self.untouched()
                 run = self.agree(run)
                 section, label = WRITES[parts[-1]]
-                self.assertTrue(self.ticket.text.startswith(section), self.ticket.text)
-                self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", label, [label]))
+                self.assertTrue(self.work_item.text.startswith(section), self.work_item.text)
+                self.assertEqual((run.stands, run.landed, self.work_item.tags), ("finished", label, [label]))
 
     def test_the_prompt_asks_only_for_its_parts(self):
         about_design = ("{queued}", "QUEUE:", "PR:", "OWNS:", "ESTIMATE:", "split into PRs", "agree the split", "### Release steps", "alternatives dropped", "its alternatives")
@@ -97,7 +97,7 @@ class StartToSignOff(Talk):
                     self.assertIn("`QUEUE:`", said)
                     self.assertIn("`PR:`", said)
                 alone = parts == ["design"]
-                self.assertEqual(("the ticket's own `## Requirements` section holds them" in said, "Don't reopen what was agreed in the requirements" in said), (alone, alone))
+                self.assertEqual(("the work item's own `## Requirements` section holds them" in said, "Don't reopen what was agreed in the requirements" in said), (alone, alone))
                 self.assertEqual("who this is for" in said, "requirements" in parts)
 
     def test_the_design_reads_what_the_requirements_step_wrote_in_the_same_run(self):
@@ -105,12 +105,12 @@ class StartToSignOff(Talk):
             with self.subTest(first=first):
                 self.fresh()
                 run = self.agree(self.start(pipeline(f"{first}-requirements", then=(f"{second}-design", "queue")), until=2))
-                self.assertEqual((run.status, run.current["id"]), ("running", f"{second}-design"))
+                self.assertEqual((run.stands, run.current["id"]), ("working", f"{second}-design"))
                 written = self.engine.store.files(run) / "requirements.md"
                 self.assertTrue(written.exists())
                 self.assertIn(f"Read `{written}` if it exists", self.prompt())
 
-    def test_each_agent_has_a_name_herdr_takes_that_no_other_step_or_ticket_has(self):
+    def test_each_agent_has_a_name_herdr_takes_that_no_other_step_or_work_item_has(self):
         names = set()
         for key in ("prep-1", "prep-2"):
             for id in PREPARES:
@@ -123,7 +123,7 @@ class StartToSignOff(Talk):
 
 
 class OldAndNewAgree(Talk):
-    """The same report gives the same ticket, whichever step wrote it. The old steps are still in steps.toml, so they run as they are."""
+    """The same report gives the same work item, whichever step wrote it. The old steps are still in steps.toml, so they run as they are."""
 
     LINES = (
         ["HANDOFF: 9 | Do the rest."], ["HANDOFF: 9 | One.", "HANDOFF: 10 | Two."], ["ESTIMATE: Small"], ["PR: One", "PR: Two"], ["PR: One | S", "PR: Two | M | alone", "PR: Three | L"],
@@ -149,7 +149,7 @@ class OldAndNewAgree(Talk):
                 event["parts"] = {part: held for part, held in event["parts"].items() if part not in named}
         here = lambda text: str(text).replace(str(self.root), "ROOT").replace(self.engine._report(run, steps["steps"][0]).name, "REPORT.md")  # noqa: E731
         kept = {path.name: path.read_text() for path in sorted((self.root / "state").rglob("*.json")) if path.name in ("queue.json", "record.json")}
-        return (run.status, run.landed, run.landed_as, here(run.reason), self.ticket.text, self.ticket.tags, self.ticket.reports, self.ticket.moves, self.calls, here(events), kept)
+        return (run.stands, run.landed, run.landed_as, here(run.reason), self.work_item.text, self.work_item.tags, self.work_item.reports, self.work_item.moves, self.calls, here(events), kept)
 
     def test_a_yes_to_the_same_report_writes_the_same(self):
         rand = random.Random(1199)
@@ -161,8 +161,8 @@ class OldAndNewAgree(Talk):
                     before = self.left(pipeline(old), report)
                     self.assertEqual(self.left(pipeline(step, parts), report), before)
                     seen.add(before[:2])
-        self.assertLessEqual({("done", "queued"), ("done", "designed"), ("done", "planned")}, seen)
-        self.assertIn("parked", {status for status, _ in seen})
+        self.assertLessEqual({("finished", "queued"), ("finished", "designed"), ("finished", "planned")}, seen)
+        self.assertIn("stop", {status for status, _ in seen})
 
 
 class SavedRuns(Talk):
@@ -172,7 +172,7 @@ class SavedRuns(Talk):
                 self.fresh()
                 self.start(pipeline(old), until=2)
                 run = self.agree(self.engine.store.load("r", "prep-7"))
-                self.assertEqual((self.ticket.tags, run.status, run.current["id"]), ([label], "running", "queue"))
+                self.assertEqual((self.work_item.tags, run.stands, run.current["id"]), ([label], "working", "queue"))
 
     def test_an_old_draft_that_ends_in_a_talk_goes_on_to_the_new_one(self):
         self.becomes("draft-plan", None, "TALK", "interview-work-item", BOTH, "sonnet")
@@ -191,14 +191,14 @@ class SavedRuns(Talk):
             files = self.engine.store.files(run)
             (files / "draft.md").write_text("### Summary\n\nA draft.\n")
             run = self.agree(self.engine.store.load("r", "prep-7"), f"VERDICT: {verdict}\n")
-            self.assertEqual((run.status, run.current["id"], run.current["parts"], run.current["model"], run.current["effort"]), ("running", talk, covers, model, "medium"))
+            self.assertEqual((run.stands, run.current["id"], run.current["parts"], run.current["model"], run.current["effort"]), ("working", talk, covers, model, "medium"))
             self.untouched()
             for name in ("draft.md", "annotations.md"):
                 self.assertIn(f"`{files}/{name}`", self.prompt())
             if covers == ["design"]:  # its prompt looks for the draft's report, which the talk has the name of
                 self.assertEqual((files / "design-1.md").read_text(), "VERDICT: TALK\n")
             run = self.agree(run)
-            self.assertEqual((run.status, self.ticket.tags), ("done", [WRITES[covers[-1]][1]]))
+            self.assertEqual((run.stands, self.work_item.tags), ("finished", [WRITES[covers[-1]][1]]))
 
     def test_a_draft_of_one_part_offers_no_large_talk(self):
         for parts in (["requirements"], ["design"]):
@@ -208,12 +208,12 @@ class SavedRuns(Talk):
                 self.assertEqual(run.current["verdict"], ["READY", "TALK"])
                 self.assertNotIn("TALK_LARGE", self.prompt())
 
-    def test_a_ticket_an_old_step_planned_starts_at_the_design_and_reads_the_ticket(self):
+    def test_a_work_item_an_old_step_planned_starts_at_the_design_and_reads_the_work_item(self):
         steps = load("prepare")
         run = self.engine.start("r", "prep-7", self.root, "main", steps, self.source, preparing=True, at=1, until=2)
         self.assertEqual(run.current["id"], "interview-work-item-design")
         self.assertFalse((self.engine.store.files(run) / "requirements.md").exists())
-        self.assertIn("the ticket's own `## Requirements` section holds them", self.prompt())
+        self.assertIn("the work item's own `## Requirements` section holds them", self.prompt())
 
 
 if __name__ == "__main__":

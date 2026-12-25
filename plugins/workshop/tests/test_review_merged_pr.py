@@ -1,4 +1,4 @@
-"""An independent review of a PR that has merged, or that a merge is under way for: docs/reference/workflow.md, "The path of a ticket"."""
+"""A second AI review of a PR that has merged, or that a merge is under way for: docs/reference/workflow.md, "The path of a work item"."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -18,8 +18,8 @@ from workshop.engine_base import LANDING, MERGE_HEADS, MERGES, MERGING  # noqa: 
 from workshop.features import asks  # noqa: E402
 from workshop.merging import finish_merges, give_up, merge, merge_listed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
-from workshop.tick import advance_all, check_tickets, start_reviews, warm_tickets  # noqa: E402
+from workshop.sources import WorkItem  # noqa: E402
+from workshop.tick import advance_all, check_work_items, start_reviews, warm_work_items  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
@@ -30,21 +30,21 @@ NEEDS_YOU = BLOCKED.replace("F1 blocking", "F1 needs you")
 
 
 class ReviewSource(FakeSource):
-    def __init__(self, path, ticket):
+    def __init__(self, path, work_item):
         super().__init__()
 
     def details(self, key):
         return {"baseRefName": "main"}
 
     def get(self, key):
-        return Ticket(key, "Title", "Body")
+        return WorkItem(key, "Title", "Body")
 
     def activity(self, key, since):
         return []
 
 
 class MergedPr(Case):
-    """A finished delivery whose draft wants an independent review."""
+    """A finished delivery whose draft wants a second AI review."""
 
     def setUp(self):
         super().setUp()
@@ -74,7 +74,7 @@ class MergedPr(Case):
         """The parts of a tick that touch a review, in its order."""
         with contextlib.redirect_stdout(io.StringIO()):
             advance_all(self.engine)
-            check_tickets(self.engine)
+            check_work_items(self.engine)
             finish_merges(self.engine, self.cfg)
             start_reviews(self.engine, self.cfg)
 
@@ -96,7 +96,7 @@ class MergedPr(Case):
 
     def report(self, text, idle=True):
         run = self.review()
-        (self.engine.store.files(run) / "independent-review.md").write_text(text, encoding="utf-8")
+        (self.engine.store.files(run) / "second-ai-review.md").write_text(text, encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle" if idle else "working"
 
     def offer(self):
@@ -111,7 +111,7 @@ class MergedPr(Case):
 
     def assert_ended(self):
         run = self.review()
-        self.assertEqual((run.status, run.landed, run.step_pane, run.step_agent), ("done", "merged", "", ""))
+        self.assertEqual((run.stands, run.landed, run.step_pane, run.step_agent), ("finished", "merged", "", ""))
         self.assertEqual((self.cards(), self.replies, [n for n in self.tools.notes if "rev-9" in n]), ([], [], []))
 
     def assert_carded(self):
@@ -136,7 +136,7 @@ class Starts(MergedPr):
 
     def test_a_look_of_the_tick_at_the_pr_holds_no_review_back(self):
         self.engine.store.write(LANDING, {URL: {"head": "one"}})
-        self.assertEqual(self.begin().status, "running")
+        self.assertEqual(self.begin().stands, "working")
 
     def test_none_starts_once_the_pr_merged_though_the_delivery_has_not_seen_it(self):
         self.merged()
@@ -149,7 +149,7 @@ class Starts(MergedPr):
         with mock.patch.object(self.tools, "pr_state", side_effect=ToolError("gh is down")):
             self.begin()
         self.assertIsNone(self.review())
-        self.assertEqual(self.begin().status, "running")
+        self.assertEqual(self.begin().stands, "working")
 
 
 class Gap(MergedPr):
@@ -193,7 +193,7 @@ class Gap(MergedPr):
         with contextlib.redirect_stdout(io.StringIO()):
             give_up(self.engine, self.cfg, URL, self.engine.store.read(MERGING)[URL], "Checks failed.")
         self.assertIsNone(self.review())
-        self.assertEqual(self.begin().status, "running")
+        self.assertEqual(self.begin().stands, "working")
 
     def test_your_key_on_the_offer_merges_and_says_so(self):
         self.offer()
@@ -212,7 +212,7 @@ class Gap(MergedPr):
         self.during = during
         said = merge_listed(self.engine, self.cfg, self.review())
         self.assertIn(f"Approved and merged: {URL}", said)
-        self.assertEqual((self.review().status, self.cards()), ("done", []))
+        self.assertEqual((self.review().stands, self.cards()), ("finished", []))
 
     def test_an_offer_whose_go_waits_for_checks_is_closed_by_that_go(self):
         self.offer()
@@ -234,7 +234,7 @@ class Ends(MergedPr):
                 for status, pending in (("working", set()), ("blocked", set()), ("idle", {"a subagent"})):
                     self.tools.statuses[agent], self.tools.pending = status, pending
                     self.tick()
-                    self.assertEqual((self.review().status, self.review().step_agent), ("running", agent))
+                    self.assertEqual((self.review().stands, self.review().step_agent), ("working", agent))
                 self.tools.statuses[agent], self.tools.pending = "idle", set()
                 if report:
                     self.report(report)
@@ -258,7 +258,7 @@ class Ends(MergedPr):
                 for _ in range(3):
                     self.tools.statuses[self.review().step_agent] = "idle"
                     self.engine.advance(self.review())
-                self.assertEqual(self.review().status, "parked")
+                self.assertEqual(self.review().stands, "stop")
                 self.merged()
                 self.tick()
                 self.assert_no_verdict("workshop set it aside" if text else "its reviewer gave none.")
@@ -274,9 +274,9 @@ class Ends(MergedPr):
     def test_a_review_that_failed_to_start_ends(self):
         with mock.patch("workshop.engine.Engine.advance", lambda engine, run: engine._park(run, "wt switch failed", "broken") or engine.save(run) or run):
             self.begin()
-        self.assertEqual((self.review().status, self.review().worktree, len(self.cards())), ("parked", "", 1))
+        self.assertEqual((self.review().stands, self.review().worktree, len(self.cards())), ("stop", "", 1))
         self.tick()
-        self.assertEqual(self.review().status, "parked")
+        self.assertEqual(self.review().stands, "stop")
         self.merged()
         self.tick()
         self.assert_ended()
@@ -294,7 +294,7 @@ class Ends(MergedPr):
         self.merged()
         with mock.patch.object(self.tools, "pr_state", side_effect=ToolError("gh is down")):
             self.tick()
-        self.assertEqual(self.review().status, "waiting")
+        self.assertEqual(self.review().stands, "wait")
         self.tick()
         self.assert_ended()
 
@@ -314,11 +314,11 @@ class Ends(MergedPr):
     def test_a_review_of_an_open_pr_goes_on(self):
         self.begin()
         self.tick()
-        self.assertEqual(self.review().status, "running")
+        self.assertEqual(self.review().stands, "working")
         self.report(CLEAN)
         self.tick()
         self.tick()
-        self.assertEqual((self.review().status, len(self.cards())), ("waiting", 1))
+        self.assertEqual((self.review().stands, len(self.cards())), ("wait", 1))
 
     def test_a_live_review_has_its_pr_read_before_the_lock(self):
         self.begin()
@@ -326,7 +326,7 @@ class Ends(MergedPr):
         delivery.landed = "closed"  # or it reads the same PR for itself
         self.engine.save(delivery)
         with mock.patch.object(self.tools, "warm", create=True) as warm:
-            warm_tickets(self.engine)
+            warm_work_items(self.engine)
         warm.assert_called_once_with("pr_state", URL)
 
     def test_an_ended_review_and_another_run_cost_no_read(self):
@@ -335,11 +335,11 @@ class Ends(MergedPr):
         self.tick()
         self.reads.clear()
         other = self.delivery()
-        other.status, other.landed = "parked", ""
+        other.stands, other.landed = "stop", ""
         self.engine.save(other)
         advance_all(self.engine)
         with mock.patch.object(self.tools, "warm", create=True) as warm:
-            warm_tickets(self.engine)
+            warm_work_items(self.engine)
         warm.assert_not_called()
         self.assertEqual(self.reads, [])
 
@@ -359,7 +359,7 @@ class Findings(MergedPr):
     def test_a_report_changed_since_the_turn_reaches_you_once_the_pr_merged(self):
         self.begin()
         self.report(BLOCKED)
-        report = self.engine.store.files(self.review()) / "independent-review.md"
+        report = self.engine.store.files(self.review()) / "second-ai-review.md"
         self.tools.turn_over = report.stat().st_ctime
         self.change_later(report, CLEAN)
         self.merged()
@@ -387,7 +387,7 @@ class Findings(MergedPr):
         (self.engine.store.files(run) / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.now = replied + 10  # the cost of the turn is logged after its last reply
         self.tick()
-        self.assertEqual(self.review().status, "waiting")
+        self.assertEqual(self.review().stands, "wait")
         self.merged()
         self.tick()
         self.assert_carded()
@@ -397,7 +397,7 @@ class Findings(MergedPr):
         self.report(BLOCKED.partition("VERDICT")[0], idle=False)
         self.merged()
         self.tick()
-        self.assertEqual(self.review().status, "running")
+        self.assertEqual(self.review().stands, "working")
         self.report(BLOCKED)
         self.tick()
         self.assert_carded()
@@ -430,13 +430,13 @@ class Findings(MergedPr):
         self.report(BLOCKED)
         with mock.patch.object(self.tools, "pr_state", side_effect=[{"state": "OPEN"}, {"state": "MERGED"}]):
             advance_all(self.engine)
-        self.assertEqual((self.review().status, self.review().found_late), ("waiting", True))
+        self.assertEqual((self.review().stands, self.review().found_late), ("wait", True))
         self.assert_carded()
 
     def test_a_card_after_a_budget_stop_takes_your_answer(self):
         run = self.begin()
         self.report(BLOCKED)
-        run.status, run.over_budget = "waiting", True
+        run.stands, run.over_budget = "wait", True
         self.engine.save(run)
         self.merged()
         self.tick()
@@ -477,7 +477,7 @@ class Findings(MergedPr):
         for number in "67":  # both sort ahead of rev-9: one open, one that only the snapshot has as merged
             other = replace(self.review(), key=f"rev-{number}", pr=URL[:-1] + number, judged_at=0)
             self.engine.save(other)
-            (self.engine.store.files(other) / "independent-review.md").write_text(BLOCKED, encoding="utf-8")
+            (self.engine.store.files(other) / "second-ai-review.md").write_text(BLOCKED, encoding="utf-8")
         with mock.patch.object(self.tools, "pr_state", side_effect=lambda url, fresh=False: {"state": "MERGED" if url == URL else "OPEN", "isDraft": url != URL}) as read:
             start_reviews(self.engine, self.cfg)
         self.assertEqual([call.args[0] for call in read.call_args_list], [URL[:-1] + "7", URL])
@@ -492,7 +492,7 @@ class Findings(MergedPr):
     def test_a_finding_of_an_earlier_review_is_not_taken_for_this_one(self):
         run = self.begin()
         self.report(BLOCKED, idle=False)
-        run.old_reports = [(self.engine.store.files(run) / "independent-review.md").stat().st_mtime_ns]
+        run.old_reports = [(self.engine.store.files(run) / "second-ai-review.md").stat().st_mtime_ns]
         self.engine.save(run)
         self.tools.statuses[run.step_agent] = "idle"
         self.merged()
@@ -507,7 +507,7 @@ class Findings(MergedPr):
         self.tick()
         self.engine.answer(self.review(), "2")
         self.tick()
-        self.assertEqual((self.review().status, self.cards(), self.replies), ("done", [], []))
+        self.assertEqual((self.review().stands, self.cards(), self.replies), ("finished", [], []))
 
 
 if __name__ == "__main__":

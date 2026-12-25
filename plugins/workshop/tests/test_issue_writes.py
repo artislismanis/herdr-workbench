@@ -1,4 +1,4 @@
-"""Agents are refused `gh issue create` and `edit`. The Lead tab alone keeps them."""
+"""Agents are refused `gh issue create` and `edit`. The Principal alone keeps them."""
 
 import isolation  # noqa: F401
 import json

@@ -1,4 +1,4 @@
-"""A step that meets GitHub's hourly limit doesn't park. It uses only what the engine had before the wait, so it runs on the old code too."""
+"""A step that meets GitHub's hourly limit doesn't stop. It uses only what the engine had before the wait, so it runs on the old code too."""
 
 import isolation  # noqa: F401
 import os
@@ -22,12 +22,12 @@ class Parks(Case):
         (self.root / "gh").write_text(GH)
         (self.root / "gh").chmod(0o755)
         (self.root / "limited").touch()
-        ticket = self.source.get
-        self.source.get = lambda key: (shell.run("gh", "issue", "view", key), ticket(key))[1]
+        work_item = self.source.get
+        self.source.get = lambda key: (shell.run("gh", "issue", "view", key), work_item(key))[1]
         with mock.patch.dict(os.environ, {"PATH": f"{self.root}:{os.environ['PATH']}", "GH_DIR": str(self.root)}), mock.patch("time.sleep"):
-            self.assertEqual(start().status, "running")
+            self.assertEqual(start().stands, "working")
 
-    def test_a_step_that_cant_read_its_ticket_for_the_hourly_limit_stays_running(self):
+    def test_a_step_that_cant_read_its_work_item_for_the_hourly_limit_stays_running(self):
         self.runs_on_a_used_up_limit(self.start)
 
     def test_a_draft_pr_step_does_too(self):

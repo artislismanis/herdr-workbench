@@ -27,7 +27,7 @@ class TheFixStepsStayUntilThePush(Case):
 
     def says_no(self, run):
         """A no at the waiting merge, which the agent of the fix has to hear."""
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "ci"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "ci"), run.reason)
         before = len(self.tools.prompts)
         run = self.engine.reject(run, "keep both lists")
         self.assertEqual(run.current["id"], "fix-conflict", run.reason)
@@ -41,11 +41,11 @@ class TheFixStepsStayUntilThePush(Case):
         run = self.qa_passes(self.resolved(run))
         run = self.reads(run)
         self.assertEqual((self.prompted("ai-review"), self.prompted("security")), (read[0] + 1, read[1] + 1))
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "ci"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "ci"), run.reason)
 
     def test_a_no_after_a_gate_of_the_repo_goes_to_the_fix(self):
         run = self.reads(self.qa_passes(self.clash_fixed(steps.SIGN_OFF)))
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "sign-off"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "sign-off"), run.reason)
         self.ready()
         self.says_no(self.engine.approve(run))
 
@@ -59,14 +59,14 @@ class TheFixStepsStayUntilThePush(Case):
         run = self.clashing()
         self.clash_both(run)
         run = self.resolved(self.later(run), "NEEDS_YOU")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "fix-conflict"), run.reason)
-        run = self.engine.retry(run, to="implement")
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "fix-conflict"), run.reason)
+        run = self.engine.retry(run, to="build")
         self.tools.tree = "reworked"
-        run = self.reads(self.qa_passes(self.says(run, "implement", "Fixed.\n")))
-        self.assertEqual((run.status, run.current["id"]), ("parked", "ci"), run.reason)
+        run = self.reads(self.qa_passes(self.says(run, "build", "Fixed.\n")))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "ci"), run.reason)
         fixes = self.prompted("fix-conflict")
         run = self.engine.retry(run, to="fix-conflict")
-        self.assertEqual((run.status, run.current["id"], self.prompted("fix-conflict")), ("running", "fix-conflict", fixes + 1), run.reason)
+        self.assertEqual((run.stands, run.current["id"], self.prompted("fix-conflict")), ("working", "fix-conflict", fixes + 1), run.reason)
 
     def test_a_second_conflict_after_a_push_runs_the_fix_again(self):
         run = self.says_no(self.fixed_and_read_by_both(self.ready))

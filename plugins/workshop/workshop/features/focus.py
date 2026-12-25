@@ -1,4 +1,4 @@
-"""What the Lead is neglecting, worst first, read from the runs, the logs and GitHub. It changes nothing but the top item. See focus.md."""
+"""What the Principal is neglecting, worst first, read from the runs, the logs and GitHub. It changes nothing but the top item. See focus.md."""
 
 import json
 import os
@@ -34,9 +34,9 @@ from .asks import held_up
 TOP = "top.json"  # {"item": "repo/key"}. focus.json is the board's
 # Minutes, but for the counts `send_backs`, `rework` and `growing`
 DEFAULTS = {"send_backs": 2, "quiet": 15, "held": 10, "stopped": 10, "top_item": 10, "slow_step": 30, "ready": 5, "rework": 6, "growing": 6}
-MOVES = ("claimed", "step", "sent_back", "sent_to", "passed", "answered", "approved", "finished", "intervened")
-STEERS = ("answer", "retry", "pass", "reject", "override", "talk")
-BUSY = ("running", "waiting")
+MOVES = ("claimed", "step", "sent_to", "overridden", "answered", "approved", "finished", "intervened")
+STEERS = ("answer", "retry", "override", "reject", "over-cap", "talk")
+BUSY = ("working", "wait")
 BROKEN = (*STOPS, TypeError, AttributeError)  # the last two are a file of the wrong shape
 
 
@@ -120,7 +120,7 @@ class Look:
         return sound(path, build)
 
     def of(self, run: Run, kind: str) -> list[dict[str, Any]]:
-        return [e for e in self.events if e["type"] == kind and (e["repo"], e["key"]) == (run.repo, run.key) and stamp(e["at"]) >= int(run.begun)]
+        return [e for e in self.events if e.get("held_as", e["type"]) == kind and (e["repo"], e["key"]) == (run.repo, run.key) and stamp(e["at"]) >= int(run.begun)]
 
     def backs(self, run: Run) -> list[dict[str, Any]]:
         return sorted(filter(None, map(came_back, self.of(run, "sent_back") + self.of(run, "sent_to"))), key=lambda e: e["at"])
@@ -133,7 +133,7 @@ class Look:
         return loaded(self.engine.store.root / SNAPSHOT, lambda found: {"repos": {name: polled(found["repos"][name]) for name in self.cfg["repos"]}, "prs": polled(found["prs"])})
 
     def items(self) -> Iterator[tuple[str, dict[str, Any]]]:
-        """Each open ticket of a repo in the config, from the last poll."""
+        """Each open work item of a repo in the config, from the last poll."""
         for name, polled in self.snapshot["repos"].items():
             if polled["error"]:
                 raise ToolError(f"the last poll of {name} failed: {polled['error']}")
@@ -188,7 +188,7 @@ class Look:
         return [run for run in self.runs if run.pr == url]
 
     def passed(self, url: str, name: str, head: str) -> float:
-        """When the latest independent review of the PR passed this very commit, else 0."""
+        """When the latest second AI review of the PR passed this very commit, else 0."""
         keys = {(name, f"rev-{url.rstrip('/').rsplit('/', 1)[-1]}"), *((name, f"check-{run.key}") for run in self.on(url) if delivers(run))}
         latest = next((e for e in reversed(self.events) if e["type"] == "independent_verdict" and (e["repo"], e["key"]) in keys), None)
         return stamp(latest["at"]) if latest and (latest["verdict"], latest["head"]) == ("PASS", head) else 0.0
@@ -196,21 +196,21 @@ class Look:
     def checking(self, url: str) -> bool:
         """Whether a review or a fix of the PR still runs, the run's own rework among them."""
         built = {(run.repo, run.key) for run in self.on(url) if delivers(run)}
-        if any(run.status == "running" and (run.repo, run.check_of) in built for run in self.runs):
+        if any(run.stands == "working" and (run.repo, run.check_of) in built for run in self.runs):
             return True
-        return any(run.status == "running" and (run.independent or run.reviewing or run.replying or run.fixing or run.resolving or delivers(run) and step_of(run)["kind"] not in ("ci", "copilot")) for run in self.on(url))
+        return any(run.stands == "working" and (run.independent or run.reviewing or run.replying or run.fixing or run.resolving or delivers(run) and step_of(run)["kind"] not in ("ci", "copilot")) for run in self.on(url))
 
 
 def waits_on_person(run: Run, own: Run) -> bool:
-    """At a gate or a question, in an open turn, or a helper's draft. The ticket's own finished PR is for person_may_merge."""
-    return run.status == "waiting" or run.status == "running" and run.your_turn or run is not own and run.with_you
+    """At a gate or a question, in an open turn, or a helper's draft. The work item's own finished PR is for person_may_merge."""
+    return run.stands == "wait" or run.stands == "working" and run.your_turn or run is not own and run.with_you
 
 
 def tier(run: Run, own: Run) -> int:
     """Which run of the top item speaks for it, lowest first: one at work, a stopped one, one that waits on the person, any other."""
-    if run.status == "running" and not run.your_turn:
+    if run.stands == "working" and not run.your_turn:
         return 0
-    if run.status == "parked":
+    if run.stands == "stop":
         return 1
     return 2 if waits_on_person(run, own) else 3
 
@@ -248,7 +248,7 @@ def person_may_merge(look: Look, run: Run) -> bool:
 def top(look: Look) -> Iterator[str]:
     item, own, run, minutes = top_of(look)
     if not item:
-        if any(r.status in BUSY for r in look.runs) or look.queued():
+        if any(r.stands in BUSY for r in look.runs) or look.queued():
             yield "No top item is set: `workshop focus --top <repo>/<key>`"
         return
     if own and (own.landed == "merged" or own.merged_by):
@@ -257,11 +257,11 @@ def top(look: Look) -> Iterator[str]:
     if own and not own.landed:
         if waits_on_person(run, own):
             return
-        if run.status == "running":
+        if run.stands == "working":
             if minutes is not None and minutes > look.limits["top_item"]:
                 yield f"Top item {item} is at {step_of(run)['id'] or run.label} and last moved {minutes} minutes ago"
             return
-        if run is own and own.status == "done" and person_may_merge(look, own):
+        if run is own and own.stands == "finished" and person_may_merge(look, own):
             return
     yield f"Top item {item} has no live run: {' at '.join(filter(None, (own.label, step_of(own)['id']))) if own else 'none started'}"
 
@@ -291,9 +291,9 @@ def stopped(look: Look) -> Iterator[str | ToolError]:
     asked = held_up(look.engine.store)
     for run in look.runs:
         key = ref(run)
-        if run.status != "parked" or run.landed or run.on_data or run.hold_reason or key in asked or key in settled or snoozed(look, run, run.pr, aside):
+        if run.stands != "stop" or run.landed or run.on_data or run.hold_reason or key in asked or key in settled or snoozed(look, run, run.pr, aside):
             continue
-        since = max((stamp(e["at"]) for e in look.of(run, "parked")), default=run.begun)
+        since = max((stamp(e["at"]) for e in look.of(run, "stop")), default=run.begun)
         if minutes := look.past(since, "stopped"):
             yield f'{key} has been stopped for {minutes} minutes: `workshop explain {key}`, then `workshop retry {key} "<note>"`'
 
@@ -321,7 +321,7 @@ def quiet(look: Look) -> Iterator[str | ToolError]:
 def double(look: Look) -> Iterator[str]:
     live: dict[str, list[str]] = {}
     for run in look.runs:
-        if run.pr and run.status == "running":
+        if run.pr and run.stands == "working":
             live.setdefault(run.pr, []).append(ref(run))
     for url, names in live.items():
         if len(names) > 1:
@@ -332,8 +332,8 @@ def clash(look: Look) -> Iterator[str | ToolError]:
     aside = yield from put_aside(look, SNOOZED)
     for url, _, health in look.open_prs():
         runs = look.on(url)
-        writing = any(not run.landed and (run.replying and not run.replied or run.status in BUSY and (run.fixing or delivers(run))) for run in runs)
-        if health["mergeable"] != "CONFLICTING" or writing or any(run.status == "parked" for run in runs):
+        writing = any(not run.landed and (run.replying and not run.replied or run.stands in BUSY and (run.fixing or delivers(run))) for run in runs)
+        if health["mergeable"] != "CONFLICTING" or writing or any(run.stands == "stop" for run in runs):
             continue
         if not any(snoozed(look, run, url, aside) for run in [*runs, None]):
             yield f"{url} clashes with its base: `workshop fix-conflict {url}`"
@@ -342,7 +342,7 @@ def clash(look: Look) -> Iterator[str | ToolError]:
 def held(look: Look) -> Iterator[str]:
     for run in look.runs:
         if run.on_hold and (minutes := look.past(run.held_since, "held")):
-            yield f'{ref(run)} has been held for {minutes} minutes on {run.waits_on}: `workshop pass {ref(run)} "<note>"` if they share little'
+            yield f'{ref(run)} has been held for {minutes} minutes on {run.waits_on}: `workshop override {ref(run)} "<note>"` if they share little'
 
 
 def not_asked(look: Look) -> Iterator[str]:
@@ -353,7 +353,7 @@ def not_asked(look: Look) -> Iterator[str]:
 
 def send_backs(look: Look) -> Iterator[str]:
     for run in look.runs:
-        if run.status == "running" and (count := len(look.backs(run))) >= max(look.limits["send_backs"], 1):
+        if run.stands == "working" and (count := len(look.backs(run))) >= max(look.limits["send_backs"], 1):
             yield f"{ref(run)} was sent back {count} times: ship it, change the design or drop it"
 
 
@@ -479,13 +479,13 @@ def unlabelled(look: Look) -> Iterator[str]:
 def queue(look: Look) -> Iterator[str]:
     waiting = len(look.queued())
     if waiting and waiting + len(look.going) > look.cap:
-        yield f"{waiting} queued tickets start by themselves: with {len(look.going)} runs going, over max_active of {look.cap}"
+        yield f"{waiting} queued work items start by themselves: with {len(look.going)} runs going, over max_active of {look.cap}"
 
 
 def free_slot(look: Look) -> Iterator[str]:
     if len(look.going) < look.cap and not look.queued() and os.getloadavg()[0] < 0.75 * (os.cpu_count() or 1):
         if any(item["column"] != "queued" and not look.engine.store.exists(name, item["key"]) for name, item in look.items()):
-            yield "A slot is free and nothing is queued: compare what the next ticket changes with what is running, then start it"
+            yield "A slot is free and nothing is queued: compare what the next work item changes with what is running, then start it"
 
 
 # Worst first, which focus.md repeats. Each with what it can't tell when a read fails.
@@ -496,7 +496,7 @@ CHECKS: tuple[tuple[Callable[[Look], Iterator[str | ToolError]], str], ...] = (
     (send_backs, "which runs were sent back"), (growing, "whether a review's faults grow"), (rework, "how much rework there is"),
     (slow_step, "which steps are slow"), (cap, "how many runs are going"), (load_high, "how high the load is"),
     (early, "which passes came early"), (ready, "which PRs are ready to land"), (unreviewed, "which PRs lack a review"), (not_installed, "whether workshop is installed"),
-    (old_plugins, "whether the plugins are installed"), (unlabelled, "which queued tickets lack labels"),
+    (old_plugins, "whether the plugins are installed"), (unlabelled, "which queued work items lack labels"),
     (queue, "what starts by itself"), (free_slot, "whether a slot is free"),
 )
 
@@ -542,7 +542,7 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
     if len(words) == 2 and words[0] == "--top":
         name, _, key = words[1].partition("/")
         if name not in cfg["repos"] or not key:
-            raise ToolError(f"Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
+            raise ToolError(f"Name the work item as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
         locked(lambda: (engine.store.write(TOP, {"item": words[1]}), print(f"The top item is {words[1]}.")))
     elif words in ([], ["--json"]):
         found = report(engine, cfg)

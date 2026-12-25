@@ -23,7 +23,7 @@ class OneOff(unittest.TestCase):
         case.tools.start_agent = start
         run = case.to_review("trial")
         starts = sum(row["failed_starts"] for row in trial.rows(case.engine.store.history()))
-        self.assertEqual((run.status, run.arms["ai-review"]["arm"], case.tools.models[run.step_agent], starts), ("running", "trial", "sonnet", 0))
+        self.assertEqual((run.stands, run.arms["ai-review"]["arm"], case.tools.models[run.step_agent], starts), ("working", "trial", "sonnet", 0))
 
 
 if __name__ == "__main__":

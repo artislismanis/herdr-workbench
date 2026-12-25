@@ -185,7 +185,7 @@ class Opening(Case):
         return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
 
     def logged(self, kind="plan_checked"):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def test_the_pr_logs_the_plan_against_the_change_once_through_rework(self):
         code = "def one():\n    return {0}\n\n\ndef two():\n    return 0\n\n\ndef three():\n    return {0}\n"
@@ -202,7 +202,7 @@ class Opening(Case):
 
     def test_a_file_too_long_to_parse_never_stops_the_pr(self):
         code = "if a:\n    pass\n" + "elif a:\n    pass\n" * 6000
-        self.assertEqual(self.opened([], {"a.py": code}, {"a.py": code + "x = 1\n"}).status, "done")
+        self.assertEqual(self.opened([], {"a.py": code}, {"a.py": code + "x = 1\n"}).stands, "finished")
 
     def test_a_reader_out_of_memory_is_logged(self):
         def full(work, base):
@@ -210,7 +210,7 @@ class Opening(Case):
 
         self.tools.changed_parts = full
         run = self.opened(["a.py"])
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         self.assertIn("MemoryError", self.logged("check_failed")[0]["reason"])
 
     def test_a_run_with_no_list_misses_all_it_changed(self):
@@ -224,7 +224,7 @@ class Opening(Case):
 
         self.tools.changed_parts = unread
         run = self.opened(["a.py"])
-        self.assertEqual((run.status, self.logged()), ("done", []))
+        self.assertEqual((run.stands, self.logged()), ("finished", []))
         self.assertTrue(any(e["reason"].startswith("plan check: ") for e in self.logged("check_failed")))
 
 
@@ -243,7 +243,7 @@ def pair(n, planned=("x.py#one", "x.py#two"), missed=((), ()), until="pr", secon
     for i, (key, start) in enumerate(((theirs, 0), (ours, second))):
         found += [
             event(start, "claimed", key),
-            event(start, "step", key, step="implement", state="running"),
+            event(start, "step", key, step="build", state="running"),
             event(start + 10, "plan_checked", key, planned=[planned[i]], changed=[changed[i]], missed=list(missed[i]), unused=[], until=until),
             event(start + 10, "step", key, step="open-pr", state="done", pr=f"https://x/pull/{n * 10 + i}"),
         ]

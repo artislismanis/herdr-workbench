@@ -1,4 +1,4 @@
-"""What the leads cost for each merged ticket, and the log of what the Lead tab spends."""
+"""What the leads cost for each merged work item, and the log of what the Principal spends."""
 
 import isolation  # noqa: F401
 import fcntl
@@ -27,7 +27,7 @@ def on(day, kind, key="1", **fields):
     return {"at": f"2026-11-{day:02}T12:00:00Z", "type": kind, "repo": "a", "key": key, **fields}
 
 
-def spent(day, usd, step="lead-chat", **fields):
+def spent(day, usd, step="principal", **fields):
     return on(day, "spent", "lead", **{"step": step, "turns": 1, "model": "m", "tokens_in": 1, "tokens_out": 1, "minutes": 1.0, "usd": usd} | fields) | {"repo": "workshop"}
 
 
@@ -36,14 +36,14 @@ def merged(day, key):
 
 
 class Figures(unittest.TestCase):
-    LOG = [*merged(10, "1"), *merged(11, "2"), spent(10, 6.0), spent(12, 2.0, step="workstream-lead"), *merged(17, "3"), spent(18, 9.0)]
+    LOG = [*merged(10, "1"), *merged(11, "2"), spent(10, 6.0), spent(12, 2.0, step="lead"), *merged(17, "3"), spent(18, 9.0)]
 
     def test_two_weeks_with_their_own_cost(self):
         self.assertEqual(stats_data(self.LOG)["lead_cost_per_merged"], {"2026-11-09": {"merged": 2, "usd": 8.0, "per_ticket": 4.0}, "2026-11-16": {"merged": 1, "usd": 9.0, "per_ticket": 9.0}})
 
     def test_the_text_has_the_same(self):
         lines = stats(self.LOG).splitlines()
-        start = lines.index("Lead cost per merged ticket, by week merged:")
+        start = lines.index("Lead cost per merged work item, by week merged:")
         self.assertEqual(lines[start + 1 : start + 3], ["  2026-11-09: $4.00 ($8.00 over 2 merged)", "  2026-11-16: $9.00 ($9.00 over 1 merged)"])
 
     def test_a_week_with_no_spend_logged_is_null_and_one_with_no_merge_has_no_figure(self):
@@ -54,7 +54,7 @@ class Figures(unittest.TestCase):
     def test_a_turn_with_no_price_counts_at_the_dearest_rate(self):
         self.assertEqual(stats_data([spent(10, None, usd_capped=3.0)])["lead_cost_per_merged"]["2026-11-09"]["usd"], 3.0)
 
-    def test_the_figures_per_ticket_leave_it_out(self):
+    def test_the_figures_per_work_item_leave_it_out(self):
         without = [e for e in self.LOG if e["type"] != "spent"] + [on(10, "spent", step="build", turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1.0, usd=1.0)]
         for name in ("cost_per_ticket", "rounds_per_ticket"):
             self.assertEqual(stats_data([*without, spent(10, 6.0)])[name], stats_data(without)[name], name)
@@ -90,7 +90,7 @@ class Collected(Case):
         self.turn("b", "s/subagents/agent-1.jsonl")
         self.collect()
         self.collect()
-        self.assertEqual([(e["repo"], e["key"], e["step"], e["turns"], e["tokens_in"]) for e in self.logged()], [("workshop", "lead", "lead-chat", 2, 2000)])
+        self.assertEqual([(e["repo"], e["key"], e["step"], e["turns"], e["tokens_in"]) for e in self.logged()], [("workshop", "lead", "principal", 2, 2000)])
         self.turn("c")
         self.collect()
         self.assertEqual([e["turns"] for e in self.logged()], [2, 1])

@@ -17,5 +17,5 @@ class Finding(unittest.TestCase):
     run_main, listed, only, decided = base.Listed.run_main, base.Listed.listed, base.Listed.only, base.Listed.decided
 
     def test_several_questions_keep_their_recommendations(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {base.CARD}{base.CARD.replace('widgets', 'gadgets')}")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {base.CARD}{base.CARD.replace('widgets', 'gadgets')}")
         self.assertIn("it keeps them apart", json.dumps(self.only()))

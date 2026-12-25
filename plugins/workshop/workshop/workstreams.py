@@ -6,11 +6,11 @@ from . import leaks
 from .store import Run, Store, read_state
 
 FOLDER = "workstreams"
-ONE_PR = "planned.json"  # the files each design of one PR plans to change, by ticket, kept out of the records so the ticket joins no workstream
+ONE_PR = "planned.json"  # the files each design of one PR plans to change, by work item, kept out of the records so the work item joins no workstream
 KINDS = ("interface", "order", "scope")  # what a log entry can say changed
-# Added to a build's prompt only when its ticket is in a record, so no other run's prompt changes.
-OTHERS_RELY = "\n\nThis ticket is one part of a workstream. In `{run}/implement.md`, add a `## Others rely on` section: the names, shapes and behaviours of what you built that a sibling ticket could rely on, or that differ from the design. Write `None` where there are none."
-BRIEF_CHANGED = "\n\nThe brief in `{run}/brief.md` changed since you last read it, as another part of this workstream changed. Read it again before you carry on."
+# Added to a build's prompt only when its work item is in a record, so no other run's prompt changes.
+OTHERS_RELY = "\n\nThis work item is one part of a workstream. In `{run}/build.md`, add a `## Others rely on` section: the names, shapes and behaviours of what you built that a sibling work item could rely on, or that differ from the design. Write `None` where there are none."
+WORK_ITEM_CHANGED = "\n\nThe brief in `{run}/work-item.md` changed since you last read it, as another part of this workstream changed. Read it again before you carry on."
 
 
 def _ref(repo: str, key: str) -> str:
@@ -18,7 +18,7 @@ def _ref(repo: str, key: str) -> str:
 
 
 def find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
-    """The record that lists a ticket, the one named for it first, as its name and what it holds, or nothing."""
+    """The record that lists a work item, the one named for it first, as its name and what it holds, or nothing."""
     own = ref.replace("/", "--")
     for name in sorted((path.parent.name for path in (store.root / FOLDER).glob("*/record.json")), key=lambda name: (name != own, name)):
         record = store.read(f"{FOLDER}/{name}/record.json")
@@ -28,7 +28,7 @@ def find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
 
 
 def after(store: Store) -> dict[str, list[str]]:
-    """Each ticket, with those the records put after it."""
+    """Each work item, with those the records put after it."""
     found: dict[str, list[str]] = {}
     for path in sorted((store.root / FOLDER).glob("*/record.json")):
         for one in read_state(store, f"{FOLDER}/{path.parent.name}/record.json").get("tickets", []):
@@ -37,30 +37,30 @@ def after(store: Store) -> dict[str, list[str]]:
     return found
 
 
-def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[str, list[str]] | None = None, **changes: Any) -> None:
-    """Adds to what the record holds: its log, any other field and every ticket already listed stay. A ticket in `owns` keeps that list of files it plans to change. Where `owns` is given, a ticket it leaves out loses any list it had."""
+def _write(store: Store, name: str, work_items: list[tuple[str, str]], owns: dict[str, list[str]] | None = None, **changes: Any) -> None:
+    """Adds to what the record holds: its log, any other field and every work item already listed stay. A work item in `owns` keeps that list of files it plans to change. Where `owns` is given, a work item it leaves out loses any list it had."""
     record = store.read(f"{FOLDER}/{name}/record.json")
     listed = {t.get("ticket"): t for t in record.get("tickets", [])}
-    for ticket, after in tickets:
-        kept = {k: v for k, v in listed.get(ticket, {}).items() if owns is None or k != "owns"}  # a sign-off's lists replace the earlier talk's
-        listed[ticket] = {**kept, "ticket": ticket, "after": after, **({"owns": owns[ticket]} if owns and ticket in owns else {})}
+    for work_item, after in work_items:
+        kept = {k: v for k, v in listed.get(work_item, {}).items() if owns is None or k != "owns"}  # a sign-off's lists replace the earlier talk's
+        listed[work_item] = {**kept, "ticket": work_item, "after": after, **({"owns": owns[work_item]} if owns and work_item in owns else {})}
     (store.root / FOLDER / name).mkdir(parents=True, exist_ok=True)
     store.write(f"{FOLDER}/{name}/record.json", {"log": [], "design": "", **record, **changes, "tickets": list(listed.values())})
 
 
-def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str, owns: dict[str, list[str]] | None = None) -> str:
-    """Records a split, from each part's key and the key it's blocked by, the original ticket first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned. The design a new one replaces goes to `older`."""
+def split(store: Store, repo: str, work_items: list[tuple[str, str]], design: str, owns: dict[str, list[str]] | None = None) -> str:
+    """Records a split, from each part's key and the key it's blocked by, the original work item first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned. The design a new one replaces goes to `older`."""
     kind = next((found for line in design.splitlines() if (found := leaks.kind_of(line))), "")
-    name = f"{repo}--{tickets[0][0]}"
+    name = f"{repo}--{work_items[0][0]}"
     record = store.read(f"{FOLDER}/{name}/record.json")
     old = record.get("design", "").strip()
     older = [*record.get("older", []), *([old] if old and old != design.strip() else [])]  # a second sign-off replaces the design, and a part's brief may still hold the first
-    _write(store, name, [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip(), withheld=bool(kind), older=list(dict.fromkeys(older)))
+    _write(store, name, [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in work_items], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip(), withheld=bool(kind), older=list(dict.fromkeys(older)))
     return kind
 
 
 def planned(store: Store, repo: str, key: str) -> list[str] | None:
-    """The files a ticket's part planned to change, as its split's sign-off kept them, or None where it has no list."""
+    """The files a work item's part planned to change, as its split's sign-off kept them, or None where it has no list."""
     return next((t["owns"] for t in find(store, _ref(repo, key))[1].get("tickets", []) if t.get("ticket") == _ref(repo, key) and t.get("owns")), None)
 
 
@@ -71,12 +71,12 @@ def keep_one(store: Store, repo: str, key: str, files: list[str]) -> None:
 
 
 def talked(store: Store, repo: str, key: str) -> list[str]:
-    """The files a ticket's design talk planned, from its split's record or a design of one PR, or none."""
+    """The files a work item's design talk planned, from its split's record or a design of one PR, or none."""
     return planned(store, repo, key) or store.read(ONE_PR).get(_ref(repo, key), [])
 
 
 def drop_owns(store: Store, repo: str, key: str) -> None:
-    """Forgets the files a later talk gave no split: every part's where the record is the ticket's own, else only the ticket's."""
+    """Forgets the files a later talk gave no split: every part's where the record is the work item's own, else only the work item's."""
     name, record = find(store, _ref(repo, key))
     ours = name == f"{repo}--{key}"
     if any(t.get("owns") for t in record.get("tickets", []) if ours or t.get("ticket") == _ref(repo, key)):
@@ -103,7 +103,7 @@ def stacked(store: Store, run: Run) -> None:
 
 
 def below(record: dict[str, Any], ref: str) -> list[str]:
-    """The tickets a ticket comes after in its record, the nearest first, to the end of the `after` chain. The record keeps them where `run.below` has moved on, as a merge moves it."""
+    """The work items a work item comes after in its record, the nearest first, to the end of the `after` chain. The record keeps them where `run.below` has moved on, as a merge moves it."""
     after = {t.get("ticket"): t.get("after", "") for t in record.get("tickets", [])}
     found: list[str] = []
     while (ref := after.get(ref, "")) and ref not in found:
@@ -112,7 +112,7 @@ def below(record: dict[str, Any], ref: str) -> list[str]:
 
 
 def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
-    """What a ticket's workstream adds to its brief, and what the tickets before it agreed less what that already says. Neither changes outside a workstream."""
+    """What a work item's workstream adds to its brief, and what the work items before it agreed less what that already says. Neither changes outside a workstream."""
     name, record = find(store, _ref(repo, key))
     if not name:
         return "", upstream
@@ -124,17 +124,17 @@ def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple
         # Jira attaches a long design to each part, so the body or a blocker's text may hold it already.
         upstream = [(blocker, rest) for blocker, text in upstream if (rest := text.replace(design, "").strip() if _ref(repo, blocker) in members else text)]
         if design not in body:
-            added = f"\n## The design this ticket comes from\n\nThis ticket builds one part of the design of {original}, as signed off.\n\n{design}\n"
+            added = f"\n## The design this work item comes from\n\nThis work item builds one part of the design of {original}, as signed off.\n\n{design}\n"
     if entries := [e for e in record.get("log", []) if e.get("ticket") == _ref(repo, key)]:
         added += "\n## Changes since the design\n\n" + "".join(f"- {e.get('kind', '')}: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
     lower = below(record, _ref(repo, key))
-    if entries := [e for e in record.get("log", []) if e.get("ticket") in lower and e.get("kind") == "interface"]:  # an order or a scope entry of a layer below isn't this ticket's to act on
-        added += "\n## Changes below it\n\nA part this ticket builds on changed what this ticket may rely on.\n\n" + "".join(f"- {e['ticket']}, interface: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
+    if entries := [e for e in record.get("log", []) if e.get("ticket") in lower and e.get("kind") == "interface"]:  # an order or a scope entry of a layer below isn't this work item's to act on
+        added += "\n## Changes below it\n\nA part this work item builds on changed what this work item may rely on.\n\n" + "".join(f"- {e['ticket']}, interface: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
     return added, upstream
 
 
 def set_lead(store: Store, name: str, **fields: Any) -> dict[str, Any]:
-    """Changes what a record holds for its workstream lead: whether it's on, its cap, its pane and when its spend was last logged. The rest of the record stays."""
+    """Changes what a record holds for its Lead: whether it's on, its cap, its pane and when its spend was last logged. The rest of the record stays."""
     lead = {**store.read(f"{FOLDER}/{name}/record.json").get("lead", {}), **fields}
     _write(store, name, [], lead=lead)
     return lead

@@ -16,11 +16,11 @@ class YesInAnswerLog(unittest.TestCase):
 
     def answered(self, *argv, said=""):
         """The exit code of this answer by a key on the board, where `apply` returns `said` and moves the run on if it's empty."""
-        self.stop("1", status="waiting", step=0, reason="plan asks to change 1 protected file.", edit_digest=DIGEST)
+        self.stop("1", stands="wait", step=0, reason="plan asks to change 1 protected file.", edit_digest=DIGEST)
         self.number = self.only()["number"]
 
         def carried_on(engine, run, *args, **kwargs):
-            run.status, run.edit_digest = "running", ""
+            run.stands, run.edit_digest = "working", ""
             engine.store.save(run)
             return run
 

@@ -21,7 +21,7 @@ class RepeatLog(Case):
     def test_a_failing_status_is_logged_once(self):
         work = Path(self.root) / "work"
         repo(work, BEFORE, AFTER)
-        run = Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": [{"id": "implement"}, {"id": "qa"}]}, step=1, worktree=str(work))
+        run = Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": [{"id": "build"}, {"id": "qa"}]}, step=1, worktree=str(work))
         self.engine.store.save(run)
 
         def broken(work):

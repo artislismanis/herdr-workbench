@@ -54,10 +54,10 @@ class Side(World):
         board.mouse(x, y, curses.BUTTON1_RELEASED, WIDE)
 
     def test_a_move_by_key_changes_the_right_side_on_each_tab(self):
-        self.add("1", status="parked", reason="First stop.")
-        self.add("2", status="parked", reason="Second stop.")
-        self.add("3", status="parked", reason="Third stop.", reviewing=True, pr=url(3))
-        self.add("4", status="parked", reason="Fourth stop.", reviewing=True, pr=url(4))
+        self.add("1", stands="stop", reason="First stop.")
+        self.add("2", stands="stop", reason="Second stop.")
+        self.add("3", stands="stop", reason="Third stop.", reviewing=True, pr=url(3))
+        self.add("4", stands="stop", reason="Fourth stop.", reviewing=True, pr=url(4))
         self.pr(3), self.pr(4)
         self.at_release("5", merged_by="ann"), self.at_release("6", merged_by="ann")
         board = self.board()
@@ -74,12 +74,12 @@ class Side(World):
         self.assertNotIn("peeked", [e.get("what") for e in self.store.history()])
 
     def test_a_stop_opens_on_its_question_and_the_rest_comes_below(self):
-        run = self.add("1", status="parked", step=1, reason="The verify step failed.\nTwo tests broke.")
+        run = self.add("1", stands="stop", step=1, reason="The verify step failed.\nTwo tests broke.")
         self.report(run, "## Needs you\n\n- Look at the log\n")
         board = self.board()
         rows = self.shown(board, ("r", "1"))
-        self.assertEqual(rows[:2], [f"{self.number(board, '1')}  The verify step failed.", "r/1  Ticket 1"])
-        order = ["Why now: Two tests broke.", "› 1. Run it again (recommended): may clear", "  2. Send it back to an earlier step: can fix", "  3. Drop it: frees", "  4. Talk it through", "Recommendation: the first row", " a answer ", BELOW, "r/1  Ticket 1", "▌ Needs you", "  - Look at the log", "─ Workflow", "─ Log"]
+        self.assertEqual(rows[:2], [f"{self.number(board, '1')}  The verify step failed.", "r/1  Work item 1"])
+        order = ["Why now: Two tests broke.", "› 1. Run it again (recommended): may clear", "  2. Send it back to an earlier step: can fix", "  3. Drop it: frees", "  4. Talk it through", "Recommendation: the first row", " a answer ", BELOW, "r/1  Work item 1", "▌ Needs you", "  - Look at the log", "─ Workflow", "─ Log"]
         at = 1
         for text in order:
             at = next(n for n, row in enumerate(rows) if n > at and row.startswith(text))
@@ -90,9 +90,9 @@ class Side(World):
         for n in range(40):
             options = rng.sample(range(1, 10), rng.randint(1, 3))
             card = "Ask: Which one?\nWhy now: It is due.\n" + "".join(f"Option {at}: Take way {at}.\n" for at in options) + f"Recommendation: {rng.choice(options)}, it is tested.\n"
-            stop = {"status": "waiting", "reason": f"tasks asks: {card * rng.randint(1, 3)}"} if rng.random() < 0.7 else {"status": "parked", "step": rng.randint(0, 3), "reason": "It broke."}
+            stop = {"state": "held", "held_as": "wait", "reason": f"tasks asks: {card * rng.randint(1, 3)}"} if rng.random() < 0.7 else {"state": "held", "held_as": "stop", "step": rng.randint(0, 3), "reason": "It broke."}
             self.add("1", **stop)
-            self.log("1", stop["status"], 0, reason=str(n))
+            self.log("1", stop["held_as"], 0, reason=str(n))
             board = self.board()
             with self.subTest(n):
                 found = re.findall(r"^[› ] (\d+)\. (.+)$", self.question(board, ("r", "1")), re.MULTILINE)
@@ -102,7 +102,7 @@ class Side(World):
                 self.assertTrue(all(label.startswith(text) for (_, text), (_, label) in zip(found, wanted)))
 
     def test_an_agents_option_stands_in_full_with_the_picked_one_first(self):
-        self.add("1", status="waiting", reason=SWAPPED.replace("Add a new table.", "Add a new table. " + "and more " * 4))
+        self.add("1", stands="wait", reason=SWAPPED.replace("Add a new table.", "Add a new table. " + "and more " * 4))
         board = self.board()
         text = self.question(board, ("r", "1"))
         self.assertLess(text.index("› 2. Add a new table."), text.index("  1. Use the existing table."))
@@ -110,17 +110,17 @@ class Side(World):
         self.assertNotIn("…", text)
 
     def test_several_questions_come_in_order_each_with_its_options(self):
-        self.add("1", status="waiting", reason=TWO)
+        self.add("1", stands="wait", reason=TWO)
         text = self.question(self.board(), ("r", "1"))
         first, second = text.index("1 of 2: Store widgets"), text.index("2 of 2: Ship it now?")
         self.assertTrue(first < text.index("Use the existing table.") < second < text.rindex("Use the existing table."))
 
     def test_a_pr_whose_run_asks_and_its_run_open_on_the_same_question(self):
-        self.add("1", status="waiting", reason=SWAPPED, reviewing=True, pr=url(7))
+        self.add("1", stands="wait", reason=SWAPPED, reviewing=True, pr=url(7))
         self.pr(7)
         board = self.board()
         text = self.question(board, ("#pr", url(7)))
-        self.assertRegex(text, r"^\d+  Store widgets in the existing table\?\nr/1  Ticket 1\n")
+        self.assertRegex(text, r"^\d+  Store widgets in the existing table\?\nr/1  Work item 1\n")
         self.assertIn(" t talk", text)
         self.assertIn("#7  Change 7", "\n".join(self.shown(board)))
         self.assertEqual(self.question(board, ("#pr", url(7))).splitlines()[0], board.detail(("r", "1"), 90)[0].text)
@@ -128,7 +128,7 @@ class Side(World):
     def test_the_list_the_right_side_and_a_agree_with_many_runs_on_one_pr(self):
         """Any mix of a delivery, a fix, a reply and a review, each at any place. You gave your go on what one of them lists."""
         rng = random.Random(1158)
-        stops = (dict(status="parked", step=1), dict(status="waiting"), dict(status="running"), dict(status="running", your_turn=True), dict(status="done"))
+        stops = (dict(stands="stop", step=1), dict(stands="wait"), dict(stands="working"), dict(stands="working", your_turn=True), dict(stands="finished"))
         kinds = {"1": {"opened": True}, "ci-7": {"fixing": True}, "reply-7": {"replying": True}, "review-7": {"reviewing": True}}
         opened = none = 0
         for n in range(90):
@@ -144,7 +144,7 @@ class Side(World):
             self.pr(7, mine=True, state="open")
             board = self.board()
             for row in [row for row in board.standing().rows if row.group == "Needs you"]:
-                with self.subTest(n, runs=[(run.key, run.status, run.your_turn) for run in board.runs], given=given, ref=row.ref):
+                with self.subTest(n, runs=[(run.key, run.stands, run.your_turn) for run in board.runs], given=given, ref=row.ref):
                     text = self.question(board, row.ref)
                     if row.asked:
                         self.assertTrue(text.startswith(f"{row.asked.number}  "))
@@ -164,9 +164,9 @@ class Side(World):
         self.assertGreater(opened, 20)
         self.assertGreater(none, 5)
 
-    def test_a_fix_at_work_hides_the_question_of_its_ticket(self):
-        self.add("1", status="parked", step=1, reason="The delivery broke.", opened=True, pr=url(7))
-        self.add("ci-7", status="running", fixing=True, pr=url(7))
+    def test_a_fix_at_work_hides_the_question_of_its_work_item(self):
+        self.add("1", stands="stop", step=1, reason="The delivery broke.", opened=True, pr=url(7))
+        self.add("ci-7", stands="working", fixing=True, pr=url(7))
         self.pr(7, mine=True, state="open")
         board = self.board()
         [row] = [row for row in board.standing().rows if row.group == "Needs you"]
@@ -178,10 +178,10 @@ class Side(World):
         self.assertIn("The delivery broke.", self.cli("needs-you")[1])
 
     def test_the_merge_of_a_pr_is_not_asked_where_a_opens_the_card_of_its_fix(self):
-        fix = self.add("ci-7", status="waiting", reason="tasks asks: " + GOOD, fixing=True, pr=url(7))
+        fix = self.add("ci-7", stands="wait", reason="tasks asks: " + GOOD, fixing=True, pr=url(7))
         (self.store.files(fix) / MERGES).write_text(url(8) + "\n", encoding="utf-8")
         self.store.write(MERGING, {url(8): {"run": "r/ci-7"}})
-        self.add("reply-7", status="parked", reason="The reply broke.", replying=True, pr=url(7))
+        self.add("reply-7", stands="stop", reason="The reply broke.", replying=True, pr=url(7))
         self.store.write(DROPPED, {url(7): {"why": "Checks failed.", "run": "", "told": True}})
         self.pr(7, mine=True, state="open")
         board = self.board()
@@ -191,8 +191,8 @@ class Side(World):
         self.assertIn(" a answer", text)
 
     def test_the_merge_of_a_pr_is_not_asked_while_its_fix_is_at_work(self):
-        self.add("1", status="parked", step=1, reason="The delivery broke.", opened=True, pr=url(7))
-        self.add("ci-7", status="running", fixing=True, pr=url(7))
+        self.add("1", stands="stop", step=1, reason="The delivery broke.", opened=True, pr=url(7))
+        self.add("ci-7", stands="working", fixing=True, pr=url(7))
         self.store.write(DROPPED, {url(7): {"why": "Checks failed.", "run": "", "told": True}})
         self.pr(7, mine=True, state="open")
         board = self.board()
@@ -201,7 +201,7 @@ class Side(World):
         self.assertNotRegex(self.question(board, row.ref), r"Merge it\?|(?m:^[› ] \d+\. )| a answer")
 
     def test_a_pr_that_a_fix_lists_has_no_question_of_the_fix(self):
-        fix = self.add("ci-7", status="waiting", reason="tasks asks: " + GOOD, fixing=True, pr=url(7))
+        fix = self.add("ci-7", stands="wait", reason="tasks asks: " + GOOD, fixing=True, pr=url(7))
         (self.store.files(fix) / MERGES).write_text(url(8) + "\n", encoding="utf-8")
         self.pr(7, mine=True, state="open"), self.pr(8, mine=True, state="approved")
         board = self.board()
@@ -209,16 +209,16 @@ class Side(World):
         self.assertIn(("#pr", url(8)), [row.ref for row in board.standing().rows if row.group == "Needs you"])
         self.assertNotRegex(self.question(board, ("#pr", url(8))), r"Store widgets|(?m:^[› ] \d+\. )")
 
-    def test_a_drafted_reply_comes_before_the_stop_of_its_ticket(self):
-        self.add("1", status="parked", reason="The delivery broke.", opened=True, pr=url(7))
-        self.add("reply-7", status="done", replying=True, pr=url(7))
+    def test_a_drafted_reply_comes_before_the_stop_of_its_work_item(self):
+        self.add("1", stands="stop", reason="The delivery broke.", opened=True, pr=url(7))
+        self.add("reply-7", stands="finished", replying=True, pr=url(7))
         self.pr(7, mine=True, state="open")
         board = self.board()
         self.assertEqual(board.run_of(("#pr", url(7))).key, "reply-7")
         self.assertIn("reply-7 has a draft waiting for you to post", self.question(board, ("#pr", url(7))))
 
     def test_a_card_that_did_not_parse_points_to_the_report_below(self):
-        run = self.add("1", status="parked", step=1, reason="It broke.")
+        run = self.add("1", stands="stop", step=1, reason="It broke.")
         self.report(run, "## Decision\n\n" + GOOD.replace("Recommendation: 1,", "Recommendation: 7,"))
         board = self.board()
         self.assertIn("The card didn't parse, so read the full report below.", self.question(board, ("r", "1")))
@@ -226,7 +226,7 @@ class Side(World):
 
     def test_the_question_your_answer_goes_to_comes_under_the_options(self):
         reason = "tasks asks: " + GOOD
-        run = self.add("1", status="waiting", reason=reason)
+        run = self.add("1", stands="wait", reason=reason)
         (self.store.files(run) / "lead.json").write_text(json.dumps({"question": reason, "answer": "", "rule": "", "suggest": "", "card": LEAD.replace("Holds up: r/1 waits.\n", "").replace("Recommendation: 2,", "Recommendation: 1,")}), encoding="utf-8")
         text = " ".join(self.question(self.board(), ("r", "1")).split())
         self.assertIn("Which table holds widgets?", text)
@@ -257,14 +257,14 @@ class Side(World):
                 self.assertNotRegex(text, r"(?m)^[› ] \d+\. |answer")
 
     def test_a_row_that_waits_by_itself_has_no_question(self):
-        self.add("1", status="parked", reason="It broke.", hold_reason="later")
+        self.add("1", stands="stop", reason="It broke.", hold_reason="later")
         board = self.board()
         rows = self.shown(board, ("r", "1"))
-        self.assertEqual(rows[0], "r/1  Ticket 1")
+        self.assertEqual(rows[0], "r/1  Work item 1")
         self.assertNotIn(BELOW, "\n".join(rows))
 
     def test_each_key_under_the_question_works_by_key_and_by_click(self):
-        run = self.add("1", status="parked", step=1, reason="It broke.", worktree=str(self.tmp))
+        run = self.add("1", stands="stop", step=1, reason="It broke.", worktree=str(self.tmp))
         path = self.report(run)
         self.tools.diff = [("a.py", 1, 0)]
         for by in ("key", "click"):
@@ -286,7 +286,7 @@ class Side(World):
         self.assertIn("It broke.", self.question(board))
 
     def test_t_then_enter_starts_the_talk_and_keeps_your_draft(self):
-        self.add("1", status="parked", reason="It broke.")
+        self.add("1", stands="stop", reason="It broke.")
         board = self.board()
         board.press(ord("a"), WIDE)
         for letter in "hold":
@@ -299,7 +299,7 @@ class Side(World):
         self.assertEqual(board.pending, [("talk", "r/1")])
 
     def test_a_key_shows_only_where_it_has_something_to_open(self):
-        run = self.add("1", status="parked", step=1, reason="It broke.")
+        run = self.add("1", stands="stop", step=1, reason="It broke.")
         board = self.board()
         text = self.question(board, ("r", "1"))
         self.assertIn(" a answer   t talk", text)
@@ -312,7 +312,7 @@ class Side(World):
         self.assertIn(" v report", self.question(board))
 
     def test_no_key_shows_while_you_type_as_a_click_would_add_its_letter(self):
-        self.add("1", status="parked", reason="It broke.")
+        self.add("1", stands="stop", reason="It broke.")
         board = self.board()
         for key in (ord("a"), ord("/")):
             board.press(key, WIDE)
@@ -322,7 +322,7 @@ class Side(World):
         self.assertIn("t talk", self.question(board))
 
     def test_the_keys_do_nothing_on_a_run_at_work(self):
-        self.add("1", status="running", worktree=str(self.tmp))
+        self.add("1", stands="working", worktree=str(self.tmp))
         board = self.board()
         board.picked = ("r", "1")
         for key in (ord("t"), ord("v"), CTRL_D):
@@ -330,7 +330,7 @@ class Side(World):
         self.assertEqual((board.asking, board.viewing, board.message, board.pending), (None, "", "", []))
 
     def test_a_guard_stop_has_no_advice_here_or_on_the_list(self):
-        run = self.add("1", status="parked", step=1, reason=".claude/settings.json adds or changes hooks, which run outside the deny list.", reason_code="rule", hooks_pending=["abc"])
+        run = self.add("1", stands="stop", step=1, reason=".claude/settings.json adds or changes hooks, which run outside the deny list.", reason_code="rule", hooks_pending=["abc"])
         self.report(run, "## Decision\n\n" + GOOD)
         board = self.board()
         text = self.question(board, ("r", "1"))
@@ -344,11 +344,11 @@ class Side(World):
         sent.assert_not_called()
 
     def test_a_card_that_cant_be_read_says_so_and_the_board_still_draws(self):
-        run = self.add("1", status="parked", step=1, reason="It broke.")
+        run = self.add("1", stands="stop", step=1, reason="It broke.")
         (self.store.files(run) / f"{run.current['id']}.md").mkdir()
         board = self.board()
         text = "\n".join(self.shown(board, ("r", "1")))
-        self.assertRegex(text, r"^\d+  It broke\.\nr/1  Ticket 1\n\nWhy now: Its card can't be read: ")
+        self.assertRegex(text, r"^\d+  It broke\.\nr/1  Work item 1\n\nWhy now: Its card can't be read: ")
         self.assertIn("The rest can't be read: ", text)
         self.assertNotIn("a answer", text)
         for key in (ord("a"), ord("t")):
@@ -359,7 +359,7 @@ class Side(World):
     def test_odd_text_wraps_inside_the_right_side(self):
         for name, odd in (("control", "a\x1b[31m\x07b\u200b" * 30), ("long word", "x" * 900), ("chinese", "你好世界" * 90), ("mixed", "é你a" * 90)):
             with self.subTest(name):
-                self.add("1", status="waiting", reason="tasks asks: " + GOOD.replace("No migration", odd))
+                self.add("1", stands="wait", reason="tasks asks: " + GOOD.replace("No migration", odd))
                 board = self.board()
                 board.picked = ("r", "1")
                 size = WIDE - board.list_width(WIDE) - 3
@@ -376,7 +376,7 @@ class Side(World):
             self.assertEqual("".join("".join(rows).split()), "".join(text.split()))
 
     def test_an_old_question_opens_the_card_of_the_stop_it_is_at_now(self):
-        self.add("1", status="parked", reason="It broke.")
+        self.add("1", stands="stop", reason="It broke.")
         board = self.board()
         self.change("1", reason="It broke again.")
         self.assertIn("It broke.", self.question(board, ("r", "1")))
@@ -385,7 +385,7 @@ class Side(World):
         self.assertEqual((board.asking.question, board.pending), ("It broke again.", []))
 
     def test_a_draw_builds_no_card_and_asks_git_nothing(self):
-        self.add("1", status="parked", step=1, reason="It broke.", worktree=str(self.tmp))
+        self.add("1", stands="stop", step=1, reason="It broke.", worktree=str(self.tmp))
         board = self.board()
         with mock.patch.object(stopcards, "cards", wraps=stopcards.cards) as built, mock.patch("workshop.features.asks.cards") as listed, mock.patch.object(self.tools, "changed_lines") as lines, mock.patch.object(self.tools, "changes") as changes:
             for _ in range(2):

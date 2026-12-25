@@ -25,7 +25,7 @@ class Turned(Case):
     def test_a_turned_finding_stays_blocking_when_written_again(self):
         run = self.review(self.at(), base.finding())
         run = self.review(run, base.finding("", body="It was there before."))
-        self.assertEqual((run.current["id"], findings(self.written())[0]["kind"]), ("implement", "blocking"))
+        self.assertEqual((run.current["id"], findings(self.written())[0]["kind"]), ("build", "blocking"))
 
 
 if __name__ == "__main__":

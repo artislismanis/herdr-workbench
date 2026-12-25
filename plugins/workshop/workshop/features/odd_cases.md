@@ -10,7 +10,7 @@ Each case is a done line or a non-goal. Its bullet ends with a mark that names t
 
 - Workshop counts the marked bullets. A plan with over eight goes back to the planner once. The run then goes on with what it wrote.
 - A plan never goes back for too few.
-- A ticket in cell `S-low`, small and at low risk, gets no list.
+- A work item in cell `S-low`, small and at low risk, gets no list.
 - A repo with its own `pipeline` has no cell. Its `tasks` step gets the list where it uses `tasks.md`.
 - An `analysis` run changes no code, and gets none.
 
@@ -25,7 +25,7 @@ Each plan that had the list logs an `odd_cases` event with its count.
 | `plan` | the plan missed the case, or got it wrong |
 | `build` | the code is wrong where the plan was right |
 | `test` | a test is missing, wrong or proves nothing |
-| `ticket` | the ticket didn't say, or asked for the wrong thing |
+| `ticket` | the work item didn't say, or asked for the wrong thing |
 | `narrow format` | a check misses a form that the tool behind it accepts |
 
 Workshop logs `unknown` for a missing line, two causes or a word off this list. A finding raised again takes a newer cause. Where it gives none, the old one stays.
@@ -36,7 +36,7 @@ Workshop only records the cause. It changes no verdict and sends no work back.
 
 ## Compare before and after
 
-The script below reads your event log. It takes the last 20 tickets planned before the first plan with the list. It takes the first 20 that had the list.
+The script below reads your event log. It takes the last 20 work items planned before the first plan with the list. It takes the first 20 that had the list.
 
 It counts the `blocking` findings of the first `ai-review` round, without the dropped ones.
 
@@ -73,13 +73,13 @@ for arm in sorted({r["arm"] for r in done}):
     after = [r for r in mine if r.get("listed")][:20]
     for label, found in (("before", before), ("after", after)):
         faults = [r.get("faults", 0) for r in found]
-        print(f"{label}{f' ({arm} arm)' if arm else ''}: {len(found)} tickets, {sum(faults)} blocking faults, {sum(map(bool, faults))} tickets with any")
+        print(f"{label}{f' ({arm} arm)' if arm else ''}: {len(found)} work items, {sum(faults)} blocking faults, {sum(map(bool, faults))} work items with any")
 EOF
 ```
 
 Read the result with care:
 
-- A small gain can be chance. A few tickets often hold most of the faults.
-- The count of faults can fall with no list at all. Compare older groups of 20 tickets too.
-- Both sets leave out `S-low` tickets.
+- A small gain can be chance. A few work items often hold most of the faults.
+- The count of faults can fall with no list at all. Compare older groups of 20 work items too.
+- Both sets leave out `S-low` work items.
 - Where a [trial](trial.md) changes what blocks, compare the two rows of one arm only.

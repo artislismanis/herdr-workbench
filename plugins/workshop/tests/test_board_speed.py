@@ -54,16 +54,16 @@ class World(unittest.TestCase):
             out.write(json.dumps({"at": at, "type": kind, "repo": repo, "key": key, **fields}) + "\n")
         self.touched(self.store.root / "events.jsonl")
 
-    def keep(self, key, status="done", title="A title", **fields):
-        one = run(key, status, **fields)
+    def keep(self, key, stands="finished", title="A title", **fields):
+        one = run(key, stands, **fields)
         self.store.save(one)
-        (self.store.files(one) / "brief.md").write_text(f"# {key}: {title}\n", encoding="utf-8")
+        (self.store.files(one) / "work-item.md").write_text(f"# {key}: {title}\n", encoding="utf-8")
         self.touched(self.store.root / "runs")
         return one
 
     def shipped(self, key, number, usd=1.0, days=0):
         self.log("claimed", key, days)
-        self.log("spent", key, days, step="implement", usd=usd, tokens_in=1, tokens_out=1, minutes=1.0)
+        self.log("spent", key, days, step="build", usd=usd, tokens_in=1, tokens_out=1, minutes=1.0)
         self.log("finished", key, days, pr=URL.format(number), pipeline="ticket")
         self.log("merged", key, days, by="you", approved=True)
 
@@ -80,9 +80,9 @@ class World(unittest.TestCase):
 
     def filled(self, count=12):
         for n in range(count):
-            status = ("done", "waiting", "running", "parked")[n % 4]
-            self.keep(str(n), status, f"Ticket {n}", pr=URL.format(n) if n % 2 == 0 else "", reason="Which way?")
-            self.log("waiting" if status in ("waiting", "parked") else "step", str(n), 40 if n % 3 == 0 else 1, step="plan", state="running")
+            status = ("finished", "wait", "working", "stop")[n % 4]
+            self.keep(str(n), status, f"Work item {n}", pr=URL.format(n) if n % 2 == 0 else "", reason="Which way?")
+            self.log("wait" if status in ("wait", "stop") else "step", str(n), 40 if n % 3 == 0 else 1, step="plan", state="running")
         self.shipped("90", 90)
         self.snapshot(*(pr(URL.format(n)) for n in range(count)))
 
@@ -119,7 +119,7 @@ class OneDraw(World):
         def passes(tab, count):
             self.setUp()
             for n in range(count):
-                self.keep(f"reply-{n}", "waiting", pr=URL.format(n), reason="?")
+                self.keep(f"reply-{n}", "wait", pr=URL.format(n), reason="?")
             self.snapshot(*(pr(URL.format(n)) for n in range(count)))
             board = self.board(tab)
             board.runs = Counted(board.runs)
@@ -142,21 +142,21 @@ class OneDraw(World):
         self.assertEqual(throttle._whole_hours.cache_info().misses, first)
 
     def test_a_title_is_read_again_only_where_its_brief_changes(self):
-        one = self.keep("1", "running", "Old words")
+        one = self.keep("1", "working", "Old words")
         board = self.board(DELIVERY)
         self.assertIn("Old words", joined(board.lines(160)))
         real, read = Path.read_text, []
 
         def counted(path, *args, **kwargs):
-            read.extend([path] * (path.name == "brief.md"))
+            read.extend([path] * (path.name == "work-item.md"))
             return real(path, *args, **kwargs)
 
         with mock.patch.object(Path, "read_text", counted):
             board.lines(160)
             self.assertEqual(read, [])
-            (self.store.files(one) / "brief.md").write_text("# 1: Newer words\n", encoding="utf-8")
+            (self.store.files(one) / "work-item.md").write_text("# 1: Newer words\n", encoding="utf-8")
             self.assertIn("Newer words", joined(board.lines(160)))
-        (self.store.files(one) / "brief.md").unlink()
+        (self.store.files(one) / "work-item.md").unlink()
         self.assertNotIn("Newer words", joined(board.lines(160)))
 
 
@@ -231,7 +231,7 @@ class SameAsBefore(unittest.TestCase):
         chance = random.Random(1200)
         for _ in range(600):
             urls = [URL.format(n) for n in range(chance.randrange(1, 5))]
-            runs = [run(chance.choice(("", "reply-", "rev-")) + str(n), chance.choice(("running", "done", "waiting")), pr=chance.choice([*urls, ""]), landed=chance.choice(("", "", "merged"))) for n in range(chance.randrange(8))]
+            runs = [run(chance.choice(("", "reply-", "rev-")) + str(n), chance.choice(("working", "finished", "wait")), pr=chance.choice([*urls, ""]), landed=chance.choice(("", "", "merged"))) for n in range(chance.randrange(8))]
             items = [pr(url, mine=chance.random() < 0.5, state=chance.choice(("draft", "needs review"))) for url in [*urls, "none"]]
             ready = {r.key for r in runs if chance.random() < 0.4}
             self.assertEqual(pr_rows(runs, items, lambda r: r.key in ready), old_pr_rows(runs, items, lambda r: r.key in ready))
@@ -251,8 +251,8 @@ class RunOf(World):
 class OwnEvents(World):
     def setUp(self):
         super().setUp()
-        self.keep("1", "waiting", reason="?")
-        self.log("waiting")
+        self.keep("1", "wait", reason="?")
+        self.log("wait")
         self.kept = self.board()
         self.kept.reload()
 
@@ -360,7 +360,7 @@ class KeptFigures(World):
         board.filter = "r/2"
         self.assertNotIn("r/1 ", joined(board.lines(120)))
         board.filter = ""
-        (self.store.files(one) / "brief.md").write_text("# 1: Edited by hand\n", encoding="utf-8")
+        (self.store.files(one) / "work-item.md").write_text("# 1: Edited by hand\n", encoding="utf-8")
         self.assertIn("Edited by hand", joined(board.lines(120)))  # no event and no reload
         self.store.path(one.repo, one.key).unlink()
         self.touched(self.store.root / "runs")
@@ -397,12 +397,12 @@ class NothingKeptOutlivesItsSource(World):
         def brief():
             key = str(chance.randrange(8))
             if (folder := self.store.root / "runs" / f"r--{key}").exists():
-                (folder / "brief.md").write_text(f"# {key}: {'word ' * chance.randrange(1, 9)}中\n", encoding="utf-8")
-                self.touched(folder / "brief.md")
+                (folder / "work-item.md").write_text(f"# {key}: {'word ' * chance.randrange(1, 9)}中\n", encoding="utf-8")
+                self.touched(folder / "work-item.md")
 
         def save():
             key = str(chance.randrange(8))
-            self.keep(key, chance.choice(("done", "running")), f"Saved {chance.randrange(99)}", pr=chance.choice(("", URL.format(key))))
+            self.keep(key, chance.choice(("finished", "working")), f"Saved {chance.randrange(99)}", pr=chance.choice(("", URL.format(key))))
             self.log("step", key, step="plan", state="running")  # workshop logs what it does where it saves a run
 
         def gone():

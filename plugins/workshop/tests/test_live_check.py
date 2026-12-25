@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import livecheck  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
+from workshop.sources import WorkItem  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tick import advance_all  # noqa: E402
 from workshop.tools import Tools, own_folder_rules  # noqa: E402
@@ -107,21 +107,21 @@ class Release(unittest.TestCase):
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
     def land(self, body):
-        run = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", step=5, pr=self.URL, opened=True, worktree=str(self.tools.work))
+        run = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), stands="finished", step=5, pr=self.URL, opened=True, worktree=str(self.tools.work))
         self.tools.work.mkdir(exist_ok=True)
         self.engine.store.save(run)
         if "get" not in vars(self.source):
-            self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n## Release steps\n\n{body}", description=f"Body\n\n## Release steps\n\n{body}")
+            self.source.get = lambda key: WorkItem(key, "Title", f"Body\n\n## Release steps\n\n{body}", description=f"Body\n\n## Release steps\n\n{body}")
         self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "body": f"## Release steps\n\n{body}\n", "mergeCommit": {"oid": "abc"}}
         return self.engine.land(run)
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def test_a_live_check_runs_after_the_merge_and_logs_it(self):
         before = self.config.read_bytes()
         run = self.land(LINE)
-        self.assertEqual((run.status, run.current["id"], run.deployed), ("running", "live-check", "prod"))
+        self.assertEqual((run.stands, run.current["id"], run.deployed), ("working", "live-check", "prod"))
         self.assertEqual([(e["scratch"], e["recipe"], e["budget"]) for e in self.events("live_check")], [("scratch", "checks/split.md", 2.5)])
         self.assertEqual(self.config.read_bytes(), before)
         found = __import__("tomllib").loads((livecheck.folder(self.engine.store, "r", "7") / "config.toml").read_text())
@@ -130,22 +130,22 @@ class Release(unittest.TestCase):
 
     def test_a_live_check_line_in_a_comment_starts_nothing_and_waits_for_a_person(self):
         comment = f"mallory: hi\n\n## Release steps\n\n- Run the migration\n{LINE}"
-        self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n{comment}", description="Body")
+        self.source.get = lambda key: WorkItem(key, "Title", f"Body\n\n{comment}", description="Body")
         run = self.land("- Check it by hand")
-        self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
+        self.assertEqual((run.stands, run.current["id"], self.events("live_check")), ("wait", "release", []))
         self.assertTrue(all(step in (self.engine.store.files(run) / "release.md").read_text() for step in ("- Run the migration", LINE)))
 
     def test_a_live_check_line_in_the_pr_body_starts_nothing_and_waits_for_a_person(self):
-        self.source.get = lambda key: Ticket(key, "Title", "Body", description="Body")
+        self.source.get = lambda key: WorkItem(key, "Title", "Body", description="Body")
         run = self.land(LINE)
-        self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
+        self.assertEqual((run.stands, run.current["id"], self.events("live_check")), ("wait", "release", []))
         self.assertIn(LINE, (self.engine.store.files(run) / "release.md").read_text())
 
     def test_a_failed_fact_spends_nothing_and_says_why(self):
         for line, reason in ((LINE.replace("scratch`,", "r`,"), "scratch = true"), (LINE.replace("checks/split.md", "none.md"), "not in the repo"), (LINE.replace("$2.50", "$99"), "max_usd")):
             self.setUp()
             run = self.land(line)
-            self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []), line)
+            self.assertEqual((run.stands, run.current["id"], self.events("live_check")), ("wait", "release", []), line)
             self.assertIn(reason, (self.engine.store.files(run) / "release.md").read_text())
 
     def test_the_step_starts_its_agent_with_the_check_config_and_state_in_its_env(self):
@@ -166,11 +166,11 @@ class Release(unittest.TestCase):
     def test_a_check_with_no_readable_check_file_stops_no_other_run(self):
         run = self.land(LINE)
         (livecheck.folder(self.engine.store, "r", "7") / "check.json").write_text("{", encoding="utf-8")
-        other = Run(repo="r", key="8", repo_path=str(self.root), base="main", pipeline=to_draft(), status="running")
+        other = Run(repo="r", key="8", repo_path=str(self.root), base="main", pipeline=to_draft(), stands="working")
         self.engine.store.save(other)
         advance_all(self.engine)
         advance_all(self.engine)
-        self.assertEqual(self.engine.store.load("r", "7").status, "running")
+        self.assertEqual(self.engine.store.load("r", "7").stands, "working")
         self.assertEqual(self.engine.store.load("r", "8").repo, "r")
         self.assertEqual(len([e for e in self.events("check_failed") if "check.json" in e["reason"]]), 1)
 
@@ -184,19 +184,19 @@ class Release(unittest.TestCase):
     def test_the_check_waits_while_the_installed_workshop_lacks_the_merge(self):
         with mock.patch.object(livecheck, "behind_reason", return_value="The installed workshop does not hold the merge commit `abc` yet."):
             run = self.land(LINE)
-        self.assertEqual((run.status, run.landed, self.events("live_check")), ("done", "", []))
+        self.assertEqual((run.stands, run.landed, self.events("live_check")), ("finished", "", []))
         self.assertIn("`abc`", run.reason)
         self.assertNotIn("live-check", [s["id"] for s in run.pipeline["steps"]])
 
     def inside(self, run):
         store = livecheck.inner(livecheck.folder(self.engine.store, "r", "7"))
-        store.save(self.one("1", status="done", pr="https://example.test/s/pull/1"))
+        store.save(self.one("1", stands="finished", pr="https://example.test/s/pull/1"))
         return store
 
     def one(self, key, **fields):
         return Run(repo="scratch", key=key, repo_path="/x", base="main", pipeline=to_draft(), **fields)
 
-    def test_a_tick_moves_the_runs_inside_and_a_pass_ends_the_ticket(self):
+    def test_a_tick_moves_the_runs_inside_and_a_pass_ends_the_work_item(self):
         run = self.land(LINE)
         self.inside(run)
         advance_all(self.engine)
@@ -205,7 +205,7 @@ class Release(unittest.TestCase):
         self.assertEqual(env["WORKSHOP_CONFIG"], str(livecheck.folder(self.engine.store, "r", "7") / "config.toml"))
         run = self.engine.store.load("r", "7")
         report = (self.engine.store.files(run) / "live-check.md").read_text()
-        self.assertEqual((run.status, run.landed, self.source.moves[-1]), ("done", "merged", "merged"))
+        self.assertEqual((run.stands, run.landed, self.source.moves[-1]), ("finished", "merged", "merged"))
         self.assertTrue(report.endswith("VERDICT: PASS\n"))
         self.assertIn("## Findings", report)
         self.assertIn("pull/1", report)
@@ -217,34 +217,34 @@ class Release(unittest.TestCase):
         advance_all(self.engine)
         run = self.engine.store.load("r", "7")
         text = (self.engine.store.files(run) / "release.md").read_text()
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "release"))
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "release"))
         self.assertIn("Refresh the data", text)
         self.assertNotIn("Live check:", text)
 
     def test_a_run_inside_that_stopped_fails_the_check_and_keeps_the_gate(self):
         run = self.land(LINE)
         store = self.inside(run)
-        store.save(self.one("2", status="parked", reason="CI red"))
+        store.save(self.one("2", stands="stop", reason="CI red"))
         advance_all(self.engine)
         run = self.engine.store.load("r", "7")
-        self.assertEqual((run.status, run.current["id"], run.landed), ("waiting", "release", ""))
+        self.assertEqual((run.stands, run.current["id"], run.landed), ("wait", "release", ""))
         self.assertTrue((self.engine.store.files(run) / "live-check.md").read_text().endswith("VERDICT: FAILED\n"))
         self.assertIn("live-check.md", (self.engine.store.files(run) / "release.md").read_text())
 
     def test_the_budget_drops_each_run_inside_and_the_verdict_is_over_budget(self):
         run = self.land(LINE)
         store = self.inside(run)
-        store.save(self.one("3", status="running"))
-        store.note("scratch", "3", "spent", step="implement", turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1, usd=2.5)
+        store.save(self.one("3", stands="working"))
+        store.note("scratch", "3", "spent", step="build", turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1, usd=2.5)
         advance_all(self.engine)
         self.assertEqual([argv for _, argv in self.tools.inner_calls], [("drop", "3")])
         run = self.engine.store.load("r", "7")
         self.assertTrue((self.engine.store.files(run) / "live-check.md").read_text().endswith("VERDICT: OVER_BUDGET\n"))
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "release"))
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "release"))
 
     def test_nothing_moves_the_runs_inside_while_new_steps_are_held(self):
         run = self.land(LINE)
-        self.inside(run).save(self.one("3", status="running"))
+        self.inside(run).save(self.one("3", stands="working"))
         self.engine.throttle.held = "held"
         advance_all(self.engine)
         self.assertEqual(getattr(self.tools, "inner_calls", []), [])

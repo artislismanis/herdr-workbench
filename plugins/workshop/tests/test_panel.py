@@ -54,14 +54,14 @@ class Panel(Case):
         return self.finish_agent(run, run.step_agent, "ai-review", text)
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def stuck(self, text):
         """An `ai-review` that gives no verdict, asked for once more and then stopped."""
         run = self.to_verify()
         for _ in range(2):
             run = self.finish_agent(run, run.step_agent, "ai-review", text)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         return run
 
     def merged(self):
@@ -86,15 +86,15 @@ class Starting(Panel):
         prompt = (first["folder"] / "prompt.md").read_text(encoding="utf-8")
         for name in ("ai-review.md", "notes.json", "panel.json", str(self.engine.store.files(run))):
             self.assertNotIn(name, prompt)
-        self.assertIn(str(first["folder"] / "in" / "brief.md"), prompt)
+        self.assertIn(str(first["folder"] / "in" / "work-item.md"), prompt)
         self.assertIn(str(first["folder"] / "in" / "standards.md"), prompt)
-        self.assertTrue((first["folder"] / "in" / "brief.md").exists())
+        self.assertTrue((first["folder"] / "in" / "work-item.md").exists())
         self.assertEqual([p.name for p in (first["folder"] / "in").glob("*review*")], [])
         self.assertEqual(first["closed"], [self.engine.store.files(run), second["folder"]])
 
     def test_a_later_round_starts_none(self):
         run = self.first_done(report(("blocking", "it breaks")) + "VERDICT: CHANGES_NEEDED\n")
-        run = self.finish_agent(run, run.step_agent or run.agent, "implement")
+        run = self.finish_agent(run, run.step_agent or run.agent, "build")
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual(len(self.tools.reviewers), 2)
 
@@ -190,12 +190,12 @@ class Merging(Panel):
 
     def test_a_blocking_finding_from_the_panel_changes_no_route(self):
         run = self.first_done()
-        step, status, rounds = run.step, run.status, dict(run.loops)
+        step, status, rounds = run.step, run.stands, dict(run.loops)
         self.answer(0, report(("blocking", "a new fault")))
         self.answer(1, report())
         run = self.tick()
         self.assertEqual(self.merged()[0]["kind"], "blocking")
-        self.assertEqual((run.step, run.status, run.loops), (step, status, rounds))
+        self.assertEqual((run.step, run.stands, run.loops), (step, status, rounds))
         self.assertEqual((self.kept() / "ai-review.md").read_text(encoding="utf-8").count("new fault"), 0)
 
     def test_the_merge_waits_for_ai_review_and_the_run_never_waits_for_the_panel(self):
@@ -221,10 +221,10 @@ class Merging(Panel):
 
 class Failing(Panel):
     def test_a_reviewer_that_fails_or_writes_no_report_leaves_the_others(self):
-        status = self.first_done().status
+        status = self.first_done().stands
         self.answer(0, "I could not do it.")
         self.answer(1, "Overloaded", is_error=True)
-        self.assertEqual(self.tick().status, status)
+        self.assertEqual(self.tick().stands, status)
         self.assertEqual(len(self.failures()), 2)
         self.assertIn("reviewer-2 left no readable report", self.failures()[0])
         self.assertIn("Overloaded", self.failures()[1])
@@ -267,16 +267,16 @@ class Failing(Panel):
     def test_a_reviewer_that_doesnt_start_costs_the_run_nothing(self):
         self.tools.start_reviewer = mock.Mock(side_effect=ToolError("no claude"))
         run = self.to_verify()
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.assertEqual(run.panel["waiting"], {})
         self.assertEqual(len(self.failures()), 2)
 
     def test_a_failed_merge_logs_no_panel(self):
-        status = self.first_done().status
+        status = self.first_done().stands
         self.answer(0, report(("note", "one")))
         self.answer(1, report())
         self.tools.replies = [ToolError("claude failed: timed out")]
-        self.assertEqual(self.tick().status, status)
+        self.assertEqual(self.tick().stands, status)
         self.assertEqual(self.events("panel"), [])
         self.assertIn("the merge check failed", self.failures()[0])
         self.assertFalse((self.kept() / "panel.json").exists())

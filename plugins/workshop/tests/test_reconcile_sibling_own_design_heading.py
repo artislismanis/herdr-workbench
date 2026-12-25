@@ -12,7 +12,7 @@ from workshop import workstreams  # noqa: E402
 from workshop.sources import prepared  # noqa: E402
 
 DESIGN = "### Approach\n\nAdd a table and its reader.\n"  # the signed-off design, which says nothing of `Table.load`
-OWN = f"## Design\n\nOur own notes from the issue template.\n\n## Acceptance criteria\n\n- {OLD}\n"  # a person's ticket, with a `## Design` heading of their own, then text that isn't design
+OWN = f"## Design\n\nOur own notes from the issue template.\n\n## Acceptance criteria\n\n- {OLD}\n"  # a person's work item, with a `## Design` heading of their own, then text that isn't design
 
 
 class SiblingOwnDesignHeading(Reconcile):
@@ -28,7 +28,7 @@ class SiblingOwnDesignHeading(Reconcile):
     def test_a_part_with_its_own_design_heading_keeps_what_follows_it(self):
         self.check("DE-2", f"Part two.\n\n{OWN}")
 
-    def test_the_original_with_a_design_heading_in_its_own_ticket_keeps_what_follows_it(self):
+    def test_the_original_with_a_design_heading_in_its_own_work_item_keeps_what_follows_it(self):
         self.check("DE-1", prepared(f"Add a table.\n\n{OWN}", "Design", DESIGN))
 
     def test_the_originals_own_design_heading_is_left_whole_up_to_a_requirements_heading_too(self):
@@ -36,7 +36,7 @@ class SiblingOwnDesignHeading(Reconcile):
 
 
 def load_tests(loader, tests, pattern):
-    return unittest.TestSuite([SiblingOwnDesignHeading(n) for n in ("test_a_part_with_its_own_design_heading_keeps_what_follows_it", "test_the_original_with_a_design_heading_in_its_own_ticket_keeps_what_follows_it", "test_the_originals_own_design_heading_is_left_whole_up_to_a_requirements_heading_too")])
+    return unittest.TestSuite([SiblingOwnDesignHeading(n) for n in ("test_a_part_with_its_own_design_heading_keeps_what_follows_it", "test_the_original_with_a_design_heading_in_its_own_work_item_keeps_what_follows_it", "test_the_originals_own_design_heading_is_left_whole_up_to_a_requirements_heading_too")])
 
 
 if __name__ == "__main__":

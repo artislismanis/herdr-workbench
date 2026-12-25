@@ -42,34 +42,34 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
     for name, repo in cfg.get("repos", {}).items():
         cells, admin = allowed(cfg, name, "merge"), allowed(cfg, name, "admin")
         alone_too = f"workshop merges {in_words(cells)}{off}. Of those, {in_words(admin)} without a review by others" if cells else "only you merge"
-        queues = f"talks and the lead queue {in_words(allowed(cfg, name, 'queue'))}" if allowed(cfg, name, "queue") else "only you queue"
+        queues = f"talks and the Principal queue {in_words(allowed(cfg, name, 'queue'))}" if allowed(cfg, name, "queue") else "only you queue"
         yours = "skips" if repo.get("merge") == "admin" else "needs"
         found.append(Result(f"{name}: without you", True, note=f"{queues}. {alone_too[0].upper()}{alone_too[1:]}. Your own merge {yours} a review by others"))
     return found
 
 
-def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
-    name, _, key = ticket.partition("/")
+def queue(engine: Engine, cfg: dict[str, Any], work_item: str) -> str:
+    name, _, key = work_item.partition("/")
     if name not in cfg["repos"] or not key:
-        raise ToolError(f"Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
+        raise ToolError(f"Name the work item as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     if engine.store.exists(name, key):
-        gate_pick.close_queue(engine, ticket)
+        gate_pick.close_queue(engine, work_item)
         raise ToolError(f"{key} is already in delivery.")
     queued = source.queued()
     taken, new = engine.takes(source, name, key)
     if key in queued:
-        gate_pick.close_queue(engine, ticket)
+        gate_pick.close_queue(engine, work_item)
         if not (taken := [one for one in taken if one not in queued]):
             return f"{key} is already queued."
-        key = taken[0]  # a refusal names a ticket that can still be queued
+        key = taken[0]  # a refusal names a work item that can still be queued
     elif key not in taken:
-        gate_pick.close_queue(engine, ticket)
+        gate_pick.close_queue(engine, work_item)
         raise ToolError(f"{key} is closed, so nothing was queued.")
-    unqueued = tuple(one for one in taken if one not in queued)  # a label alone is no pass for the lead
+    unqueued = tuple(one for one in taken if one not in queued)  # a label alone is no go for the Principal
     clicks = {}
     if not engine.person and acting.in_lead_tab(engine.store.root):
-        clicks = {one: click for one in unqueued if (click := question_guard.ticket_click(engine, cfg, name, one))}
+        clicks = {one: click for one in unqueued if (click := question_guard.work_item_click(engine, cfg, name, one))}
     left = tuple(one for one in unqueued if one not in clicks)
     if left and (why := queue_refusal(engine, cfg, name, key, keys=left)):
         raise ToolError(why)
@@ -86,4 +86,4 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
 
 
 COMMANDS = {"queue": Command("queue <repo>/<key>", 1, command)}
-EVENTS = {"queued_by_go": Event("2026-12-24", "The Lead queued a ticket on a click of yours in a question box. It is logged under the ticket.", {"words": Field("the question in the box, then the option you picked")})}
+EVENTS = {"queued_by_go": Event("2026-12-24", "The Principal queued a work item on a click of yours in a question box. It is logged under the work item.", {"words": Field("the question in the box, then the option you picked")})}

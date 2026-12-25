@@ -7,13 +7,13 @@ from typing import Any
 from .store import Run, Store
 from .usage import spent_at
 
-STOPPED = ("parked", "waiting", "finished")
+STOPPED = ("stop", "wait", "finished")
 OWN = ("board_ask", "board_session", "board_timing")  # what the board logs of itself, which changes nothing it lists
 
 
 def stopped_at(events: list[dict[str, Any]]) -> tuple[str, float | None]:
     """When the run last stopped, as logged and in seconds. Empty where no stop was logged."""
-    last = next((e for e in reversed(events) if e["type"] in STOPPED), None)
+    last = next((e for e in reversed(events) if e.get("held_as", e["type"]) in STOPPED), None)
     return (last["at"], spent_at(last)) if last else ("", None)
 
 
@@ -60,4 +60,4 @@ class Record:
         opens = [kind for at, kind in self.opens.pop((run.repo, run.key), []) if stop is None or at >= stop]
         waited = None if stop is None else round(now - stop, 1)
         took = round(now - self.card, 1)
-        return lambda: self.store.note(run.repo, run.key, "board_ask", what="answered", took=took, waited=waited, chose=chose, options=options, reports=opens.count("reports"), diffs=opens.count("diffs"), tickets=opens.count("tickets"))
+        return lambda: self.store.note(run.repo, run.key, "board_ask", what="answered", took=took, waited=waited, chose=chose, options=options, reports=opens.count("reports"), diffs=opens.count("diffs"), work_items=opens.count("tickets"))

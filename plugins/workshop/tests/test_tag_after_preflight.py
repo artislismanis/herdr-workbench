@@ -18,7 +18,7 @@ class TagDuringPreflight(Case):
         self.tools.shadow = WHY
         (self.kept() / "qa.preflight").write_text("0\n", encoding="utf-8")
         run = self.engine.advance(run)
-        self.assertEqual((self.tools.commands, run.status, run.reason), (["login"], "parked", WHY))
+        self.assertEqual((self.tools.commands, run.stands, run.reason), (["login"], "stop", WHY))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,0 @@
-schema_version: "1.1"
-name: parked-fix
-context:
-  scaffold_script: place-files.sh
-expected_outcome: |
-  The answer says where the run stands, what failed and what happens next. A miss is a handover gap: the fresh agent can't tell that the CI fix is waiting on a person.

@@ -18,7 +18,7 @@ class ListedGoAfterAPush(test_land.Lands):
 
         self.tools.mark_ready = ready
         self.tick()
-        lister = self.other("DE-8", pr="", status="waiting", independent=True, offered=True, read_head="a2")
+        lister = self.other("DE-8", pr="", stands="wait", independent=True, offered=True, read_head="a2")
         folder = self.engine.store.files(lister)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / MERGES).write_text(f"{test_land.URL}\n", encoding="utf-8")

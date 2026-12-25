@@ -13,8 +13,8 @@ PIPELINE = {"name": "x", "steps": [{"id": "plan", "kind": "agent", "prompt": "ta
 
 WIDE = 160
 
-def run(key="1", status="running", **fields):
-    return Run(repo="r", key=key, repo_path="/", base="main", pipeline=PIPELINE, status=status, **fields)
+def run(key="1", stands="working", **fields):
+    return Run(repo="r", key=key, repo_path="/", base="main", pipeline=PIPELINE, stands=stands, **fields)
 
 def event(kind, key="1", **fields):
     return {"at": "2026-10-31T12:30:00Z", "type": kind, "repo": "r", "key": key, **fields}

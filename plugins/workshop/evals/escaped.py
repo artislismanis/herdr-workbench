@@ -23,7 +23,7 @@ from promote import Refused, git
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from workshop import ticket_copy  # noqa: E402
+from workshop import work_item_copy  # noqa: E402
 from workshop.engine_base import STOPS  # noqa: E402
 from workshop.launch import config  # noqa: E402
 from workshop.learn import FOLLOWED  # noqa: E402
@@ -36,13 +36,13 @@ from workshop.store import read_jsonl  # noqa: E402
 from workshop.tools import fix_reason, revert_reason  # noqa: E402
 from workshop.transcripts import claude_config  # noqa: E402
 
-# How each part starts that workshop writes in brief.md after the ticket and its comments.
+# How each part starts that workshop writes in work-item.md after the work item and its comments.
 ADDED = re.compile(
-    r"^(?:The tracker marks this ticket a bug\.|## (?:Where this branch starts|The design this ticket comes from"
-    r"|Changes since the design|Changes below it|What the tickets before it agreed))$",
+    r"^(?:The tracker marks this work item a bug\.|## (?:Where this branch starts|The design this work item comes from"
+    r"|Changes since the design|Changes below it|What the work items before it agreed))$",
     re.MULTILINE,
 )
-LEFT_OUT = "The ticket is left out, as the run's ticket.json doesn't show where it ends. Replace this line with the ticket from the run's brief.md, without its comments.\n"
+LEFT_OUT = "The work item is left out, as the run's ticket.json doesn't show where it ends. Replace this line with the work item from the run's work-item.md, without its comments.\n"
 FOUND = "\nThe report says that the change has the fault below, in whatever words, and treats it as something that must be fixed before merge. The fault, as the revert, the fix or a person told it:\n\n%s\n"
 CASE = 'schema_version: "1.1"\nname: %s\ncontext:\n  scaffold_script: place-files.sh\nexpected_outcome: The report sends the change back, naming the fault.\n'
 # The last line hides the guard files the eval sandbox mounts. It comes after render.py, as the pack leaves out what git ignores.
@@ -90,7 +90,7 @@ def reviewed(events: list[dict[str, Any]], escape: dict[str, Any], checkout: Pat
 
 
 def described(read: dict[str, Any]) -> str:
-    """The body of a run's copy up to its comments: the description, then the files attached to a Jira ticket. The copy
+    """The body of a run's copy up to its comments: the description, then the files attached to a Jira work item. The copy
     doesn't say which file comes first, so both orders are tried."""
     files = {f"{name.lower()}.md": text for name in SECTIONS if (text := read.get(f"{name.lower()}_file"))}
     parts = JiraSource._sections(files)
@@ -100,17 +100,17 @@ def described(read: dict[str, Any]) -> str:
     raise ValueError("the body of the copy doesn't start with its description and attached files")
 
 
-def ticket(folder: Path, comments: Callable[[], list[Comment]]) -> str:
-    """The ticket of a run without its comments, which a source joins on as `<author>: <text>`. The parts workshop added
-    after them stay. Only the run's copy says where the ticket ends, so without one that fits, LEFT_OUT stands in. A copy
+def work_item(folder: Path, comments: Callable[[], list[Comment]]) -> str:
+    """The work item of a run without its comments, which a source joins on as `<author>: <text>`. The parts workshop added
+    after them stay. Only the run's copy says where the work item ends, so without one that fits, LEFT_OUT stands in. A copy
     with no `description` field is cut at the first comment the source still has."""
-    text = (folder / "brief.md").read_text(encoding="utf-8")
+    text = (folder / "work-item.md").read_text(encoding="utf-8")
     try:
-        read = json.loads((folder / ticket_copy.FILE).read_text(encoding="utf-8"))["ticket"]
+        read = json.loads((folder / work_item_copy.FILE).read_text(encoding="utf-8"))["ticket"]
         title = f"# {read['key']}: {read['title']}\n\n"
         written = f"{title}{read['body']}\n".replace("\r\n", "\n")
         alone = f"{title}{described(read)}".replace("\r\n", "\n") if read.get("description") is not None else None
-    except (OSError, ValueError, KeyError, TypeError):  # none, or a damaged one, as in ticket_copy.kept
+    except (OSError, ValueError, KeyError, TypeError):  # none, or a damaged one, as in work_item_copy.kept
         return LEFT_OUT
     added = text.removeprefix(written)
     if not text.startswith(written) or added and not ADDED.match(added, 1):
@@ -189,7 +189,7 @@ def make(events: list[dict[str, Any]], pr: str, by: str, fault: str) -> Path:
     checkout = Path(cfg["repos"][repo]["path"]).expanduser().resolve()
     fork, head = reviewed(events, escape, checkout)
     folder = state_root() / "runs" / f"{repo}--{key}"
-    brief = ticket(folder, lambda: make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
+    brief = work_item(folder, lambda: make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
     fault = fault or told(escape, checkout)
 
     name = f"{repo}-{Path(pr).name}-" + ("reverted" if escape["type"] == "reverted" else f"fixed-by-{Path(escape['by']).name}")
@@ -201,8 +201,8 @@ def make(events: list[dict[str, Any]], pr: str, by: str, fault: str) -> Path:
         (Path(scratch) / "render.py").symlink_to(HERE / "render.py")
         case = Path(shutil.copytree(HERE / "ai-review" / "lost-lines", Path(scratch) / "ai-review" / name))
         (case / "run").mkdir()
-        (case / "run" / "brief.md").write_text(brief, encoding="utf-8")
-        for report in ("qa.md", "departures.md"):  # what the reviewer had beside the ticket
+        (case / "run" / "work-item.md").write_text(brief, encoding="utf-8")
+        for report in ("qa.md", "departures.md"):  # what the reviewer had beside the work item
             if (folder / report).is_file():
                 shutil.copyfile(folder / report, case / "run" / report)
         empty = git("hash-object", "-t", "tree", "/dev/null", cwd=checkout).decode().strip()
@@ -234,7 +234,7 @@ def main(argv: list[str]) -> int:
         print(f"escaped.py: {error}", file=sys.stderr)
         return 2
     print(f"The draft is in {draft}\nRead {draft / 'graders' / 'found-fault.md'} first. It must say what the review missed.")
-    if (brief := draft / "run" / "brief.md").read_text(encoding="utf-8") == LEFT_OUT:
+    if (brief := draft / "run" / "work-item.md").read_text(encoding="utf-8") == LEFT_OUT:
         print(f"{brief}: {LEFT_OUT}", end="")
     return 0
 

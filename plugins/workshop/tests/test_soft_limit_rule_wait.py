@@ -25,7 +25,7 @@ class RuleEndsTheWait(Case):
         run = self.after(run, 0)
         self.tools.statuses[run.step_agent or run.agent] = "working"
         run = self.after(run, 1)  # 11 minutes of work in all
-        self.assertEqual(run.status, "running", run.reason)
+        self.assertEqual(run.stands, "working", run.reason)
         said = [text for _, text in self.tools.told] + [line for line in self.tools.lines if "soft limit" in line]
         self.assertEqual(said, [])
 

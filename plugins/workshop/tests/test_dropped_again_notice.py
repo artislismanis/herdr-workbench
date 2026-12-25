@@ -20,12 +20,12 @@ class DroppedAgain(unittest.TestCase):
         engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
         tools.work.mkdir(exist_ok=True)
         tools.on_branch, tools.ahead_count = "workshop/7", 0
-        run = Run(repo="r", key="7", repo_path=str(root), base="main", pipeline=to_draft(), status="parked", worktree=str(tools.work), branch="workshop/7", pane="w5:1")
+        run = Run(repo="r", key="7", repo_path=str(root), base="main", pipeline=to_draft(), stands="stop", worktree=str(tools.work), branch="workshop/7", pane="w5:1")
         engine.store.save(run)
         with mock.patch.object(tools, "unseen_work", return_value="mine"):
             engine.drop(run)
             run = engine.start("r", "7", root, "main", to_draft(), source, restart=True)
-            run.status = "parked"
+            run.stands = "stop"
             engine.store.save(run)
             engine.drop(run)
         self.assertEqual(tools.notes, ["Workshop: 7 kept its worktree"] * 2)

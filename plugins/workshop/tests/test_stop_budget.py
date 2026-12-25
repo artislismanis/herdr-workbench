@@ -31,29 +31,29 @@ class TickOnABudget(Case):
         self.calls, self.tagged, self.tools.claude = [], [], self.claude
         self.reply = {"retry": True, "note": "", "why": "The agent went away."}
 
-    def parked(self):
+    def held(self):
         return self.park_gone(self.start())
 
     def load(self, run):
         return self.engine.store.load(run.repo, run.key)
 
     def test_a_spend_on_drafts_leaves_the_stop_its_look(self):
-        run = self.parked()
-        self.engine.store.event(run, "spent", step="lead", **SPENT)
+        run = self.held()
+        self.engine.store.event(run, "spent", step="operator", **SPENT)
         tick(self.engine, CFG)
-        self.assertEqual(self.load(run).status, "running")
+        self.assertEqual(self.load(run).stands, "working")
         self.assertEqual(lead.spent_today(self.engine, lead.STOPS_SPEND), 0.5)
 
     def test_a_spent_stop_budget_leaves_the_stop_but_not_a_question(self):
-        run = self.parked()
+        run = self.held()
         self.engine.store.event(run, "spent", step=lead.STOPS_SPEND, **SPENT)
         asking = self.engine.start("repo", "DE-2", self.root, "main", run.pipeline, self.source)
         (self.engine.store.files(asking) / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[asking.agent] = "idle"
-        self.assertEqual(self.engine.advance(asking).status, "waiting")
+        self.assertEqual(self.engine.advance(asking).stands, "wait")
         self.reply = {"answer": "", "rule": "", "suggest": "Use v2."}
         tick(self.engine, CFG)
-        self.assertEqual((len(self.calls), self.load(run).status), (1, "parked"))
+        self.assertEqual((len(self.calls), self.load(run).stands), (1, "stop"))
         self.assertIn("Which API?", self.calls[0])
 
 

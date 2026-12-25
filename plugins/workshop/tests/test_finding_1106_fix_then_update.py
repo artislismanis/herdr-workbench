@@ -15,7 +15,7 @@ URL = test_second_check.URL
 
 class FixThenUpdate(test_second_check.Checks):
     def test_the_safe_of_a_conflict_fix_counts_after_one_more_update_from_the_base(self):
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.tools.heads = ["fix"]
         self.tick()
         self.report(test_second_check.SAFE)

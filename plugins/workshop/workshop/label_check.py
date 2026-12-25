@@ -1,4 +1,4 @@
-"""The check on the words `gh` gets in the Lead tab: features/without_me.md. lead-bin/gh imports this module at each call, so keep its imports few."""
+"""The check on the words `gh` gets in the Principal: features/without_me.md. lead-bin/gh imports this module at each call, so keep its imports few."""
 
 import csv
 import json
@@ -13,7 +13,7 @@ from . import gh_login
 from .pipeline import ID, config, state_root
 
 STAND_INS = Path(__file__).resolve().parents[1] / "lead-bin"
-REFUSED = "Refused: queue a ticket with `workshop queue <repo>/<key>`, which holds it to the settings of the repo."
+REFUSED = "Refused: queue a work item with `workshop queue <repo>/<key>`, which holds it to the settings of the repo."
 API_WRITES = re.compile(r"\bapi\b.*(?:\s-[a-z]*[fx]|--(?:raw-)?field|--input|--method|graphql)", re.S)
 
 
@@ -40,7 +40,7 @@ def _label_flag(word: str) -> bool:
 
 
 def refused(words: list[str], labels: set[str] | None) -> bool:
-    """Whether `gh` with these words could put a delivery label on a ticket or PR. It reads no order, as `gh` can give a flag a word from past the command words. With no labels to go by, any label flag counts."""
+    """Whether `gh` with these words could put a delivery label on a work item or PR. It reads no order, as `gh` can give a flag a word from past the command words. With no labels to go by, any label flag counts."""
     held = set(words)
     text = f"api {' '.join(words)}".lower()
     if "api" in held and "label" in text and API_WRITES.search(text) or "label" in held and held & {"edit", "clone"}:
@@ -76,7 +76,7 @@ def proven(session: str) -> bool:
 
 
 def set_up(stdin: str, environ: Mapping[str, str]) -> None:
-    """The SessionStart hook of the Lead tab. The shell runs its lines before each command. They leave the proof only where `gh` is the stand-in. With a Lead token it also records the session as a lead's."""
+    """The SessionStart hook of the Principal. The shell runs its lines before each command. They leave the proof only where `gh` is the stand-in. With a Principal token it also records the session as a lead's."""
     session = str(json.loads(stdin or "{}").get("session_id", ""))
     if not re.fullmatch(ID, session):
         return

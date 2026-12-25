@@ -20,7 +20,7 @@ from workshop import shell, suite, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
-from workshop.sources import MARKER, Ticket  # noqa: E402
+from workshop.sources import MARKER, WorkItem  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Conflict, Shadowed, Tools  # noqa: E402
 
@@ -47,7 +47,7 @@ class FakeSource:
         self.move_fails = self.report_fails = False
 
     def get(self, key):
-        return Ticket(key, "Title", "Body")
+        return WorkItem(key, "Title", "Body")
 
     def labels(self, key):
         return []
@@ -82,20 +82,20 @@ class FakeSource:
             raise ToolError("no answer")
         return self.is_closed
 
-class FakeTickets(FakeSource):
-    """A ticket that can be read and written, as Prepare needs."""
+class FakeWorkItems(FakeSource):
+    """A work item that can be read and written, as Prepare needs."""
 
     def __init__(self):
         super().__init__()
         self.text, self.tags, self.labelled = "Body", [], []
         self.label, self.queue = "", []
-        self.reads_text = False  # get() returns text, as a ticket that was signed off does
+        self.reads_text = False  # get() returns text, as a work item that was signed off does
 
     def ready(self):
         return self.queue
 
     def get(self, key):
-        return Ticket(key, "Title", self.text if self.reads_text else "Body")
+        return WorkItem(key, "Title", self.text if self.reads_text else "Body")
 
     def body(self, key):
         return self.text
@@ -116,7 +116,7 @@ ALONE = {"merge": ["S-low"], "admin": ["S-low"]}
 
 
 def allow_merges(case):
-    """Every PR reads as an S-low ticket's, for a test about what happens where the repo's `without_me` allows a merge."""
+    """Every PR reads as an S-low work item's, for a test about what happens where the repo's `without_me` allows a merge."""
     patcher = mock.patch("workshop.without_me.merge_check", return_value=("", ["S-low"]))
     patcher.start()
     case.addCleanup(patcher.stop)
@@ -169,7 +169,7 @@ class FakeThrottle:
         return {"5h": (10, 3600.0), "7d": (20, 86400.0)}
 
 def to_draft(*kept):
-    """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
+    """The work item pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
     pipeline = load("ticket")
     return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] not in ("pr-text", "proof")) or s["id"] in kept]}
 
@@ -1052,16 +1052,16 @@ class Case(unittest.TestCase):
     def to_verify(self):
         run = self.start()
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        return self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, run.step_agent, "build")
 
     def park_gone(self, run):
         """A gone agent starts again once, so it takes two goes to stop the run."""
         for _ in range(2):
             self.tools.statuses[run.step_agent or run.agent] = "gone"
             run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         return run
 
-TEMPLATE = "## Description\n<!-- what and why -->\n\n## Related Issue\n<!-- the ticket -->\n"
+TEMPLATE = "## Description\n<!-- what and why -->\n\n## Related Issue\n<!-- the work item -->\n"
 
 HOOKS = '{"hooks": {"Stop": ["x"]}}'

@@ -17,7 +17,7 @@ class FilesLineWithAMark(Case):
         self.engine.store.path("repo", "DE-1").unlink()
         return run.files_planned
 
-    def test_a_confidence_mark_is_never_taken_for_a_file_two_tickets_share(self):
+    def test_a_confidence_mark_is_never_taken_for_a_file_two_work_items_share(self):
         ours = self.files("FILES: src/a.py (high confidence)")
         theirs = self.files("FILES: src/b.py (high confidence)")
         self.assertEqual(shared(ours, theirs), "", f"{ours} and {theirs}")

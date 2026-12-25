@@ -31,8 +31,8 @@ def drawing(arm):
     return mock.patch.object(scoring.RNG, "random", return_value={"trial": 0.1, "main": 0.9}[arm])
 
 
-def built(trial_, step="implement", steps=("implement", "ai-review"), **settings):
-    table = {"implement": {"model": "sonnet", "effort": "high", "fresh": True}}
+def built(trial_, step="build", steps=("build", "ai-review"), **settings):
+    table = {"build": {"model": "sonnet", "effort": "high", "fresh": True}}
     table[step] = table.get(step, {}) | settings | {"trial": trial_}
     return validate(expand({"steps": list(steps), "step": table}, "mine"))
 
@@ -45,7 +45,7 @@ class Loading(unittest.TestCase):
 
     def test_a_wrong_word_is_refused_with_its_step_named(self):
         for key, bad in (("effort", "max"), ("effort", 3), ("later", "yes"), ("decides", "speed"), ("decides", ["cost"]), ("guards", ["speed"]), ("guards", "cost")):
-            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(PipelineError, rf"mine\.implement: trial\.{key}"):
+            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(PipelineError, rf"mine\.build: trial\.{key}"):
                 built({**CLIMBING, key: bad})
 
     def test_each_trial_on_the_page_loads(self):
@@ -55,12 +55,12 @@ class Loading(unittest.TestCase):
         for text in found:
             (name, step), = tomllib.loads(text)["step"].items()
             with self.subTest(name):
-                self.assertIn("effort", profiles.build("M-low", {"step": {name: step}})["steps"][["tasks", "implement", "qa", "proof", "ai-review"].index(name)]["trial"])
+                self.assertIn("effort", profiles.build("M-low", {"step": {name: step}})["steps"][["tasks", "build", "qa", "proof", "ai-review"].index(name)]["trial"])
 
     def test_doctor_warns_only_where_both_arms_run_alike(self):
         for settings, warned in (({"effort": "high"}, True), ({"model": "sonnet"}, True), ({"model": "sonnet[1m]", "effort": "high"}, True), ({"model": "sonnet", "effort": "low"}, False), ({"model": "opus", "effort": "high"}, False), ({"effort": "high", "prompt": "ai-review-light.md"}, False)):
             with self.subTest(settings=settings):
-                notes = [found.note for found in models([built({**settings, "share": 50})], False) if found.name == "trial mine.implement"]
+                notes = [found.note for found in models([built({**settings, "share": 50})], False) if found.name == "trial mine.build"]
                 self.assertEqual([("measures nothing" in note) for note in notes], [True] if warned else [])
 
 
@@ -84,15 +84,15 @@ class Running(Case):
     def build(self, run):
         (self.kept() / "premise.md").write_text(f"PREMISE: cause {len(self.tools.prompts)}\n", encoding="utf-8")  # no diagnostic round
         self.tools.replies = ["DIFFERENT | another cause"]
-        return self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, run.step_agent, "build")
 
     def again(self, run):
         """The build ends and the review sends it back."""
         run = self.build(run)
         return self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
 
-    def logged(self, kind, step="implement"):
-        return [e for e in self.engine.store.history() if e["type"] == kind and e.get("step") == step]
+    def logged(self, kind, step="build"):
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind and e.get("step") == step]
 
     def test_each_arm_starts_at_its_effort_climbs_and_resumes_on_its_rung(self):
         for arm, first, second in (("trial", ("opus", "medium"), ("opus", "high")), ("main", ("sonnet", "high"), ("opus", "high"))):
@@ -106,7 +106,7 @@ class Running(Case):
                 self.engine._keep(run, run.current, False)
                 self.assertEqual((self.tools.kept[-1][1], self.tools.kept[-1][3]), second)
                 self.assertEqual({(e["arm"], e["model"], e["effort"]) for e in self.logged("step")}, {(arm, *first)})
-                rows = [row for row in trial.rows(self.engine.store.history()) if row["step"] == "implement"]
+                rows = [row for row in trial.rows(self.engine.store.history()) if row["step"] == "build"]
                 self.assertEqual([(row["arm"], row["model"], row["effort"], row["runs"]) for row in rows], [(arm, *first, 1)])
 
     def test_a_trial_with_no_effort_climbs_on_neither_arm(self):
@@ -122,13 +122,13 @@ class Running(Case):
         real = self.tools.start_agent
 
         def start(name, pane, files, model="", *args, **kwargs):
-            if model == "opus" and "-implement-" in name:
+            if model == "opus" and "-build-" in name:
                 raise ToolError("herdr agent failed: agent_not_ready")
             real(name, pane, files, model, *args, **kwargs)
 
         self.tools.start_agent = start
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.status, self.on(run), run.arms["implement"]["arm"]), ("running", ("sonnet", "high"), "main"))
+        self.assertEqual((run.stands, self.on(run), run.arms["build"]["arm"]), ("working", ("sonnet", "high"), "main"))
         self.assertEqual([(e["model"], e["effort"]) for e in self.logged("trial_start_failed")], [("opus", "medium")])
         self.assertEqual(self.logged("stepped_up"), [])
         rows = {row["arm"]: row["failed_starts"] for row in trial.rows(self.engine.store.history())}
@@ -138,7 +138,7 @@ class Running(Case):
 
     def test_an_old_saved_run_resumes_and_climbs_nothing(self):
         run = self.begin("trial", {"model": "opus", "share": 50})
-        run.arms["implement"] = {"arm": "trial", "model": "opus", "share": 50}  # as it was saved before a trial had an effort
+        run.arms["build"] = {"arm": "trial", "model": "opus", "share": 50}  # as it was saved before a trial had an effort
         self.engine.save(run)
         run = self.again(self.engine.store.load(run.repo, run.key))
         self.assertEqual((self.on(run), self.logged("stepped_up")), (("opus", "high"), []))
@@ -251,20 +251,20 @@ class OldAndNewAgree(unittest.TestCase):
     def test_a_trial_with_no_effort_draws_starts_falls_back_and_climbs_as_before(self):
         dice, climbed = random.Random(1202), 0
         for case in range(3000):
-            step = {"id": "implement", "fresh": True} | {key: dice.choice(words) for key, words in (("model", ("sonnet", "opus", "")), ("effort", EFFORTS)) if dice.random() < 0.7}
+            step = {"id": "build", "fresh": True} | {key: dice.choice(words) for key, words in (("model", ("sonnet", "opus", "")), ("effort", EFFORTS)) if dice.random() < 0.7}
             if dice.random() < 0.8:
-                step["trial"] = {"share": dice.choice((1, 30, 99))} | {key: word for key, word in (("model", "opus"), ("prompt", "implement.md")) if dice.random() < 0.7}
+                step["trial"] = {"share": dice.choice((1, 30, 99))} | {key: word for key, word in (("model", "opus"), ("prompt", "build.md")) if dice.random() < 0.7}
             run = Run(repo="r", key="1", repo_path="", base="main", cell=dice.choice(("", "M-low", "M-high")), ladder=dice.choice(([], RUNGS)), pipeline={"steps": [step]})
             if "trial" in step and dice.random() < 0.6:  # drawn by a start before this one
-                run.arms["implement"] = old_draw(step)
-                if run.arms["implement"]["arm"] == "trial" and dice.random() < 0.3:
-                    run.model_refused["implement"] = "refused"
+                run.arms["build"] = old_draw(step)
+                if run.arms["build"]["arm"] == "trial" and dice.random() < 0.3:
+                    run.model_refused["build"] = "refused"
             elif dice.random() < 0.2:
-                run.off_trial["implement"] = 1
-            if "trial" not in step or "implement" in run.arms or "implement" in run.off_trial:  # a build has a place on the ladder once it has had a prompt
-                run.rungs["implement"] = {"given": True, "due": dice.choice(("", "qa"))}
-                if "implement" not in run.arms and dice.random() < 0.5:
-                    run.rungs["implement"] |= {"effort": "high"}
+                run.off_trial["build"] = 1
+            if "trial" not in step or "build" in run.arms or "build" in run.off_trial:  # a build has a place on the ladder once it has had a prompt
+                run.rungs["build"] = {"given": True, "due": dice.choice(("", "qa"))}
+                if "build" not in run.arms and dice.random() < 0.5:
+                    run.rungs["build"] |= {"effort": "high"}
                 self.assertEqual(ladder._next(run, step)[2], old_next(run, step), (case, step, run.arms))
                 climbed += old_next(run, step) is not None
             other, seed, ends = copy.deepcopy(run), dice.random(), [dice.choice((None, None, ToolError, Unanswered)) for _ in range(3)]

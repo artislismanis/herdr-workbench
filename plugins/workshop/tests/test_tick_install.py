@@ -104,7 +104,7 @@ class TickInstall(Clone):
 
     def test_an_agent_at_work_stops_an_update_but_not_the_tick(self):
         new = self.merge()
-        self.store.save(saved_run("7", "parked", agent="a7"))
+        self.store.save(saved_run("7", "stop", agent="a7"))
         self.fake.statuses["a7"] = "working"
         with self.assertRaisesRegex(ToolError, "agent at work"):
             updates.update(self.store, self.fake, self.clone, self.link)
@@ -119,7 +119,7 @@ class TickInstall(Clone):
         self.assertEqual(self.head(self.clone), new)
 
     def test_an_error_ahead_of_the_lock_still_installs_and_still_raises(self):
-        for step in ("read_limits", "warm_tickets", "warm_watched", "look_outcomes", "consult_lead", "check_chat"):
+        for step in ("read_limits", "warm_work_items", "warm_watched", "look_outcomes", "consult_lead", "check_chat"):
             with self.subTest(step):
                 new = self.merge(step)
                 with mock.patch.object(tick, step, side_effect=ToolError(f"{step} broke")), self.assertRaisesRegex(ToolError, f"{step} broke"):

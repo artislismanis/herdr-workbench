@@ -16,7 +16,7 @@ FILES = (("draft.md", 50), ("annotations.md", 50), ("talk-settings.json", 50), (
 
 class Talks(unittest.TestCase):
     def test_files_of_a_planning_run_have_a_home(self):
-        done = run("7", "done")
+        done = run("7", "finished")
         done.pipeline = {"name": "prepare-draft", "steps": [{"id": step, "kind": "agent"} for step in STEPS]}
         done.step = len(STEPS)
         events = [{"type": "step", "step": step, "state": "running", "at": datetime.datetime.fromtimestamp(START + n * 100, datetime.timezone.utc).isoformat()} for n, step in enumerate(STEPS)]

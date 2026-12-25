@@ -18,9 +18,9 @@ class ReplyRework(unittest.TestCase):
         source = FakeSource()
         engine = Engine(FakeTools(root), Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
         run = engine.start("r", "1", root, "main", load("reply"), source, commands={"qa": "lint"}, restart=True)
-        run.step, run.phase = run.index_of("implement"), ""
+        run.step, run.phase = run.index_of("build"), ""
         run = engine.advance(run)
-        sent = next(engine.store.files(run).glob("prompt-implement-*.md")).read_text(encoding="utf-8")
+        sent = next(engine.store.files(run).glob("prompt-build-*.md")).read_text(encoding="utf-8")
         self.assertIn(OWN_TESTS, sent)
 
 

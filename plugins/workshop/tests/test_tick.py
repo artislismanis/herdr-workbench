@@ -156,7 +156,7 @@ class FinishMerges(unittest.TestCase):
         """Your go waits on conflict-9, which pushed pushed, while the PR's head is head."""
         entry = self.engine.store.read(MERGING)[self.URL]
         self.engine.store.write(MERGING, {self.URL: entry | {"fixing": "conflict-9", "fixed": ""}})
-        fixer = mock.Mock(key="conflict-9", landed="", status="running", pushed=pushed)
+        fixer = mock.Mock(key="conflict-9", landed="", stands="working", pushed=pushed)
         self.head = head
         with mock.patch.object(self.engine.store, "load", return_value=fixer):
             return self.finish()
@@ -436,8 +436,8 @@ class FinishMerges(unittest.TestCase):
         self.engine.store.write(MERGING, {self.URL: entry | {"run": "r/DE-1"}})
         return folder
 
-    def working(self, status="running", reviewing=False, key="DE-9"):
-        self.engine.store.all = mock.Mock(return_value=[mock.Mock(key=key, repo="r", pr=self.URL, status=status, reviewing=reviewing)])
+    def working(self, stands="working", reviewing=False, key="DE-9"):
+        self.engine.store.all = mock.Mock(return_value=[mock.Mock(key=key, repo="r", pr=self.URL, stands=stands, reviewing=reviewing)])
 
     def assert_untouched(self):
         for name in ("mark_ready", "update_branch", "merge", "approve"):
@@ -483,8 +483,8 @@ class FinishMerges(unittest.TestCase):
         self.assertIn("DE-9 is working on the PR", self.engine.answer.call_args.args[1])
 
     def test_only_a_run_at_running_on_its_own_pr_counts(self):
-        for status, reviewing, key in (("done", False, "DE-9"), ("waiting", False, "DE-9"), ("parked", False, "DE-9"), ("running", True, "DE-9"), ("running", False, "DE-1")):
-            with self.subTest(status=status, reviewing=reviewing, key=key):
+        for status, reviewing, key in (("finished", False, "DE-9"), ("wait", False, "DE-9"), ("stop", False, "DE-9"), ("working", True, "DE-9"), ("working", False, "DE-1")):
+            with self.subTest(stands=status, reviewing=reviewing, key=key):
                 self.setUp()
                 self.listed()
                 self.working(status, reviewing, key)  # the last is the run that listed it
@@ -639,12 +639,12 @@ class Filling(unittest.TestCase):
             cli_patch("read_limits"),
             cli_patch("advance_all"),
             cli_patch("ask_lead"),
-            cli_patch("check_tickets", side_effect=check),
+            cli_patch("check_work_items", side_effect=check),
             cli_patch("check_outcomes"),
             cli_patch("poll"),
             cli_patch("save_skipped", side_effect=(skipped if skipped is not None else {}).update),
             cli_patch("make_source", return_value=source),
-            mock.patch("workshop.tick.ticket_pipeline"),
+            mock.patch("workshop.tick.work_item_pipeline"),
             cli_patch("running", side_effect=lambda _: started),
             cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None, **_: started.append(key)),
         ):
@@ -690,7 +690,7 @@ class Filling(unittest.TestCase):
         self.assertEqual(list(skipped), ["broken/1", "broken/2"])
         self.assertEqual(skipped["broken/1"], said[0].removeprefix("broken: nothing starts here, "))
 
-    def test_a_floor_that_isnt_a_cell_holds_its_ticket_and_the_next_one_starts(self):
+    def test_a_floor_that_isnt_a_cell_holds_its_work_item_and_the_next_one_starts(self):
         engine = mock.Mock()
         engine.store.all.return_value = []
         engine.store.read.return_value = {}
@@ -721,15 +721,15 @@ class Filling(unittest.TestCase):
         self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
-        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False, landed="", merged_by="", operating=False)
+        stopped = mock.Mock(stands="stop", pr="u", preparing=False, on_data=False, landed="", merged_by="", operating=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
 
     def open_pr(self, **more):
-        return mock.Mock(**{"repo": "r", "status": "done", "pr": "u", "preparing": False, "on_a_pr": False, "landed": "", "merged_by": ""} | more)
+        return mock.Mock(**{"repo": "r", "state": "finished", "pr": "u", "preparing": False, "on_a_pr": False, "landed": "", "merged_by": ""} | more)
 
-    def test_max_open_prs_holds_a_repos_new_tickets_and_says_why(self):
-        for run in (self.open_pr(), self.open_pr(status="running", current={"kind": "ci"})):
+    def test_max_open_prs_holds_a_repos_new_work_items_and_says_why(self):
+        for run in (self.open_pr(), self.open_pr(stands="working", current={"kind": "ci"})):
             skipped = {}
             self.assertEqual(self.tick(["1"], pile=[run], repos={"r": {"max_open_prs": 1}}, skipped=skipped), [])
             self.assertEqual(skipped, {"r/1": "1 open PRs, at max_open_prs"})
@@ -750,31 +750,31 @@ class Filling(unittest.TestCase):
 
 class Refresh(unittest.TestCase):
     def test_a_talk_whose_agent_has_gone_is_noticed(self):
-        talk = mock.Mock(status="running", phase="prompted", current={"interactive": True})
-        working = mock.Mock(status="running", phase="prompted", current={"interactive": False})
+        talk = mock.Mock(stands="working", phase="prompted", current={"interactive": True})
+        working = mock.Mock(stands="working", phase="prompted", current={"interactive": False})
         engine = mock.Mock()
         engine.store.all.return_value = [talk, working]
         cli.advance_talks(engine)
         engine.advance.assert_called_once_with(talk)
 
-class CheckingTickets(unittest.TestCase):
+class CheckingWorkItems(unittest.TestCase):
     def test_a_run_that_landing_another_ended_isnt_acted_on_from_the_older_list(self):
         store = Store(Path(tempfile.mkdtemp()))
-        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status=status, blocked_at=blocked) for key, status, blocked in (("7", "done", 0.0), ("ci-7", "parked", 1.0))]
+        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", stands=status, blocked_at=blocked) for key, status, blocked in (("7", "finished", 0.0), ("ci-7", "stop", 1.0))]
         for run in runs:
             store.save(run)
         engine = mock.Mock(store=store)
-        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "status": "done", "landed": "merged", "blocked_at": 0.0}))
-        cli.check_tickets(engine)
+        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "state": "finished", "landed": "merged", "blocked_at": 0.0}))
+        cli.check_work_items(engine)
         engine.unblock.assert_not_called()
         self.assertEqual(engine.land.call_count, 1)
 
     def test_a_green_fix_is_followed_until_its_pr_ends(self):
         store = Store(Path(tempfile.mkdtemp()))
         for key, landed in (("ci-7", "green"), ("ci-8", "merged")):
-            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status="done", fixing=True, landed=landed))
+            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", stands="finished", fixing=True, landed=landed))
         engine = mock.Mock(store=store)
-        cli.check_tickets(engine)
+        cli.check_work_items(engine)
         self.assertEqual([c.args[0].key for c in engine.follow_green.call_args_list], ["ci-7"])
         engine.land.assert_not_called()
 
@@ -809,7 +809,7 @@ class Watching(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def save(self, key, **fields):
-        self.engine.store.save(cli.Run(**{"repo": "r", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "status": "done", "pr": self.URL, "worktree": str(self.root), "branch": f"workshop/{key}", "agent": f"ws-{key}", **fields}))
+        self.engine.store.save(cli.Run(**{"repo": "r", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "state": "finished", "pr": self.URL, "worktree": str(self.root), "branch": f"workshop/{key}", "agent": f"ws-{key}", **fields}))
 
     def look(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -849,7 +849,7 @@ class Watching(unittest.TestCase):
     def test_a_dropped_fix_isnt_started_again_until_the_pr_moves(self):
         self.look()
         self.tools.heads = ["pushed"]  # by the fix, which then stopped for you
-        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.save("ci-7", stands="stop", fixing=True, worktree="", pane="")
         self.engine.drop(self.engine.store.load("r", "ci-7"))
         self.assertEqual(len(self.look()), 1)
         self.tools.mergeable = "CONFLICTING"
@@ -859,7 +859,7 @@ class Watching(unittest.TestCase):
 
     def test_a_fix_is_dropped_even_if_the_prs_head_cant_be_read(self):
         self.look()
-        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.save("ci-7", stands="stop", fixing=True, worktree="", pane="")
         with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
             self.assertEqual(self.engine.drop(self.engine.store.load("r", "ci-7")).landed, "dropped")
 
@@ -881,9 +881,9 @@ class Watching(unittest.TestCase):
         self.look()
         self.started.clear()
         self.tools.mergeable, self.tools.heads = "CONFLICTING", ["newer"]
-        self.save("8", status="running")  # a second run that has the PR, beside the finished one the watch looks at
+        self.save("8", stands="working")  # a second run that has the PR, beside the finished one the watch looks at
         self.assertEqual((self.look(), self.entry()["tried"].get("conflict")), ([], None))
-        self.save("8", status="done")
+        self.save("8", stands="finished")
         self.assertEqual((self.look()[0], self.entry()["tried"]["conflict"]), (("conflict", self.URL), "newer"))
 
     def test_nothing_is_watched_unless_the_repo_says_so(self):
@@ -945,7 +945,7 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana", "bo"])
 
     def test_only_an_open_delivery_is_watched(self):
-        for fields in ({"status": "running"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
+        for fields in ({"state": "working"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
             with self.subTest(**fields):
                 self.save("7", **fields)
                 self.assertEqual((self.look(), self.entry()), ([], None))
@@ -964,7 +964,7 @@ class Watching(unittest.TestCase):
             self.tools.behind = 1
 
         def another():
-            self.save("reply-7", status="running", replying=True)
+            self.save("reply-7", stands="working", replying=True)
 
         for guard in (working, rework, uncommitted, unpushed, another):
             with self.subTest(guard.__name__):
@@ -983,20 +983,20 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.look()), 1)
 
     def test_full_slots_or_a_held_throttle_start_nothing_but_a_full_pile_does(self):
-        self.save("8", status="running", pr="")
+        self.save("8", stands="working", pr="")
         self.cfg["max_active"] = 1
         self.assertEqual(self.look(), [])
         self.cfg |= {"max_active": 2, "max_waiting": 1}
         self.throttle.hold_new = lambda active: "held"
         self.assertEqual(self.look(), [])
         self.throttle.hold_new = lambda active: ""
-        self.save("9", status="parked", pr="other")
+        self.save("9", stands="stop", pr="other")
         self.assertEqual(len(self.look()), 1)
 
     def test_each_start_takes_a_slot_the_next_pr_sees(self):
         self.save("8", pr=self.URL[:-1] + "8")
         self.cfg["max_active"] = 1
-        with cli_patch("begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", status="running", fixing=True))):
+        with cli_patch("begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", stands="working", fixing=True))):
             self.assertEqual(self.look(), [self.URL])
 
     def test_a_start_that_fails_says_why_goes_on_and_isnt_tried_again(self):
@@ -1103,13 +1103,13 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.look()), 1)
 
     def test_only_a_reply_with_drafts_holds_a_second_reply(self):
-        for replies, status, started in (('[{"comment": 1, "reply": "Yes"}]', "done", 0), ("[]", "done", 1), ("[]", "running", 0)):
-            with self.subTest(replies=replies, status=status):
+        for replies, status, started in (('[{"comment": 1, "reply": "Yes"}]', "finished", 0), ("[]", "finished", 1), ("[]", "working", 0)):
+            with self.subTest(replies=replies, stands=status):
                 self.setUp()
                 self.tools.ci = []
                 self.look()
                 self.comment(1)
-                self.save("reply-7", replying=True, status=status)
+                self.save("reply-7", replying=True, stands=status)
                 (self.engine.store.files(self.engine.store.load("r", "reply-7")) / "replies.json").write_text(replies)
                 self.assertEqual(len(self.look()), started)
 
@@ -1148,7 +1148,7 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.look()[-1], ("reply", self.URL))
 
     def test_the_read_made_before_the_lock_is_only_for_watched_prs(self):
-        self.save("8", pr="building", status="running")
+        self.save("8", pr="building", stands="working")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
         engine.tools.read_watched.assert_called_once_with([self.URL], [], [])
@@ -1171,7 +1171,7 @@ class Watching(unittest.TestCase):
         self.cfg["repos"]["quiet"] = {"watch": True}
         cli.watch_prs(self.engine, self.cfg, cli.Batch({"o/r": "no"}, Counter({"o/r": 1})))
         self.lost(had=["bo"])
-        with cli_patch("restack_all", side_effect=lambda engine: engine.tools.approvers(self.URL)), cli_patch("start_ready"), cli_patch("start_sweeps"), cli_patch("check_tickets"), cli_patch("advance_all"):
+        with cli_patch("restack_all", side_effect=lambda engine: engine.tools.approvers(self.URL)), cli_patch("start_ready"), cli_patch("start_sweeps"), cli_patch("check_work_items"), cli_patch("advance_all"):
             cli.tick(self.engine, self.cfg, [], [])
         # The batch, then health and conversation, then in the tick approvals, health and conversation: not restack's read.
         self.assertEqual(self.engine.store.read(cli.WATCH_CALLS), {"r": {"ticks": 2, "calls": 6, "fell_back": 1, "since": 1000.0}})
@@ -1180,13 +1180,13 @@ class Watching(unittest.TestCase):
         self.assertEqual([(e["repo"], e["key"], e["ticks"], e["calls"], e["fell_back"]) for e in self.engine.store.history() if e["type"] == "watch_read"], [("r", "watch", 3, 8, 1)])
         self.assertEqual(self.engine.store.read(cli.WATCH_CALLS)["r"], {"ticks": 0, "calls": 0, "fell_back": 0, "since": self.now})
 
-class WarmTickets(unittest.TestCase):
+class WarmWorkItems(unittest.TestCase):
     def test_a_merges_own_record_is_read_before_the_lock_only_until_its_logged(self):
-        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, status="done", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
+        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, stands="finished", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
         engine = mock.Mock(prod_due=lambda run: True)
         engine.store.all.return_value = runs
         engine.tools.warm.return_value = {"state": "MERGED", "baseRefName": "main"}
-        cli.warm_tickets(engine)
+        cli.warm_work_items(engine)
         self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("pr_state", "new"), ("timeline", "new"), ("pr_state", "logged")])
 
 class CheckOutcomes(unittest.TestCase):
@@ -1255,14 +1255,14 @@ class CheckOutcomes(unittest.TestCase):
 
     def test_a_failure_is_said_and_the_rest_carry_on(self):
         self.merged("8", 10)
-        self.source.closed.side_effect = [ToolError("no ticket"), True]
+        self.source.closed.side_effect = [ToolError("no work item"), True]
         self.tools.base_log.side_effect = ToolError("git fetch failed")
         self.look()
-        self.assertEqual(self.failures(), [f"reverts of {self.URL}: git fetch failed", f"ticket of {self.URL}: no ticket", "reverts of https://github.com/o/r/pull/10: git fetch failed"])
+        self.assertEqual(self.failures(), [f"reverts of {self.URL}: git fetch failed", f"work item of {self.URL}: no work item", "reverts of https://github.com/o/r/pull/10: git fetch failed"])
         self.assertEqual([key for _, key, _, _ in self.logged()], ["7", "8"])  # both fixes still found
         self.tools.base_log.assert_called_once()  # once for the repo, however many PRs
 
-    def test_a_ticket_is_reopened_only_after_it_was_seen_closed(self):
+    def test_a_work_item_is_reopened_only_after_it_was_seen_closed(self):
         self.source.closed.return_value = False
         self.look()
         self.assertEqual(self.logged("reopened"), [])
@@ -1278,16 +1278,16 @@ class CheckOutcomes(unittest.TestCase):
             self.look(later=False)
         return len(self.logged("reopened"))
 
-    def test_a_ticket_last_seen_closed_inside_the_window_counts_though_seen_open_after_it(self):
+    def test_a_work_item_last_seen_closed_inside_the_window_counts_though_seen_open_after_it(self):
         self.assertEqual(self.reopened_between(13.75, 14.1), 1)
 
-    def test_a_ticket_last_seen_closed_after_the_window_was_reopened_too_late(self):
+    def test_a_work_item_last_seen_closed_after_the_window_was_reopened_too_late(self):
         self.now = self.AT + 13 * 86400
         self.look(later=False)  # closed then too, but the later sighting is the one that counts
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
     def tick(self, consulting=False):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", *([] if consulting else ["consult_lead"]), "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
+        quiet = ("read_limits", "warm_work_items", "warm_watched", *([] if consulting else ["consult_lead"]), "check_chat", "poll", "advance_all", "ask_lead", "check_work_items", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
@@ -1310,7 +1310,7 @@ class CheckOutcomes(unittest.TestCase):
             calls.append("sync")
             free.append(cli.locked(self.root, lambda: None))
 
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        quiet = ("read_limits", "warm_work_items", "warm_watched", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_work_items", "restack_all", "watch_prs", "start_ready", "start_sweeps")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("poll", side_effect=lambda *a: calls.append("poll")), cli_patch("sync_checkouts", side_effect=synced), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
         self.assertEqual(calls, ["poll", "sync"])
@@ -1354,13 +1354,13 @@ class CheckOutcomes(unittest.TestCase):
         cli.look_again(self.engine, 0, first)
         self.assertEqual(self.engine.store.read("outcomes.json")["looked"], self.now)
 
-    def test_a_markdown_ticket_never_reads_as_reopened(self):
+    def test_a_markdown_work_item_never_reads_as_reopened(self):
         self.source = MarkdownSource(self.root)
         self.look()
         self.look()
         self.assertEqual(self.logged("reopened"), [])
 
-    def test_a_githubs_tickets_own_page_is_read_for_fixes_too(self):
+    def test_a_githubs_work_items_own_page_is_read_for_fixes_too(self):
         self.source = mock.Mock(spec=["closed", "timeline"])
         self.source.timeline.return_value, self.tools.timeline.return_value = self.tools.timeline.return_value, []
         self.look()
@@ -1376,7 +1376,7 @@ class CheckOutcomes(unittest.TestCase):
         self.tools.base_log.assert_not_called()
 
 class FailedStarts(unittest.TestCase):
-    """One ticket that can't start says why, and the tick goes on."""
+    """One work item that can't start says why, and the tick goes on."""
 
     NO_PROMPT = "no prompt called nope.md: put one in /p"
 
@@ -1413,13 +1413,13 @@ class FailedStarts(unittest.TestCase):
         return {"repos": {name: {} for name in self.ready}, "max_active": max_active}
 
     def fill(self, max_active=9):
-        """What one start_ready printed about ticket 1 of r, or about any that didn't start."""
+        """What one start_ready printed about work item 1 of r, or about any that didn't start."""
         self.started, out = [], io.StringIO()
-        with self.patched(), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(out):
+        with self.patched(), mock.patch("workshop.tick.work_item_pipeline"), contextlib.redirect_stdout(out):
             cli.start_ready(self.engine, self.cfg(max_active))
         return [line for line in out.getvalue().splitlines() if "didn't start" in line or line.startswith(("r: starting 1", "r: started 1"))]
 
-    def test_a_pipeline_error_skips_its_ticket_and_the_next_one_starts(self):
+    def test_a_pipeline_error_skips_its_work_item_and_the_next_one_starts(self):
         self.errors = {"r/1": PipelineError("a pipeline has name, steps")}
         printed = self.fill()
         self.assertEqual(self.started, ["r/2"])
@@ -1427,7 +1427,7 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(printed, ["r: starting 1", "r: 1 didn't start, ticket pipeline: a pipeline has name, steps"])
 
     def cells(self, cell):
-        """Ticket 1 of r, sized S, gets this cell, and ticket 2, sized M, the shipped one. begin and choose are the real ones."""
+        """Work item 1 of r, sized S, gets this cell, and work item 2, sized M, the shipped one. begin and choose are the real ones."""
         self.engine.store.sized = lambda _repo, key: {"1": "S", "2": "M"}[key]
         self.engine.store.rated = lambda _repo, _key: "low"
         self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
@@ -1439,13 +1439,13 @@ class FailedStarts(unittest.TestCase):
             cli.start_ready(self.engine, cfg)
         return [call.args[1] for call in self.engine.start.call_args_list]
 
-    def test_a_broken_cell_is_named_and_the_ticket_with_a_fine_one_starts(self):
+    def test_a_broken_cell_is_named_and_the_work_item_with_a_fine_one_starts(self):
         self.assertEqual(self.cells({"rounds": 0}), ["2"])
         self.assertEqual(self.skipped, {"r/1": "profiles.S-low: rounds is a whole number, 1 or more"})
 
     def test_a_cells_bad_step_setting_names_the_cell(self):
-        self.assertEqual(self.cells({"step": {"implement": {"foo": 1}}}), ["2"])
-        self.assertEqual(self.skipped, {"r/1": "profiles.S-low: ticket.implement: unknown keys ['foo']"})
+        self.assertEqual(self.cells({"step": {"build": {"foo": 1}}}), ["2"])
+        self.assertEqual(self.skipped, {"r/1": "profiles.S-low: ticket.build: unknown keys ['foo']"})
 
     def test_a_missing_prompt_under_a_cell_names_the_cell(self):
         missing = Park(self.NO_PROMPT)
@@ -1454,7 +1454,7 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.cells({}), ["1", "2"])
         self.assertEqual(self.skipped, {"r/1": f"profiles.S-low: {self.NO_PROMPT}"})
 
-    def test_a_missing_prompt_arrives_as_a_park_and_names_the_pipeline_too(self):
+    def test_a_missing_prompt_arrives_as_a_stop_and_names_the_pipeline_too(self):
         missing = Park(self.NO_PROMPT)
         missing.__cause__ = PipelineError(self.NO_PROMPT)
         self.errors = {"r/1": missing}
@@ -1463,7 +1463,7 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": f"ticket pipeline: {self.NO_PROMPT}"})
 
     def test_a_reason_that_names_the_pipeline_or_isnt_about_it_is_left_as_it_is(self):
-        named = ("/p/ticket.toml: bad", "no pipeline called ticket", "ticket: steps is a list of step names", "ticket.implement: unknown keys ['foo']", "profiles.S-low: rounds is a whole number")
+        named = ("/p/ticket.toml: bad", "no pipeline called ticket", "ticket: steps is a list of step names", "ticket.build: unknown keys ['foo']", "profiles.S-low: rounds is a whole number")
         for error in (*map(PipelineError, named), Park("Set git user.name first")):
             self.errors = {"r/1": error}
             self.fill()
@@ -1481,7 +1481,7 @@ class FailedStarts(unittest.TestCase):
         self.errors = {"r/1": Park("second")}
         self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, second"])
 
-    def test_a_tick_that_leaves_a_ticket_out_forgets_what_was_said_of_it(self):
+    def test_a_tick_that_leaves_a_work_item_out_forgets_what_was_said_of_it(self):
         self.errors = {"r/1": Park("first")}
         self.fill()
         self.ready = {"r": []}
@@ -1489,23 +1489,23 @@ class FailedStarts(unittest.TestCase):
         self.ready = {"r": ["1"]}
         self.assertEqual(len(self.fill()), 2)
 
-    def test_a_ticket_a_full_tick_never_reached_isnt_said_again(self):
+    def test_a_work_item_a_full_tick_never_reached_isnt_said_again(self):
         self.errors = {"r/2": Park("first")}
         self.assertIn("r: 2 didn't start, first", self.fill())
         self.fill(max_active=0)  # no room at all
         self.engine.store.exists.return_value = False
-        with mock.patch("workshop.tick.no_room", side_effect=[False, True]):  # ticket 1 takes the last slot
+        with mock.patch("workshop.tick.no_room", side_effect=[False, True]):  # work item 1 takes the last slot
             self.fill()
         self.assertEqual(self.started, ["r/1"])
-        self.assertEqual(self.fill(), ["r: starting 1"])  # nothing more about ticket 2
+        self.assertEqual(self.fill(), ["r: starting 1"])  # nothing more about work item 2
 
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}
         self.errors = {"r/1": Park("first")}
-        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
+        quiet = ("read_limits", "warm_work_items", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_work_items", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
         with (
             self.patched(),
-            mock.patch("workshop.tick.ticket_pipeline"),
+            mock.patch("workshop.tick.work_item_pipeline"),
             mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), queue_held=mock.Mock(return_value={}), **{name: mock.DEFAULT for name in quiet}),
             mock.patch("workshop.tick.start_sweeps") as sweeps,
             mock.patch("workshop.tick.poll") as polled,
@@ -1518,7 +1518,7 @@ class FailedStarts(unittest.TestCase):
         polled.assert_called_once()
 
 class SharedFiles(unittest.TestCase):
-    """A queued ticket waits while a started delivery in its repo plans to change one of its files."""
+    """A queued work item waits while a started delivery in its repo plans to change one of its files."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1554,11 +1554,11 @@ class SharedFiles(unittest.TestCase):
         source.ready.return_value, source.held.return_value, source.body.return_value = self.ready, [], ""
         source.labels.side_effect = lambda key: ["priority"] if key in self.labelled else []
         source.guard.side_effect = lambda key: self.guards.get(key, "")
-        with cli_patch_multiple(make_source=mock.Mock(return_value=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=skipped.update), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
+        with cli_patch_multiple(make_source=mock.Mock(return_value=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=skipped.update), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.work_item_pipeline"), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, {"repos": {"r": {"path": "/x", **table}}, "max_active": 9})
         return begun, skipped
 
-    def test_two_tickets_on_one_file_start_one_at_a_time(self):
+    def test_two_work_items_on_one_file_start_one_at_a_time(self):
         self.queued("1", "src/a.py")
         self.queued("2", "lib/", "src/a.py")
         begun, skipped = self.tick(overlap_waits_for="merge")
@@ -1566,14 +1566,14 @@ class SharedFiles(unittest.TestCase):
         self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
         self.assertEqual(self.tick(overlap_waits_for="merge"), ([], skipped))
 
-    def test_a_started_ticket_keeps_what_never_holds_left_out(self):
+    def test_a_started_work_item_keeps_what_never_holds_left_out(self):
         self.ready = ["1"]
         self.started("9", tasks=["src/a.py"])
         self.queued("1", "src/a.py")
         self.assertEqual(self.tick(never_holds=["a.py"])[0], ["1"])
         self.assertEqual(self.engine.save.call_args.args[0].left_out, [{"run": "9", "path": "src/a.py", "why": "listed"}])
 
-    def test_a_queued_priority_ticket_starts_past_a_run_that_shares_a_file(self):
+    def test_a_queued_priority_work_item_starts_past_a_run_that_shares_a_file(self):
         self.started("9", tasks=["src/a.py"])
         self.queued("1", "src/a.py")
         self.queued("2", "src/a.py")
@@ -1582,30 +1582,30 @@ class SharedFiles(unittest.TestCase):
         self.assertEqual(begun, ["2"])
         self.assertIn("r/1", skipped)
 
-    def test_a_ticket_held_by_two_runs_names_the_priority_one(self):
+    def test_a_work_item_held_by_two_runs_names_the_priority_one(self):
         self.ready, self.labelled = ["1"], {"8"}
         self.started("7", tasks=["src/a.py"])
         self.started("8", tasks=["src/a.py"])
         self.queued("1", "src/a.py")
         self.assertIn("Waits for 8, which has the `priority` label", self.tick()[1]["r/1"])
 
-    def test_tickets_that_share_no_path_start_together(self):
+    def test_work_items_that_share_no_path_start_together(self):
         self.ready = ["1", "2", "3"]
         self.queued("1", "src/a.py")
         self.queued("2", "src/b.py", "docs/")
         self.queued("3", "docs/x.md")
         self.assertEqual(self.tick(overlap_waits_for="merge"), (["1", "2"], {"r/3": "Waits for 2, which plans to change `docs/x.md` too, until its PR merges."}))
 
-    def test_with_merge_a_ticket_waits_until_the_pr_merges(self):
+    def test_with_merge_a_work_item_waits_until_the_pr_merges(self):
         self.ready = ["1"]
         self.queued("1", "src/a.py")
-        run = self.started("9", talk=["src/a.py"], pr="https://x/pull/9", status="done")
+        run = self.started("9", talk=["src/a.py"], pr="https://x/pull/9", stands="finished")
         self.assertEqual(self.tick(overlap_waits_for="merge")[0], [])
         run.landed, run.merged_by = "merged", "me"
         self.store.save(run)
         self.assertEqual(self.tick(overlap_waits_for="merge")[0], ["1"])
 
-    def test_with_pr_a_ticket_waits_until_the_pr_opens(self):
+    def test_with_pr_a_work_item_waits_until_the_pr_opens(self):
         self.ready = ["1"]
         self.queued("1", "src/a.py")
         for table in ({}, {"overlap_waits_for": "pr"}):
@@ -1618,10 +1618,10 @@ class SharedFiles(unittest.TestCase):
                 self.assertEqual(self.tick(**table)[0], ["1"])
                 self.store.path("r", "1").unlink()
 
-    def test_a_dropped_or_closed_run_holds_nothing_and_a_parked_one_holds(self):
+    def test_a_dropped_or_closed_run_holds_nothing_and_a_held_one_holds(self):
         self.ready = ["1"]
         self.queued("1", "src/a.py")
-        for fields, begun in (({"status": "parked"}, []), ({"status": "done", "landed": "dropped"}, ["1"]), ({"status": "done", "landed": "closed", "pr": "u"}, ["1"])):
+        for fields, begun in (({"state": "held", "held_as": "stop"}, []), ({"state": "finished", "landed": "dropped"}, ["1"]), ({"state": "finished", "landed": "closed", "pr": "u"}, ["1"])):
             for until in ("merge", "pr"):
                 with self.subTest(fields=fields, until=until):
                     self.started("9", talk=["src/a.py"], **fields)
@@ -1656,7 +1656,7 @@ class SharedFiles(unittest.TestCase):
         self.started("9", talk=["src/a.py"])
         self.assertEqual(self.tick()[0], [])
 
-    def test_a_ticket_never_waits_on_the_layers_below_it(self):
+    def test_a_work_item_never_waits_on_the_layers_below_it(self):
         self.ready = ["1", "2"]
         self.queued("1", "src/a.py")
         self.queued("2", "src/a.py")
@@ -1708,7 +1708,7 @@ class NameCheck(unittest.TestCase):
         """What the ticks printed, and whether each went on to tick, poll and warm."""
         self.engine.tools.unresolved_hosts = list(down)
         out = io.StringIO()
-        with cli_patch_multiple(**{name: mock.DEFAULT for name in ("read_limits", "warm_tickets", "warm_watched", "look_outcomes", "consult_lead", "check_chat", "tick", "poll")}) as made, contextlib.redirect_stdout(out):
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in ("read_limits", "warm_work_items", "warm_watched", "look_outcomes", "consult_lead", "check_chat", "tick", "poll")}) as made, contextlib.redirect_stdout(out):
             made["warm_watched"].return_value = {}
             for _ in range(times):
                 cli.timed_tick(self.engine, self.CFG, self.root)

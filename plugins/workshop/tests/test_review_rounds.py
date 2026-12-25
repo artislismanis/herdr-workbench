@@ -16,10 +16,10 @@ class LaterRound(Case):
         self.addCleanup(env.stop)
 
     def test_every_ai_review_round_keeps_high_effort_and_says_nothing_on_mutation_tests(self):
-        pipeline = validate(expand({"steps": ["implement", "ai-review"]}, "mine"))
+        pipeline = validate(expand({"steps": ["build", "ai-review"]}, "mine"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         for verdict in ("CHANGES_NEEDED", "PASS"):
-            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "build")
             self.assertEqual(self.tools.efforts[run.step_agent], "high")
             self.assertNotIn("mutation", self.tools.prompts[-1][1].lower())
             run = self.finish_agent(run, run.step_agent, "ai-review", f"VERDICT: {verdict}\n")

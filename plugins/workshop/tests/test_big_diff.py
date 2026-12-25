@@ -25,7 +25,7 @@ class Flag(Case):
 
     def again(self, run, size):
         self.tools.size = size
-        return self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, run.step_agent, "build")
 
     def logged(self, run):
         return [(e["lines"], e["target"]) for e in self.engine.store.events(run) if e["type"] == "size_flagged"]
@@ -35,12 +35,12 @@ class Flag(Case):
 
     def test_over_the_target_asks_once_then_flags_and_goes_on(self):
         run = self.built(501)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         for part in ("501 lines", "`## Departures`", "ask.md"):
             self.assertIn(part, self.tools.prompts[-1][1])
         sent = len(self.tools.prompts)
         run = self.again(run, 501)
-        self.assertEqual((run.current["id"], run.status), ("qa", "running"))
+        self.assertEqual((run.current["id"], run.stands), ("qa", "working"))
         self.assertNotIn("over the target", "".join(text for _, text in self.tools.prompts[sent:]))
         self.assertEqual(self.logged(run), [(501, 500)])
         self.assertIn(FLAG, self.shown(run))

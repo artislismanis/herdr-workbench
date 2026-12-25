@@ -44,7 +44,7 @@ class Lands(Case):
     def setUp(self):
         super().setUp()
         self.run_ = self.to_verify()
-        self.run_.pr, self.run_.cell, self.run_.status, self.run_.pushed, self.run_.opened = URL, "S-low", "done", "a1", False
+        self.run_.pr, self.run_.cell, self.run_.stands, self.run_.pushed, self.run_.opened = URL, "S-low", "finished", "a1", False
         self.engine.save(self.run_)
         self.tools.pr = {"isDraft": True, "reviewDecision": "", "baseRefName": "main"}
         self.tools.heads, self.tools.ci_head, self.tools.ci, self.tools.required = ["a1"], "a1", GREEN, ("ci",)
@@ -55,8 +55,8 @@ class Lands(Case):
         self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
         self.tools.merge = lambda url, admin, sha: self.merged.append((url, sha))
         self.tip, self.files, self.merged, self.labels = GREEN, ["a.py"], [], ["size-s", "risk-low"]
-        ticket = mock.Mock(**{"labels.side_effect": lambda key: list(self.labels)})
-        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(ticket, {})), cli_patch("repo_of", return_value=("repo", "9"))):
+        work_item = mock.Mock(**{"labels.side_effect": lambda key: list(self.labels)})
+        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(work_item, {})), cli_patch("repo_of", return_value=("repo", "9"))):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -77,7 +77,7 @@ class Lands(Case):
         self.engine.store.note("repo", "review-9", "independent_verdict", verdict=verdict, blocking=[], head=head)
 
     def kinds(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     @contextlib.contextmanager
     def offline_from_the_notice(self):
@@ -148,18 +148,18 @@ class Lands(Case):
 
     def test_a_run_that_is_not_finished_holds_it(self):
         for why, fields in (
-            ("at work", {"status": "running", "fixing": True}),
-            ("parked", {"status": "parked", "replying": True}),
-            ("waiting on you", {"status": "waiting", "replying": True}),
-            ("an unsent reply", {"status": "done", "replying": True}),
-            ("commits not pushed", {"status": "done", "fixing": True, "replied": True, "left_unpushed": 1}),
-            ("a review started again", {"status": "running", "independent": True, "offered": True, "read_head": "a1"}),
+            ("at work", {"state": "working", "fixing": True}),
+            ("stop", {"state": "held", "held_as": "stop", "replying": True}),
+            ("waiting on you", {"state": "held", "held_as": "wait", "replying": True}),
+            ("an unsent reply", {"state": "finished", "replying": True}),
+            ("commits not pushed", {"state": "finished", "fixing": True, "replied": True, "left_unpushed": 1}),
+            ("a review started again", {"state": "working", "independent": True, "offered": True, "read_head": "a1"}),
         ):
             with self.subTest(why), mock.patch.object(self.engine.store, "all", return_value=[self.run_, self.other("DE-7", **fields)]):
                 self.assertEqual((self.tick(), self.tools.notes), ([], []))
 
     def reply(self, replies="[]", **fields):
-        run = self.other("reply-9", **{"status": "done", "replying": True} | fields)
+        run = self.other("reply-9", **{"state": "finished", "replying": True} | fields)
         if replies is not None:
             (self.engine.store.files(run) / "replies.json").write_text(replies)
         return run
@@ -180,15 +180,15 @@ class Lands(Case):
             ("not a list", "{}", {}),
             ("a file nested too deep", "[" * 200_000, {}),
             ("drafts when it ended", "[]", {"left_drafts": True}),
-            ("an independent review's finding", "[]", {"review_findings": "- blocking: the token is logged"}),
+            ("a second AI review's finding", "[]", {"review_findings": "- blocking: the token is logged"}),
             ("commits not pushed", "[]", {"left_unpushed": 1}),
             ("a draft and commits not pushed", draft, {"left_unpushed": 1}),
             ("commits git couldn't count", "[]", {"left_unpushed": -1}),
             ("fixes kept back", "[]", {"push_waits": "The PR isn't a draft."}),
             ("a PR description", "[]", {}),
-            ("working", "[]", {"status": "running"}),
-            ("parked", "[]", {"status": "parked"}),
-            ("waiting", "[]", {"status": "waiting"}),
+            ("working", "[]", {"state": "working"}),
+            ("stop", "[]", {"state": "held", "held_as": "stop"}),
+            ("waiting", "[]", {"state": "held", "held_as": "wait"}),
         ):
             with self.subTest(why):
                 self.setUp()
@@ -251,14 +251,14 @@ class Lands(Case):
 
     def test_a_run_no_store_has_read_takes_no_file_from_the_folder_you_are_in(self):
         (self.root / "replies.json").write_text("[]")
-        run = Run(repo="r", key="reply-9", repo_path=str(self.root), base="main", pipeline={"steps": []}, status="done", replying=True)
+        run = Run(repo="r", key="reply-9", repo_path=str(self.root), base="main", pipeline={"steps": []}, stands="finished", replying=True)
         with contextlib.chdir(self.root):
             self.assertTrue(run.with_you)
 
     def test_the_hold_rules_hold_for_any_run(self):
         def before(run):
             """`with_you` as it was before reply runs could have nothing to send."""
-            if run.status != "done" or run.landed:
+            if run.stands != "finished" or run.landed:
                 return False
             if run.on_a_pr:
                 return not run.replied and not (run.posted and run.posted == run.reviewed)
@@ -269,7 +269,7 @@ class Lands(Case):
         for number in range(600):
             kind = pick(("replying", "reviewing", "fixing", "delivery"))
             fields = {
-                "status": pick(("done", "done", "done", "running", "parked", "waiting")), "reviewing": kind == "reviewing", "replying": kind == "replying", "fixing": kind == "fixing",
+                "stands": pick(("finished", "finished", "finished", "working", "stop", "wait")), "reviewing": kind == "reviewing", "replying": kind == "replying", "fixing": kind == "fixing",
                 "posted": pick(("", "", "a1", "a0")), "reviewed": pick(("", "a1")), "replied": pick((False, False, True)), "left_drafts": pick((False, False, False, True)),
                 "left_unpushed": pick((0, 0, 0, 1, -1)), "push_waits": pick(("", "", "", "The PR isn't a draft.")), "opened": pick(flag), "deployed": pick(("", "prod")),
             }
@@ -283,7 +283,7 @@ class Lands(Case):
             if body:
                 (files / "pr-body.md").write_text("New words")
             with self.subTest(number, drafts=drafts, body=body, **fields), mock.patch.object(self.engine.store, "all", return_value=[self.run_, run]):
-                unsent = kind == "replying" and run.status == "done" and not run.replied and not (run.posted and run.posted == run.reviewed)
+                unsent = kind == "replying" and run.stands == "finished" and not run.replied and not (run.posted and run.posted == run.reviewed)
                 left = bool(body or run.left_drafts or run.left_unpushed or run.push_waits or drafts != "[]")
                 if kind != "replying":
                     seen["another kind"] += 1
@@ -291,7 +291,7 @@ class Lands(Case):
                 else:
                     seen["left" if unsent and left else "nothing left" if unsent else "not waiting"] += 1
                     self.assertEqual(run.with_you, unsent and left)
-                if unsent and left or kind == "replying" and run.left_unpushed or run.status != "done":
+                if unsent and left or kind == "replying" and run.left_unpushed or run.stands != "finished":
                     seen["held"] += 1
                     self.assertEqual(hold(self.engine, self.cfg(), URL, "a1")[0], "held")
         self.assertEqual(sorted(seen), ["another kind", "held", "left", "not waiting", "nothing left"])
@@ -306,7 +306,7 @@ class Lands(Case):
         self.assertEqual(self.tick(), [(URL, "a1")])
 
     def test_a_reply_still_being_made_holds_the_checkout(self):
-        self.reply(status="running")
+        self.reply(stands="working")
         self.assertTrue(self.engine.writer_on(self.run_))
 
     def test_work_in_a_checkout_holds_only_for_a_reply_run_still_to_send(self):
@@ -338,7 +338,7 @@ class Lands(Case):
             self.assertEqual((self.tick(), self.status()), ([(URL, "a1")], []))
 
     def test_a_drafted_follow_up_that_names_it_holds_nothing(self):
-        draft = asks.Found("follow|1", "draft", "File a follow-up ticket: DE-1 leaves a gap?", ref="repo/DE-1")
+        draft = asks.Found("follow|1", "draft", "File a follow-up work item: DE-1 leaves a gap?", ref="repo/DE-1")
         with mock.patch("workshop.features.asks.listing", return_value=[draft]):
             self.assertEqual(self.tick(), [(URL, "a1")])
 
@@ -361,7 +361,7 @@ class Lands(Case):
             ("changes are requested", lambda: self.tools.pr.update(reviewDecision="CHANGES_REQUESTED")),
             ("a thread opens", thread),
             ("merge-after is set", lambda: self.change(merge_after="DE-0 ships")),
-            ("a run starts", lambda: self.other("DE-7", status="running", fixing=True)),
+            ("a run starts", lambda: self.other("DE-7", stands="working", fixing=True)),
             ("release steps appear", lambda: self.tools.pr.update(body="## Release steps\n\n- Refresh it.\n")),
         )
         for when in ("the wait after leaving draft", "the last read before the merge"):
@@ -511,17 +511,17 @@ class Lands(Case):
     def test_an_ai_review_on_the_head_counts_unless_passed_by_hand(self):
         self.labels = ["size-m", "risk-medium"]
         self.change(passed={"ai-review": ["tree", "a1"]})
-        self.engine.store.event(self.run_, "passed", step="ai-review", note="")
+        self.engine.store.event(self.run_, "overridden", step="ai-review", note="")
         self.assertEqual(self.tick(), [])
 
     def test_a_send_past_the_ai_review_leaves_the_merge_to_the_lead(self):
         for to, merges in (("ai-review", [(URL, "a1")]), ("open-pr", [])):
             with self.subTest(to=to):
                 self.setUp()
-                self.change(pr="", status="parked", step=self.run_.index_of("qa"), phase="")
+                self.change(pr="", stands="stop", step=self.run_.index_of("qa"), phase="")
                 with mock.patch.object(self.engine, "advance", lambda run: run):
                     self.run_ = self.engine.send_to(self.run_, to, "Go on")
-                self.change(pr=URL, status="done", pushed="a1", opened=False, step=len(self.run_.pipeline["steps"]))
+                self.change(pr=URL, stands="finished", pushed="a1", opened=False, step=len(self.run_.pipeline["steps"]))
                 self.assertEqual(self.tick(), merges)
 
     def test_an_ai_review_in_a_reply_or_fix_run_is_no_review_of_the_pr(self):
@@ -708,7 +708,7 @@ class Lands(Case):
         with self.assertRaises(KeyboardInterrupt):
             self.tick()
         self.engine.holds = {}
-        self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 the tick already tried this commit, so it is left to the Lead"]))
+        self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 the tick already tried this commit, so it is left to the Principal"]))
 
     def test_a_merge_made_by_another_during_the_wait_is_not_the_ticks(self):
         self.engine.wait = lambda seconds: self.tools.pr.update(state="MERGED")
@@ -793,11 +793,11 @@ class Lands(Case):
         self.change(key="3")
         for text, merged in (("see #3", []), ("repo/3 failed", []), ("see #30 and repo/30", [(URL, "a1")])):
             with self.subTest(text):
-                self.other("DE-7", pr="", status="parked", reason=text)
+                self.other("DE-7", pr="", stands="stop", reason=text)
                 self.assertEqual(self.tick(), merged)
 
     def listed(self, head):
-        listing = self.other("DE-5", status="waiting", independent=True, offered=True, read_head="a1")
+        listing = self.other("DE-5", stands="wait", independent=True, offered=True, read_head="a1")
         folder = self.engine.store.files(listing)
         (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
         (folder / MERGE_HEADS).write_text(json.dumps({URL: head} if head else {}), encoding="utf-8")
@@ -901,7 +901,7 @@ class Lands(Case):
                 self.tools.pr["isDraft"] = False
                 self.engine.store.write(LANDING, {URL: {"head": ""} | mark})
                 self.assertEqual(self.tick(), [])
-                self.assertEqual(self.status(), [f"unlanded repo/DE-1 {said}, so it is left to the Lead"])
+                self.assertEqual(self.status(), [f"unlanded repo/DE-1 {said}, so it is left to the Principal"])
 
     def test_a_merge_it_sent_is_recorded_for_a_run_already_landed(self):
         def merge_then_offline(url, admin, sha):

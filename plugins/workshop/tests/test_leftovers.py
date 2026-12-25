@@ -1,4 +1,4 @@
-"""The hourly look at what agents left behind: features/leftovers.md. Real git, with stand-ins for herdr, tickets and transcripts."""
+"""The hourly look at what agents left behind: features/leftovers.md. Real git, with stand-ins for herdr, work items and transcripts."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -65,7 +65,7 @@ class World(dropping.OnRealGit):
         tick.ask_lead(self.engine, self.cfg)
 
     def went(self, kind):
-        return [e["path"] for e in self.engine.store.history() if e["type"] == kind]
+        return [e["path"] for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def process_in(self, folder):
         folder.mkdir(exist_ok=True)
@@ -75,7 +75,7 @@ class World(dropping.OnRealGit):
         return held
 
 
-class ClosedTickets(World):
+class ClosedWorkItems(World):
     def run_7(self, **fields):
         return self.stopped(repo_path=str(self.repo), **fields)
 
@@ -83,8 +83,8 @@ class ClosedTickets(World):
         return self.engine.store.load("r", "7")
 
     def test_the_worktree_goes_and_the_branch_stays_even_where_wt_counts_it_as_merged(self):
-        merged = {"status": "done", "merged_by": "ann", "landed": "merged", "pr": PR}
-        for fields in ({}, {"status": "waiting"}, {"status": "done", "landed": "dropped"}, merged):
+        merged = {"stands": "finished", "merged_by": "ann", "landed": "merged", "pr": PR}
+        for fields in ({}, {"stands": "wait"}, {"stands": "finished", "landed": "dropped"}, merged):
             with self.subTest(fields):
                 self.tools.pr = {"state": "MERGED", "headRefOid": git(self.repo, "rev-parse", "main")}
                 if not self.work.exists():
@@ -92,7 +92,7 @@ class ClosedTickets(World):
                 self.run_7(**fields)
                 self.look()
                 run = self.left()
-                self.assertEqual((self.work.exists(), run.worktree, run.status, run.landed), (False, "", "done", fields.get("landed", "dropped")))
+                self.assertEqual((self.work.exists(), run.worktree, run.stands, run.landed), (False, "", "finished", fields.get("landed", "dropped")))
                 self.assertTrue(git(self.repo, "branch", "--list", "workshop/7"))
                 self.assertEqual(self.went("tidied")[-1], str(self.work))
 
@@ -113,25 +113,25 @@ class ClosedTickets(World):
     def start(self, base="main", **how):
         return self.engine.start("r", "7", self.repo, base, load("ticket"), self.source, restart=True, **how)
 
-    def test_the_log_and_the_ticket_say_a_stopped_run_ended_as_its_ticket_closed(self):
+    def test_the_log_and_the_work_item_say_a_stopped_run_ended_as_its_work_item_closed(self):
         self.ended()
-        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "dropped"], ["The ticket was closed."])
-        self.assertIn("Dropped. The ticket was closed.", self.source.reports[-1])
+        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "dropped"], ["The work item was closed."])
+        self.assertIn("Dropped. The work item was closed.", self.source.reports[-1])
 
     def test_a_retry_changes_nothing_and_names_the_start_that_then_works(self):
         head = self.commit("a")
         run = self.ended()
         before = self.engine.store.path("r", "7").read_text()
         for command in (self.engine.retry, self.engine.accept, self.engine.drop):
-            with self.subTest(command.__name__), self.assertRaisesRegex(KeyError, "its ticket was closed.*`workshop start r 7 --restart`"):
+            with self.subTest(command.__name__), self.assertRaisesRegex(KeyError, "its work item was closed.*`workshop start r 7 --restart`"):
                 command(run)
         self.assertEqual((self.engine.store.path("r", "7").read_text(), self.work.exists()), (before, False))
         run = self.start()
-        self.assertEqual((run.status, run.worktree, git(self.work, "rev-parse", "HEAD")), ("running", str(self.work), head))
+        self.assertEqual((run.stands, run.worktree, git(self.work, "rev-parse", "HEAD")), ("working", str(self.work), head))
 
     def test_status_names_the_branch_while_it_holds_commits_that_arent_merged(self):
         line = "kept     r/7 workshop/7: it has commits that aren't merged"
-        for fields in ({}, {"status": "done", "landed": "dropped"}):
+        for fields in ({}, {"state": "finished", "landed": "dropped"}):
             with self.subTest(fields):
                 self.source.is_closed = True
                 if not self.work.exists():
@@ -147,23 +147,23 @@ class ClosedTickets(World):
         self.assertNotIn("workshop/7", self.status())
         git(self.repo, "worktree", "add", "-q", str(self.work), "workshop/7")
         self.source.is_closed, self.tools.pr = True, {"state": "MERGED", "headRefOid": self.commit("a")}
-        self.ended(status="done", landed="merged", merged_by="ann", pr=PR)
+        self.ended(stands="finished", landed="merged", merged_by="ann", pr=PR)
         self.assertNotIn("workshop/7", self.status())
 
-    def test_a_ticket_opened_again_during_the_tick_keeps_its_run_and_its_worktree(self):
+    def test_a_work_item_opened_again_during_the_tick_keeps_its_run_and_its_worktree(self):
         run, asked = self.run_7(), iter([True, False])
         with mock.patch.object(self.source, "closed", side_effect=lambda key: next(asked)):
             self.look()
-        self.assertEqual((self.work.exists(), self.left().status, self.engine.kept_why(run)), (True, "parked", ""))
+        self.assertEqual((self.work.exists(), self.left().stands, self.engine.kept_why(run)), (True, "stop", ""))
 
     def test_a_run_stopped_after_its_merge_keeps_its_work_left_to_do(self):
-        """The merge closes the ticket, so a closed one says nothing there."""
+        """The merge closes the work item, so a closed one says nothing there."""
         self.tools.pr = {"state": "MERGED", "headRefOid": git(self.work, "rev-parse", "HEAD")}
-        for fields, why in (({"status": "waiting", "merged_by": "ann"}, ""), ({"status": "parked"}, "its PR has merged, and the run has still to land")):
+        for fields, why in (({"stands": "wait", "merged_by": "ann"}, ""), ({"stands": "stop"}, "its PR has merged, and the run has still to land")):
             with self.subTest(fields):
                 self.run_7(pr=PR, **fields)
                 self.look()
-                self.assertEqual((self.work.exists(), self.left().status, self.engine.kept_why(self.left())), (True, fields["status"], why))
+                self.assertEqual((self.work.exists(), self.left().stands, self.engine.kept_why(self.left())), (True, fields["stands"], why))
 
     def test_a_start_makes_a_branch_with_no_work_afresh_on_the_base(self):
         self.ended()
@@ -177,10 +177,10 @@ class ClosedTickets(World):
         git(self.repo, "checkout", "-q", "workshop/7")
         with self.assertRaisesRegex(Park, "checked out in"):
             self.start()
-        self.assertEqual((self.source.claimed, self.left().status), ([], "done"))
+        self.assertEqual((self.source.claimed, self.left().stands), ([], "finished"))
 
     def restart_off_5(self, own, *onto):
-        """A run stacked on 5 ends as its ticket closes. The ticket opens again, and the run starts on top of 6, or of what `onto` says."""
+        """A run stacked on 5 ends as its work item closes. The work item opens again, and the run starts on top of 6, or of what `onto` says."""
         self.commit("parent5")
         git(self.work, "push", "-q", "origin", "HEAD:workshop/5")
         five = git(self.work, "rev-parse", "HEAD")
@@ -201,7 +201,7 @@ class ClosedTickets(World):
     def test_a_start_on_the_base_never_takes_the_pr_it_sat_on_along(self):
         with self.assertRaisesRegex(Park, "commits of its own on workshop/5, so it can't move onto main, with no PR below it. Rename the branch"):
             self.restart_off_5(True, "main", "")
-        self.assertEqual((self.source.claimed, self.left().status), ([], "done"))
+        self.assertEqual((self.source.claimed, self.left().stands), ([], "finished"))
         git(self.repo, "branch", "-m", "workshop/7", "kept-7")
         self.start()
         self.assertEqual(git(self.work, "rev-parse", "HEAD"), git(self.repo, "rev-parse", "origin/main"))
@@ -214,7 +214,7 @@ class ClosedTickets(World):
         self.restart_off_5(own=False)
         self.assertEqual(git(self.work, "rev-parse", "HEAD"), git(self.repo, "rev-parse", "origin/workshop/6"))
 
-    def test_a_second_tick_inside_the_hour_reads_no_ticket(self):
+    def test_a_second_tick_inside_the_hour_reads_no_work_item(self):
         self.source.is_closed = False
         self.run_7()
         self.look()
@@ -279,7 +279,7 @@ class ClosedTickets(World):
         real = self.engine._post
         with mock.patch.object(self.engine, "_post", side_effect=lambda run, *said: real(run, *said) if run.key == "8" else (_ for _ in ()).throw(ToolError("no comment"))):
             self.look()
-        self.assertEqual((self.work.exists(), self.left().status, (self.root / "eight").exists()), (False, "parked", False))
+        self.assertEqual((self.work.exists(), self.left().stands, (self.root / "eight").exists()), (False, "stop", False))
         self.assertIn("leftovers: no comment", [e.get("reason") for e in self.engine.store.history() if e["type"] == "check_failed"])
         self.engine.drop(self.left())
         self.assertEqual((self.left().landed, self.left().worktree, bool(git(self.repo, "branch", "--list", "workshop/7"))), ("dropped", "", True))
@@ -314,7 +314,7 @@ class ClosedTickets(World):
         git(pad / "copy", "commit", "-q", "--allow-empty", "-m", "lone")
         held = self.process_in(pad / "copy")
         with mock.patch.object(self.tools, "scratchpads", return_value=[str(pad)]), mock.patch.object(self.tools, "scratchpads_in_use", return_value=set()), mock.patch.object(self.tools, "remove_scratchpad", side_effect=shutil.rmtree):
-            for fields in ({}, {"status": "done", "landed": "dropped"}):
+            for fields in ({}, {"state": "finished", "landed": "dropped"}):
                 with self.subTest(fields):
                     if not self.work.exists():
                         git(self.repo, "worktree", "add", "-q", str(self.work), "workshop/7")
@@ -345,10 +345,10 @@ class ClosedTickets(World):
         self.run_7()
         self.look()
         self.tools.at_work = set()
-        self.run_7(status="running")
+        self.run_7(stands="working")
         self.look()
         self.run_7()
-        self.stopped(key="8", repo_path=str(self.repo), status="running")
+        self.stopped(key="8", repo_path=str(self.repo), stands="working")
         self.look()
         (self.engine.store.root / "runs" / "r--8.json").unlink()
         with mock.patch.object(self.tools, "processes_in", side_effect=ToolError("no answer")):
@@ -383,7 +383,7 @@ class ClosedTickets(World):
 
 
 class TestCopies(World):
-    """The copies of a session `s1`, on ticket r/7 unless a test says otherwise."""
+    """The copies of a session `s1`, on work item r/7 unless a test says otherwise."""
 
     def copy(self, commit="main", folder=None, key="7"):
         with contextlib.chdir(folder or self.root):
@@ -434,7 +434,7 @@ class TestCopies(World):
         self.assertTrue(Path(out.getvalue().strip()).is_dir())
         self.assertIn(out.getvalue().strip(), err.getvalue())
 
-    def test_it_goes_with_a_merge_that_has_no_commit_once_agent_and_ticket_are_done(self):
+    def test_it_goes_with_a_merge_that_has_no_commit_once_agent_and_work_item_are_done(self):
         self.commit("a")
         copy = self.copy()
         git(copy, "merge", "-q", "--no-commit", "--no-ff", "workshop/7")
@@ -446,7 +446,7 @@ class TestCopies(World):
         self.source.is_closed = False
         self.assert_stays(copy, "r/7 is still open")
         self.assertIn(f"kept     {copy} r/7 is still open", self.status())
-        self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+        self.stopped(stands="finished", landed="merged", merged_by="ann", worktree="")
         mounts = self.root / "mountinfo"
         mounts.write_text(f"30 1 8:1 / / rw - ext4 /dev/a rw\n31 30 8:1 /x {copy}/my\\040data rw - ext4 /dev/a rw\n")
         with mock.patch.object(leftovers, "MOUNTS", mounts):
@@ -501,7 +501,7 @@ class TestCopies(World):
                         (copy / f"{mark}-{gone}").unlink()
                     else:
                         os.utime(copy / f"{mark}-{gone}", (1, 1))
-                    self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+                    self.stopped(stands="finished", landed="merged", merged_by="ann", worktree="")
                     self.assert_goes(copy)
 
     def test_edits_beside_a_merge_that_was_reset_keep_it(self):
@@ -520,7 +520,7 @@ class TestCopies(World):
         git(self.work, "commit", "-q", "-m", "sub")
         copy = self.copy("workshop/7")
         self.session(copy)
-        self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+        self.stopped(stands="finished", landed="merged", merged_by="ann", worktree="")
         return copy
 
     def test_a_file_in_a_submodule_folder_never_checked_out_keeps_it_beside_a_test_merge_too(self):
@@ -544,7 +544,7 @@ class TestCopies(World):
         self.assert_stays(copy, "it has a submodule repo of its own")
 
     def test_one_for_a_run_on_a_pr_goes_once_that_pr_is_closed(self):
-        self.stopped(key="rev-9", status="done", worktree="", pr=PR, independent=True)
+        self.stopped(key="rev-9", stands="finished", worktree="", pr=PR, independent=True)
         copy = self.copy(key="rev-9")
         self.session(copy)
         self.engine.source_for = launch.source_for(self.cfg)
@@ -582,7 +582,7 @@ class TestCopies(World):
         git(self.repo, "branch", "-D", "workshop/7")
         self.session(copy)
         self.assert_stays(copy, f"it has {head[:12]}, a commit found nowhere else")
-        self.stopped(status="done", landed="merged", merged_by="ann", worktree="", pr=PR)
+        self.stopped(stands="finished", landed="merged", merged_by="ann", worktree="", pr=PR)
         self.tools.pr = {"state": "MERGED", "headRefOid": head}
         self.assert_goes(copy)
 
@@ -639,7 +639,7 @@ class TestCopies(World):
         self.assertEqual((leftovers.kept(self.engine.store), copies[1].exists()), ({str(copies[0]): "no answer"}, False))
         self.assert_goes(copies[0])
 
-    def test_a_ticket_is_read_once_a_look_and_one_that_fails_is_said(self):
+    def test_a_work_item_is_read_once_a_look_and_one_that_fails_is_said(self):
         copies = [self.copy() for _ in range(2)]
         self.session(copies[0])
         with mock.patch.object(self.source, "closed", side_effect=ToolError("no answer")) as asked:

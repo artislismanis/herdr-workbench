@@ -19,8 +19,8 @@ class Facts:
     now: float = 0.0
     other_run: bool = False  # another live run is on the PR
     working: bool = False  # the delivery's agent is at work
-    rework: bool = False  # a plan from your self-review is waiting to be built
-    unfinished: bool = False  # tracked changes or unpushed commits in the checkout, such as your self-review's
+    rework: bool = False  # a plan from your review is waiting to be built
+    unfinished: bool = False  # tracked changes or unpushed commits in the checkout, such as your review's
     full: bool = False  # max_active is reached, or the throttle holds
     replying: bool = False  # a reply on the PR has drafts you haven't sent, or is still making them
     red_passed: bool = False  # the delivery's `ci` step passed this head with red checks, and no required one is red

@@ -30,7 +30,7 @@ RED = check("evals", "FAILURE", OTHER_RUN)
 
 class OptionalChecks(Case):
     writes_notes = True
-    at_ci, later = keeping.TicketCi.at_ci, keeping.TicketCi.later
+    at_ci, later = keeping.WorkItemCi.at_ci, keeping.WorkItemCi.later
 
     def setUp(self):
         super().setUp()
@@ -48,10 +48,10 @@ class OptionalChecks(Case):
         return self.engine._report(run, run.pipeline["steps"][run.index_of("ci")]).read_text(encoding="utf-8")
 
     def logged(self, kind, field="reason"):
-        return [e[field] for e in self.engine.store.history() if e["type"] == kind]
+        return [e[field] for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def assert_done(self, run, *named):
-        self.assertEqual((run.status, self.report(run).strip().splitlines()[-1]), ("done", "VERDICT: PASS"))
+        self.assertEqual((run.stands, self.report(run).strip().splitlines()[-1]), ("finished", "VERDICT: PASS"))
         handover = self.engine.handover(run)
         said = [line for line in handover.splitlines() if "doesn't require it" in line]
         self.assertEqual(said, [f"- Failed, though main doesn't require it{note}: {name} {link}" for name, link, note in named])
@@ -60,7 +60,7 @@ class OptionalChecks(Case):
             self.assertIn(line, self.source.reports[-1])
 
     def assert_sent_back(self, run):
-        self.assertEqual((run.current["id"], self.tools.reruns), ("implement", []))
+        self.assertEqual((run.current["id"], self.tools.reruns), ("build", []))
 
     def test_it_is_rerun_and_not_sent_back(self):
         run = self.seen(NEEDED, RED)
@@ -132,7 +132,7 @@ class OptionalChecks(Case):
             with self.subTest(needed=needed):
                 self.setUp()
                 run = self.seen(*needed, RED)
-                self.assertEqual((run.status, run.current["id"], self.tools.reruns), ("running", "ci", []))
+                self.assertEqual((run.stands, run.current["id"], self.tools.reruns), ("working", "ci", []))
                 run = self.seen(*needed, RED, run=run, seconds=61 * 60)
                 self.assertEqual((run.current["id"], self.tools.reruns), ("ci", []))
                 self.assertIn("CI hasn't finished after", self.logged("rule_retried")[-1])  # the stop, which a rule takes as it does today
@@ -152,7 +152,7 @@ class OptionalChecks(Case):
                 self.setUp()
                 read, self.tools.required_checks = self.tools.required_checks, mock.Mock(side_effect=failed)
                 run = self.seen(NEEDED, RED)
-                self.assertEqual((run.status, run.current["id"], self.tools.reruns), ("running", "ci", []))
+                self.assertEqual((run.stands, run.current["id"], self.tools.reruns), ("working", "ci", []))
                 self.tools.required_checks = read
                 self.engine.advance(run)
                 self.assertEqual(self.tools.reruns, [[OTHER_RUN]])
@@ -189,7 +189,7 @@ class OptionalChecks(Case):
         run = self.seen(NEEDED, RED, check("lint", "FAILURE"))
         run = self.seen(NEEDED, RED, going, run=run, seconds=61 * 60)
         said = f"- Failed, though main doesn't require it (not rerun: too old): evals {OTHER_RUN}"
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         self.assertIn(said, self.report(run))
         self.assertIn(said, self.engine.handover(run))
 
@@ -200,10 +200,10 @@ class OptionalChecks(Case):
     def test_at_the_time_limit_it_finishes_while_the_rerun_is_still_going(self):
         going = check("evals", "IN_PROGRESS", OTHER_RUN)
         run = self.seen(NEEDED, going, run=self.seen(NEEDED, RED))
-        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "ci"))
         run = self.seen(NEEDED, going, run=run, seconds=61 * 60)
         said = f"- Still rerunning after a failure, though main doesn't require it: evals {OTHER_RUN}"
-        self.assertEqual((run.status, self.report(run).strip().splitlines()[-1]), ("done", "VERDICT: PASS"))
+        self.assertEqual((run.stands, self.report(run).strip().splitlines()[-1]), ("finished", "VERDICT: PASS"))
         self.assertIn(said, self.report(run))
         self.assertIn(said, self.engine.handover(run))
 
@@ -227,22 +227,22 @@ class OptionalChecks(Case):
     def test_a_new_round_reruns_a_new_commit_and_drops_what_passed(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("ci", "copilot"), self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         run = self.seen(NEEDED, RED, run=self.seen(NEEDED, RED, run=run))
         self.assertEqual(run.current["id"], "copilot")
         self.assertIn("evals", self.engine.handover(run))
-        self.tools.copilot_reviewed, self.tools.copilot_threads = True, [keeping.TicketCopilot.THREAD]
+        self.tools.copilot_reviewed, self.tools.copilot_threads = True, [keeping.WorkItemCopilot.THREAD]
         run = self.engine.advance(run)
         (self.kept() / "copilot-replies.json").write_text('[{"thread": "T1", "reply": "Fixed."}]')
         self.tools.heads[0] = "b" * 40
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.current["id"], self.engine.handover(run).count("evals")), ("ci", 0))
         run = self.seen(NEEDED, RED, run=run)
         self.assertEqual(len(self.tools.reruns), 2)
         run = self.seen(NEEDED, check("evals"), run=run)
-        self.assertEqual((run.status, self.engine.handover(run).count("evals")), ("done", 0))
+        self.assertEqual((run.stands, self.engine.handover(run).count("evals")), ("finished", 0))
 
     def test_the_watch_holds_the_fix_while_the_required_checks_cant_be_read(self):
         run = self.seen(NEEDED, RED, run=self.seen(NEEDED, RED))

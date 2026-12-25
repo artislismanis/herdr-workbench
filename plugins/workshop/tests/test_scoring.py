@@ -53,10 +53,10 @@ class Scoring(Case):
     def delivered(self):
         """A run whose first handover is logged, with what a scorer reads."""
         run = self.start()
-        (self.kept() / "brief.md").write_text("# DE-1: Do the thing", encoding="utf-8")
-        (self.kept() / "implement.md").write_text("I built the thing.", encoding="utf-8")
-        self.engine.store.event(run, "step", step="implement", state="done")
-        self.engine.store.event(run, "spent", step="implement", **spent("claude-opus-5-5"))
+        (self.kept() / "work-item.md").write_text("# DE-1: Do the thing", encoding="utf-8")
+        (self.kept() / "build.md").write_text("I built the thing.", encoding="utf-8")
+        self.engine.store.event(run, "step", step="build", state="done")
+        self.engine.store.event(run, "spent", step="build", **spent("claude-opus-5-5"))
         self.engine.store.event(run, "finished", pr="https://pr", head="h1", fork="f1")
         return run
 
@@ -64,7 +64,7 @@ class Scoring(Case):
         scoring.score(self.engine, self.cfg, self.root)
 
     def logged(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def run_file(self):
         return self.engine.store.path("repo", "DE-1").read_bytes()
@@ -126,17 +126,17 @@ class Scoring(Case):
         self.assertEqual((moved_at(self.engine.store.history()), total(self.engine.store.events(run))), (age, budget))
         self.assertEqual(after["by_step"]["score"]["usd"], 0.05)
         events = self.engine.store.events(run)
-        self.assertEqual([r["step"] for r in figures(events)["rounds"]], ["implement"])
+        self.assertEqual([r["step"] for r in figures(events)["rounds"]], ["build"])
         shown = "\n".join("".join(span.text for span in line.spans) for line in drill(run, events, "t", "", "", 120))
         self.assertIn("$0.20", shown)
         self.assertNotIn("$0.25", shown)
         self.assertNotIn("scored", shown.split("Log")[-1])
         self.assertNotIn("scored", [e["type"] for e in self.engine.facts(run)["events"]])
-        split = stats(self.engine.store.history()).split("Cost split by step, finished tickets:\n")[1]
+        split = stats(self.engine.store.history()).split("Cost split by step, finished work items:\n")[1]
         steps = [line.split(":")[0].strip() for line in itertools.takewhile(lambda line: line.startswith("  "), split.splitlines())]
-        self.assertEqual(steps, ["implement"])
+        self.assertEqual(steps, ["build"])
 
-    def test_a_grade_alone_makes_no_ticket_one_to_measure(self):
+    def test_a_grade_alone_makes_no_work_item_one_to_measure(self):
         self.engine.store.note("repo", "DE-9", "finished", pr="p", head="h", fork="f")
         self.engine.store.note("repo", "DE-9", "spent", step="score", check=True, scorer="quality", **spent("claude-haiku-5-5"))
         self.assertEqual(stats_data(self.engine.store.history())["tickets_finished"], 0)
@@ -216,12 +216,12 @@ class Scoring(Case):
         (self.kept() / "tasks.md").write_text("The task list.", encoding="utf-8")
         self.engine.store.event(run, "step", step="tasks", state="done")
         (self.kept() / "ask.md").write_text("unrelated", encoding="utf-8")
-        self.scorer["target"], self.tools.replies = "implement", ["fair"]
+        self.scorer["target"], self.tools.replies = "build", ["fair"]
         self.score()
         (call,) = self.tools.asked
         self.assertIn("I built the thing.", call["prompt"])
         self.assertNotIn("The task list.", call["prompt"])
-        self.assertEqual([(e["target"], e["step_model"]) for e in self.logged("scored")], [("implement", "claude-opus-5-5")])
+        self.assertEqual([(e["target"], e["step_model"]) for e in self.logged("scored")], [("build", "claude-opus-5-5")])
 
     def test_a_step_the_run_didnt_have_is_no_error(self):
         self.delivered()
@@ -231,8 +231,8 @@ class Scoring(Case):
 
     def test_a_later_round_of_a_report_isnt_graded_in_place_of_the_handed_over_one(self):
         self.delivered()
-        report = self.kept() / "implement.md"
-        report.rename(self.kept() / "implement-1.md")
+        report = self.kept() / "build.md"
+        report.rename(self.kept() / "build-1.md")
         report.write_text("After your rework.", encoding="utf-8")
         os.utime(report, (time.time() + 3600,) * 2)
         self.tools.replies = ["good"]
@@ -242,7 +242,7 @@ class Scoring(Case):
 
     def test_a_report_a_later_send_back_set_aside_is_still_graded(self):
         self.delivered()
-        (self.kept() / "implement.md").rename(self.kept() / "stale-1.implement.md")
+        (self.kept() / "build.md").rename(self.kept() / "stale-1.build.md")
         self.tools.replies = ["good"]
         self.score()
         self.assertIn("I built the thing.", self.tools.asked[0]["prompt"])
@@ -294,7 +294,7 @@ class Scoring(Case):
     def test_a_tick_grades_after_its_locked_work(self):
         self.delivered()
         self.tools.replies = ["good"]
-        with mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), read_limits=mock.DEFAULT, warm_tickets=mock.DEFAULT, warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), consult_lead=mock.Mock(return_value=[]), check_chat=mock.DEFAULT, tick=mock.DEFAULT, poll=mock.DEFAULT, sync_checkouts=mock.DEFAULT):
+        with mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), read_limits=mock.DEFAULT, warm_work_items=mock.DEFAULT, warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), consult_lead=mock.Mock(return_value=[]), check_chat=mock.DEFAULT, tick=mock.DEFAULT, poll=mock.DEFAULT, sync_checkouts=mock.DEFAULT):
             timed_tick(self.engine, self.cfg, self.root)
         self.assertEqual(len(self.logged("scored")), 1)
 

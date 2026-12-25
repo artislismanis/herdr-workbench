@@ -1,4 +1,4 @@
-"""Each step and the Lead tab are told to save text with Write and Edit, by the full path: features/denied.md."""
+"""Each step and the Principal are told to save text with Write and Edit, by the full path: features/denied.md."""
 
 import isolation  # noqa: F401
 import re
@@ -57,9 +57,9 @@ class Told(Case):
     def test_a_step_of_your_own_has_the_rule(self):
         self.assert_said(own_step(self), STEP, "own step")
 
-    def test_the_lead_brief_has_the_rule_with_and_without_tickets(self):
-        for tickets in ("", "[ai]"):
-            self.assert_said(lead_brief(tickets), BOTH, f"tickets={tickets!r}")
+    def test_the_lead_brief_has_the_rule_with_and_without_work_items(self):
+        for work_items in ("", "[ai]"):
+            self.assert_said(lead_brief(work_items), BOTH, f"tickets={work_items!r}")
 
 
 class NoPromptAsksForBash(unittest.TestCase):

@@ -29,7 +29,7 @@ class Picks(dropping.Case):
         (files / "replies.json").write_text("[]", encoding="utf-8")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "approve"), run.reason)
         return run
 
     def rows(self, run):
@@ -37,7 +37,7 @@ class Picks(dropping.Case):
         return {label.split(".")[0]: (command, said) for label, command, said in card.options}
 
     def assert_built(self, run):
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"), run.reason)
 
     def test_a_pick_of_the_recommended_option_is_a_yes(self):
         run = self.waits()
@@ -96,7 +96,7 @@ class Picks(dropping.Case):
 
     def test_the_tasks_gate_keeps_what_its_rows_send(self):
         pipeline = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "tasks", "then": {"REJECTED": {"goto": "tasks", "max": 2}}}]}
-        run = self.stopped("8", status="waiting", step=1, reason="Accept the plan?")
+        run = self.stopped("8", stands="wait", step=1, reason="Accept the plan?")
         run.pipeline = pipeline
         (self.engine.store.files(run) / "tasks.md").write_text(REPORT.format(fixes="Fixes: 1"), encoding="utf-8")
         self.assertEqual(self.rows(run)["Build it"][0], "send-to tasks")

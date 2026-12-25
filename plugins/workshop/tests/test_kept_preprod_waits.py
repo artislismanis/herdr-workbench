@@ -22,7 +22,7 @@ class KeptInPreprod(unittest.TestCase):
         engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: now[0])
         tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "dev", "body": "", "mergeCommit": {"oid": "abc"}}
         tools.work.mkdir(exist_ok=True)
-        run = Run(repo="r", key="7", repo_path=str(root), base="dev", pipeline=to_draft(), status="done", step=5, pr=PR, opened=True, worktree=str(tools.work), branch="workshop/7")
+        run = Run(repo="r", key="7", repo_path=str(root), base="dev", pipeline=to_draft(), stands="finished", step=5, pr=PR, opened=True, worktree=str(tools.work), branch="workshop/7")
         engine.store.save(run)
         with mock.patch.object(tools, "unseen_work", return_value="mine"):
             engine.land(run)

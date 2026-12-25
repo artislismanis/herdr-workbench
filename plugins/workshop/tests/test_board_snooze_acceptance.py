@@ -23,8 +23,8 @@ class Asks(World):
         self.asks()
 
     def asks(self):
-        self.add("101", status="parked", reason="The tests fail.")
-        self.add("102", status="waiting", reason="Pick one.")
+        self.add("101", stands="stop", reason="The tests fail.")
+        self.add("102", stands="wait", reason="Pick one.")
         self.pr(200)
 
     def shown(self, ref, tab):
@@ -43,7 +43,7 @@ class SnoozeChoices(World):
 
     def snoozed_until(self, start, choice, still, back):
         self.now = start.timestamp()
-        self.add("101", status="parked", reason="The tests fail.")
+        self.add("101", stands="stop", reason="The tests fail.")
         self.snooze(self.board(), DELIVERY, ("r", "101"), choice)
         for moment in still:
             self.now = moment.timestamp()
@@ -82,7 +82,7 @@ class SnoozedLeaves(Asks):
         self.assertIn("r/102", self.reminded())
         self.assertFalse(self.reminded() & {"r/101", url(200)}, "a snoozed ask in a reminder")
         self.assertTrue(self.sidebar("101").startswith("snoozed"), self.sidebar("101"))
-        self.assertTrue(self.sidebar("102").startswith("decide"), self.sidebar("102"))
+        self.assertTrue(self.sidebar("102").startswith("held"), self.sidebar("102"))
 
 
 class SnoozeWakes(Asks):
@@ -96,7 +96,7 @@ class SnoozeWakes(Asks):
         self.assertTrue(self.shown(("r", "102"), DELIVERY))
 
     def test_a_run_wakes_on_a_new_status_step_or_reason(self):
-        for n, change in enumerate(({"reason": "Pick another."}, {"step": 1}, {"status": "parked"})):
+        for n, change in enumerate(({"reason": "Pick another."}, {"step": 1}, {"state": "held", "held_as": "stop"})):
             with self.subTest(change):
                 self.snooze(self.board(), DELIVERY, ("r", "102"), CHANGES)
                 self.assertFalse(self.shown(("r", "102"), DELIVERY))
@@ -162,10 +162,10 @@ class Counts(World):
     """Line 15: needs-you and the max_waiting count leave out settled runs, and both keep a snoozed ask."""
 
     def test_settled_runs_are_left_out(self):
-        self.add("101", status="parked", reason="The tests fail.")
-        self.add("reply-723", status="waiting", pr=url(723), replying=True, reason="Check the replies.")
+        self.add("101", stands="stop", reason="The tests fail.")
+        self.add("reply-723", stands="wait", pr=url(723), replying=True, reason="Check the replies.")
         self.pr(723, move="done", mine=True, state="merged")
-        self.add("727", status="waiting", pr=url(727), opened=True, reason="Pick one.")
+        self.add("727", stands="wait", pr=url(727), opened=True, reason="Pick one.")
         self.pr(727, move="done", mine=True, state="merged")
         self.look()
         self.assertEqual(self.needs_you_json(), [("r", "101")])
@@ -175,8 +175,8 @@ class Counts(World):
         self.assertNotEqual(self.status_json()["held"], "")
 
     def test_a_snoozed_ask_still_counts(self):
-        self.add("101", status="parked", reason="The tests fail.")
-        self.add("102", status="waiting", reason="Pick one.")
+        self.add("101", stands="stop", reason="The tests fail.")
+        self.add("102", stands="wait", reason="Pick one.")
         self.snooze(self.board(), DELIVERY, ("r", "101"), AN_HOUR)
         self.assertIn(("r", "101"), self.needs_you_json())
         self.configure(max_waiting=2)

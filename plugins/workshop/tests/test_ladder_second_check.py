@@ -22,10 +22,10 @@ class KeptAgentAtWork(test_ladder.Ladder):
         run = self.engine.advance(run)
         self.now += PROMPT_MINUTES * 60 + 1
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         old, prompted = run.pane, len(self.tools.prompts)
         run = self.engine.retry(run, "Try the other file")
-        self.assertEqual((run.status, len(self.tools.prompts)), ("running", prompted + 1))
+        self.assertEqual((run.stands, len(self.tools.prompts)), ("working", prompted + 1))
         self.assertIn(old, self.tools.closed)
         self.assertEqual((self.on(run), [up[4] for up in self.ups(run)]), (("sonnet", "high"), ["retry"]))
 
@@ -35,12 +35,12 @@ class SentBackBySecondCheck(test_second_check.Checks):
         """The delivery finishes at `head`, its second check reports, and the tick acts on it."""
         run = self.run_()
         self.engine.store.event(run, "finished", pr=run.pr, pipeline="ticket")
-        run.status, run.pushed, self.tools.heads = "done", head, [head]
+        run.stands, run.pushed, self.tools.heads = "finished", head, [head]
         run.step, run.phase = len(run.pipeline["steps"]) - 1, ""
         self.github(head)
         self.engine.save(run)
         self.tick()
-        (check,) = [c for c in self.checks() if c.status == "running"]
+        (check,) = [c for c in self.checks() if c.stands == "working"]
         (self.engine.store.files(check) / "check.md").write_text(report, encoding="utf-8")
         self.tools.statuses[check.step_agent] = "idle"
         self.engine.advance(check)
@@ -51,7 +51,7 @@ class SentBackBySecondCheck(test_second_check.Checks):
         return ladder.figures(self.engine.store.history())
 
     def test_its_rung_is_fixed_only_once_it_says_safe(self):
-        self.delivery(ladder=["xhigh", "fable"], rungs={"implement": {}})
+        self.delivery(ladder=["xhigh", "fable"], rungs={"build": {}})
         self.judged("one", test_second_check.NOT_SAFE)
         self.judged("two", test_second_check.NOT_SAFE)
         self.assertEqual(self.figures(), {"1": {"taken": 1, "fixed": 0, "open": 0}, "2": {"taken": 1, "fixed": 0, "open": 1}})

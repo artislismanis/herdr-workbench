@@ -13,10 +13,10 @@ class PassedSet(Hidden):
         self.write_tests(ENTRIES)
         for _ in range(2):  # a report that quotes a test is sent back once, then stops the run
             run = self.finish_agent(run, run.step_agent, "acceptance-tests", f"{CODE}\nVERDICT: READY\n")
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.stands, "stop", run.reason)
         run = self.build(self.engine.accept(run))
         self.assertEqual(run.phase, "proof-hidden-0", run.reason)
-        run.status, run.reason = "parked", "The proof stopped."
+        run.stands, run.reason = "stop", "The proof stopped."
         self.engine.save(run)
         self.engine.retry(run, "The design changed.", to="acceptance-tests")
         self.assertTrue((self.kept() / "hidden-tests" / "earlier" / "1" / "manifest.json").exists())

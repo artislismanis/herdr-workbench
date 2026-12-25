@@ -21,14 +21,14 @@ HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parents[1]
 sys.path[:0] = [str(PLUGIN), str(PLUGIN / "tests")]
 
-from fakes import FakeSource, FakeThrottle, FakeTickets, FakeTools  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeWorkItems, FakeTools  # noqa: E402
 from workshop import __main__ as cli, adr, launch, reconcile, workstreams  # noqa: E402
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import decisions  # noqa: E402
-from workshop.sources import PrepareSource, Ticket, noted  # noqa: E402
+from workshop.sources import PrepareSource, WorkItem, noted  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
-from workshop.tick import ask_lead, check_tickets  # noqa: E402
+from workshop.tick import ask_lead, check_work_items  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 SHIM = HERE / "bin"
@@ -45,9 +45,9 @@ class ReplayTools(FakeTools):
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.heads = [HEAD]
-        self.scripts: dict[str, dict[str, list[Any]]] = {}  # by ticket key, then step
+        self.scripts: dict[str, dict[str, list[Any]]] = {}  # by work item key, then step
         self.doing: dict[str, tuple[Path, str]] = {}  # by agent: the run folder and step of its last step prompt
-        self.said: dict[str, list[str]] = {}  # by ticket key
+        self.said: dict[str, list[str]] = {}  # by work item key
         self.exits: list[int] = []  # what each of the repo's commands ends with, in turn
 
     def prompt(self, name: str, text: str) -> None:
@@ -89,7 +89,7 @@ for _name in REAL:
 
 
 class Board(FakeSource):
-    """The tickets of a workstream, as one tracker holds them: each a body, which a note is added to as a real source adds it."""
+    """The work items of a workstream, as one tracker holds them: each a body, which a note is added to as a real source adds it."""
 
     def __init__(self, bodies: dict[str, str]) -> None:
         super().__init__()
@@ -101,8 +101,8 @@ class Board(FakeSource):
     def body(self, key: str) -> str:
         return self.bodies[key]
 
-    def get(self, key: str) -> Ticket:
-        return Ticket(key, "Title", self.bodies[key])
+    def get(self, key: str) -> WorkItem:
+        return WorkItem(key, "Title", self.bodies[key])
 
     def note(self, key: str, origin: str, text: str) -> None:
         self.bodies[key] = noted(self.bodies[key], origin, text)
@@ -160,7 +160,7 @@ class Case:
         self.root, self.now = root, 1000.0
         self.tools = ReplayTools(root)
         self.sources: dict[str, Any] = {}
-        self.tickets: dict[str, FakeTickets] = {}  # by key: one a talk was held about, which its delivery reads too
+        self.work_items: dict[str, FakeWorkItems] = {}  # by key: one a talk was held about, which its delivery reads too
         self.adrs = False  # the repo's `decisions` key
         self.engine = Engine(self.tools, Store(root / "state"), lambda run: self.sources[run.key], FakeThrottle(), clock=lambda: self.now, keeps_adrs=lambda run: self.adrs)
         (root / "checkout").mkdir()
@@ -172,7 +172,7 @@ class Case:
         """Advances until the run stops, or its agent is still working. The clock jumps past CI's settle time between tries."""
         for _ in range(SETTLE_TRIES):
             run = self.engine.advance(run)
-            if run.status != "running":
+            if run.stands != "working":
                 return
             if run.phase == "prompted" and run.current["kind"] == "agent" and self.tools.agent_status(run.step_agent or run.agent) == "working":
                 return
@@ -181,7 +181,7 @@ class Case:
 
     def start(self, action: dict[str, Any]) -> None:
         key, url = action["start"], action.get("fix", "")
-        self.sources[key] = self.tickets.get(key) or FakeSource()
+        self.sources[key] = self.work_items.get(key) or FakeSource()
         self.tools.scripts[key] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
         self.tools.exits = list(action.get("exits", []))
         pipeline = load("fix-ci" if url else action.get("pipeline", "ticket"))
@@ -190,7 +190,7 @@ class Case:
         self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url), commands=action.get("commands")))
 
     def seed(self, seed: dict[str, Any]) -> None:
-        """A workstream whose first part has merged, or whose lower layer has new work, as the engine would have left it: the record, a run for each ticket and the merged or restacked event. The pass has been running since long ago."""
+        """A workstream whose first part has merged, or whose lower layer has new work, as the engine would have left it: the record, a run for each work item and the merged or restacked event. The pass has been running since long ago."""
         self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['tickets'][0][0]}"
         workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["tickets"]], seed["design"])
         reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
@@ -219,10 +219,10 @@ class Case:
                 reconcile.decide(self.engine, cfg, *action["answer"].split())
 
     def prepare(self, action: dict[str, Any]) -> None:
-        """The design talk about a ticket, up to your yes."""
+        """The design talk about a work item, up to your yes."""
         key, prep = action["prepare"], f"prep-{action['prepare']}"
-        ticket = self.tickets[key] = FakeTickets()
-        self.sources[prep] = PrepareSource(ticket, {})
+        work_item = self.work_items[key] = FakeWorkItems()
+        self.sources[prep] = PrepareSource(work_item, {})
         self.tools.scripts[prep] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
         pipeline = load("prepare")
         at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == "interview-work-item-design")
@@ -243,7 +243,7 @@ class Case:
         elif "reconcile" in action:
             self.reconcile(action["reconcile"])
         elif "tick" in action:
-            check_tickets(self.engine)
+            check_work_items(self.engine)
         elif "merge_listed" in action:
             self.engine.person = True  # the case is a go you gave
             cli.merge_listed(self.engine, {"repos": {REPO: {"path": str(self.root / "checkout")}}}, self.load(action["merge_listed"]))
@@ -255,7 +255,7 @@ class Case:
 
     def seen(self, key: str, what: str) -> Any:
         run, source = self.load(key), self.sources[key]
-        if what in ("status", "landed"):
+        if what in ("stands", "landed"):
             return getattr(run, what)
         if what == "step":
             return run.current["id"] if run.current else None
@@ -272,7 +272,7 @@ class Case:
         if what == "prompted":
             return self.tools.said.get(key, [])
         if what == "ticket":
-            return [self.tickets[key.removeprefix("prep-")].text]
+            return [self.work_items[key.removeprefix("prep-")].text]
         if what == "committed":
             return self.tools.commits
         raise AssertionError(f"unknown expectation: {what}")
@@ -331,7 +331,7 @@ class Case:
 
 
 def run_case(folder: Path) -> list[str]:
-    """Why the case fails, empty when it passes. The engine parks a run on an error rather than raising, so the shim's log and the guard's list are read too."""
+    """Why the case fails, empty when it passes. The engine stops a run on an error rather than raising, so the shim's log and the guard's list are read too."""
     spec = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     refused: list[str] = []
     wrong: list[str] = []

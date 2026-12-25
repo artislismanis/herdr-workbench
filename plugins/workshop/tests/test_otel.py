@@ -156,10 +156,10 @@ class Fields(Telemetry):
         cases = {
             "spent": ({"step": "qa", "turns": 1, "model": "m", "tokens_in": 1, "tokens_out": 1, "minutes": 1.5, "usd": None, "round": 2, "session_id": "s"}, {"step", "turns", "model", "tokens_in", "tokens_out", "minutes", "round", "session_id"}),
             "finding": ({"step": "ai-review", "id": "F1", "kind": "note", "outcome": "fixed", "round": 1, "model": "m", "reason": "secret"}, {"step", "id", "kind", "outcome", "step_round", "model"}),
-            "follow_up_filed": ({"ticket": "8"}, {"other_ticket"}),
-            "parked": ({"reason": "secret", "yours": False}, {"yours"}),
+            "follow_up_filed": ({"work_item": "8"}, {"other_ticket"}),
+            "stop": ({"reason": "secret", "yours": False}, {"held_as", "yours"}),
             "rejected": ({"note": "secret"}, set()),
-            "created": ({"ticket": "8", "title": "secret"}, {"other_ticket"}),
+            "created": ({"work_item": "8", "title": "secret"}, {"other_ticket"}),
             "committed": ({"rules": ["secret"], "held": ["secret"], "secrets": ["secret"], "checks": ["secret"]}, set()),
             "worktree": ({"path": "secret"}, set()),
             "output_unhidden": ({"why": "secret"}, set()),

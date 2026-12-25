@@ -17,13 +17,13 @@ from fakes import Case  # noqa: E402
 
 class RequiredRedLater(Case):
     writes_notes = True
-    at_ci, later = keeping.TicketCi.at_ci, keeping.TicketCi.later
+    at_ci, later = keeping.WorkItemCi.at_ci, keeping.WorkItemCi.later
     start, seen = optional.OptionalChecks.start, optional.OptionalChecks.seen
 
     def test_the_watch_starts_a_fix_for_it(self):
         self.tools.required = ["test"]
         run = self.seen(optional.NEEDED, optional.RED, run=self.seen(optional.NEEDED, optional.RED))
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         # The same commit, such as a job that only runs once the PR is ready.
         self.tools.ci = [optional.check("test", "FAILURE"), optional.RED]
         self.tools.statuses[run.agent] = "idle"

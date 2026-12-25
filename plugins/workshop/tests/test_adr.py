@@ -6,11 +6,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fakes import FakeSource, FakeThrottle, FakeTickets, FakeTools  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeWorkItems, FakeTools  # noqa: E402
 from workshop import adr  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.sources import PrepareSource, Ticket, prepared, shortened, wiki  # noqa: E402
+from workshop.sources import PrepareSource, WorkItem, prepared, shortened, wiki  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 TERM = "- **Widget**: a thing on the list."
@@ -134,8 +134,8 @@ class Index(unittest.TestCase):
 class InTheEngine(unittest.TestCase):
     def engine(self, on=True):
         self.root = Path(tempfile.mkdtemp())
-        self.tools, self.ticket = FakeTools(self.root), FakeTickets()
-        self.source = PrepareSource(self.ticket, {})
+        self.tools, self.work_item = FakeTools(self.root), FakeWorkItems()
+        self.source = PrepareSource(self.work_item, {})
         return Engine(self.tools, Store(self.root / "state"), lambda run: self.source if run.preparing else FakeSource(), FakeThrottle(), keeps_adrs=lambda run: on)
 
     def talk(self, engine, name, at):
@@ -170,21 +170,21 @@ class InTheEngine(unittest.TestCase):
         self.talk(self.engine(), "prepare", 0)
         self.assertNotIn("GLOSSARY", self.tools.prompts[-1][1])
 
-    def test_the_agreed_text_reaches_the_ticket_and_is_kept_for_the_delivery(self):
+    def test_the_agreed_text_reaches_the_work_item_and_is_kept_for_the_delivery(self):
         engine = self.engine()
         self.agree(engine, self.talk(engine, "prepare", 1), report())
         for text in (TERM, ADR.strip(), "<details>"):
-            self.assertIn(text, self.ticket.text)
+            self.assertIn(text, self.work_item.text)
         self.assertEqual(engine.store.read(adr.AGREED)["r/7"]["adrs"], {"one-widget-file": ADR})
 
     def test_a_bad_block_stops_before_anything_is_written_and_a_retry_takes_the_fix(self):
         engine = self.engine()
         run = self.agree(engine, self.talk(engine, "prepare", 1), report(body="# T\n"))
-        self.assertEqual((run.status, self.ticket.text, self.ticket.reports), ("parked", "Body", []))
+        self.assertEqual((run.stands, self.work_item.text, self.work_item.reports), ("stop", "Body", []))
         self.assertIn("one-widget-file", run.reason)
         (engine.store.files(run) / "design.md").write_text(report())
         engine.resume(run)
-        self.assertIn(TERM, self.ticket.text)
+        self.assertIn(TERM, self.work_item.text)
 
     def test_a_later_talk_that_proposes_nothing_drops_the_earlier_record(self):
         engine = self.engine()
@@ -195,13 +195,13 @@ class InTheEngine(unittest.TestCase):
     def test_with_it_off_a_report_with_blocks_is_left_alone(self):
         engine = self.engine(False)
         self.agree(engine, self.talk(engine, "prepare", 1), report(body="# T\n"))
-        self.assertIn("```adr", self.ticket.text)
+        self.assertIn("```adr", self.work_item.text)
         self.assertEqual(engine.store.read(adr.AGREED), {})
 
     def test_the_delivery_commits_the_agreed_files_before_the_builder_starts(self):
         engine = self.engine()
         engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
-        run = self.build(engine, "implement")
+        run = self.build(engine, "build")
         self.assertEqual((self.root / "wt" / "docs/adr/0001-one-widget-file.md").read_text(), ADR)
         self.assertIn(TERM, (self.root / "wt" / adr.GLOSSARY).read_text())
         self.assertEqual(self.tools.commits, ["Record the glossary terms and ADRs agreed for 7"])
@@ -211,35 +211,35 @@ class InTheEngine(unittest.TestCase):
     def test_it_writes_once_so_a_later_round_keeps_what_review_changed(self):
         engine = self.engine()
         engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
-        run = self.build(engine, "implement")
+        run = self.build(engine, "build")
         changed = self.root / "wt" / "docs/adr/0001-one-widget-file.md"
         changed.write_text("# Reworded\n")
         run.phase = ""
         engine.advance(run)
         self.assertEqual((changed.read_text(), len(self.tools.commits)), ("# Reworded\n", 1))
 
-    def test_a_part_ticket_or_an_opted_out_repo_writes_nothing(self):
+    def test_a_part_work_item_or_an_opted_out_repo_writes_nothing(self):
         for on, key in ((True, "8"), (False, "7")):
             with self.subTest(on=on, key=key):
                 engine = self.engine(on)
                 engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
-                self.build(engine, "implement", key)
+                self.build(engine, "build", key)
                 self.assertEqual((self.tools.commits, (self.root / "wt" / "docs").exists()), ([], False))
 
     def test_a_secret_in_the_agreed_text_stops_the_run(self):
         engine = self.engine()
         engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
         self.tools.held = [f"{adr.GLOSSARY}:3"]
-        self.assertIn("hold a secret", self.build(engine, "implement").reason)
+        self.assertIn("hold a secret", self.build(engine, "build").reason)
 
     def delivering(self, body, design_file=""):
-        """A build of a ticket that reads this way, on a machine with no saved record."""
+        """A build of a work item that reads this way, on a machine with no saved record."""
         engine = self.engine()
         source = FakeSource()
-        source.get = lambda key: Ticket(key, "Title", body, design_file=design_file)
+        source.get = lambda key: WorkItem(key, "Title", body, design_file=design_file)
         engine.source_for = lambda run: source
         pipeline = load("ticket")
-        pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] == "implement"]}
+        pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] == "build"]}
         return engine, engine.start("r", "7", self.root, "main", pipeline, source)
 
     def test_agreed_text_with_no_saved_copy_stops_once_and_a_retry_has_the_builder_write_it(self):
@@ -252,11 +252,11 @@ class InTheEngine(unittest.TestCase):
         ):
             with self.subTest(name):
                 engine, run = self.delivering(body, design_file)
-                self.assertEqual((run.status, self.tools.prompts), ("parked", []))
+                self.assertEqual((run.stands, self.tools.prompts), ("stop", []))
                 self.assertIn(adr.AGREED, run.reason)
                 engine.resume(engine.store.load("r", run.key))
                 prompt = self.tools.prompts[-1][1]
-                self.assertIn("from the `glossary` and `adr` blocks in the ticket's design", prompt)
+                self.assertIn("from the `glossary` and `adr` blocks in the work item's design", prompt)
                 self.assertNotIn("don't copy them", prompt)
 
     def test_a_copy_brought_over_before_the_retry_is_committed(self):
@@ -266,7 +266,7 @@ class InTheEngine(unittest.TestCase):
         self.assertEqual(len(self.tools.commits), 1)
         self.assertIn("don't copy them", self.tools.prompts[-1][1])
 
-    def test_blocks_from_another_tickets_design_do_not_stop_a_build(self):
+    def test_blocks_from_another_work_items_design_do_not_stop_a_build(self):
         attached = f"## Design in full, from design.md\n\n{report()}"
         summary = prepared("Body", "Design", shortened("How", 500, "design.md"), "h2. ")  # points at the attachment
         for name, body, design_file in (
@@ -275,7 +275,7 @@ class InTheEngine(unittest.TestCase):
             ("comment after the attachment", f"{summary}\n\n## Design in full, from design.md\n\nHow\n\nsam: {report()}", "How"),
         ):
             with self.subTest(name):
-                self.assertEqual(self.delivering(body, design_file)[1].status, "running")
+                self.assertEqual(self.delivering(body, design_file)[1].stands, "working")
 
     def seeded(self, engine):
         self.tools.files_at = {("origin/main", "docs/adr/0001-a.md"): ADR, ("origin/main", adr.GLOSSARY): TERM}

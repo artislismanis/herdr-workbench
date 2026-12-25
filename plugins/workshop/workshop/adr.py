@@ -8,11 +8,11 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
-from .sources import ORIGINAL_LINE, PREPARED, Ticket
+from .sources import ORIGINAL_LINE, PREPARED, WorkItem
 
 GLOSSARY = "docs/GLOSSARY.md"
 ADRS = "docs/adr"
-AGREED = "adrs.json"  # in workshop's state: what each ticket's design talk was given a yes to
+AGREED = "adrs.json"  # in workshop's state: what each work item's design talk was given a yes to
 MAX_LINES = 25  # the talk is asked for about 20
 FIELDS = ("Context", "Decision", "Alternatives", "Consequences")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -24,7 +24,7 @@ SIGN_OFF = re.compile(r"^(?:VERDICT|QUEUE|PR|OWNS|ESTIMATE|HANDOFF):")  # the si
 
 TALK = f"""
 
-This repo keeps a glossary in `{GLOSSARY}` and short architecture decision records (ADRs) in `{ADRS}/`. Read what's there before your first question, or your draft. Before you play the summary back, propose any new or changed glossary terms, and one ADR for each decision that will outlive this ticket. Proposing none is fine. They're part of what they say yes to, so put them in your playback or draft, and leave out any they decline.
+This repo keeps a glossary in `{GLOSSARY}` and short architecture decision records (ADRs) in `{ADRS}/`. Read what's there before your first question, or your draft. Before you play the summary back, propose any new or changed glossary terms, and one ADR for each decision that will outlive this work item. Proposing none is fine. They're part of what they say yes to, so put them in your playback or draft, and leave out any they decline.
 
 Write the agreed ones into your report under a `### Glossary and ADRs` heading, after the summary, as fenced blocks in exactly this shape. A block opened with three backticks and `glossary` holds one line for each term:
 
@@ -143,26 +143,26 @@ def write(work: Path, record: dict[str, Any]) -> tuple[list[str], list[str]]:
     return written, left
 
 
-def agreed_on(ticket: Ticket) -> bool:
-    """Whether the ticket's own Design section holds agreed text. A part ticket and a later ticket carry another's design outside theirs."""
-    parts = ORIGINAL_LINE.split(ticket.body.replace("\r\n", "\n"), maxsplit=1)
+def agreed_on(work_item: WorkItem) -> bool:
+    """Whether the work item's own Design section holds agreed text. A part work item and a later work item carry another's design outside theirs."""
+    parts = ORIGINAL_LINE.split(work_item.body.replace("\r\n", "\n"), maxsplit=1)
     if len(parts) != 2:
         return False
     split = PREPARED.split(parts[0])
     design = next((text for name, text in zip(split[2::3], split[3::3]) if name == "Design"), "")
     # Jira may cut a long section short, and then only the attachment has the blocks.
-    return bool(PROPOSALS.search(design) or ("in the attachment design.md" in design and OPENING.search(ticket.design_file)))
+    return bool(PROPOSALS.search(design) or ("in the attachment design.md" in design and OPENING.search(work_item.design_file)))
 
 
 # What the builder is told where the talk ran but its saved copy isn't here, once a person has let the build go on.
-UNSAVED = f"\n\nWorkshop has no saved copy of the glossary and ADRs agreed for this ticket, so write them yourself from the `glossary` and `adr` blocks in the ticket's design: each term as its line in `{GLOSSARY}`, and each ADR as `{ADRS}/NNNN-<its name>.md` with the next free number. Change no other ADR, and list what you wrote under `## Departures`."
+UNSAVED = f"\n\nWorkshop has no saved copy of the glossary and ADRs agreed for this work item, so write them yourself from the `glossary` and `adr` blocks in the work item's design: each term as its line in `{GLOSSARY}`, and each ADR as `{ADRS}/NNNN-<its name>.md` with the next free number. Change no other ADR, and list what you wrote under `## Departures`."
 
 
 def builder_note(written: list[str], left: list[str]) -> str:
     """What the builder is told, so it neither writes the design's blocks again nor drops them."""
-    note = f"\n\nThe ticket's design may hold `glossary` and `adr` blocks. Workshop alone turns those into `{GLOSSARY}` and files under `{ADRS}/`, in the PR of the ticket whose talk agreed them, so don't copy them into files yourself."
+    note = f"\n\nThe work item's design may hold `glossary` and `adr` blocks. Workshop alone turns those into `{GLOSSARY}` and files under `{ADRS}/`, in the PR of the work item whose talk agreed them, so don't copy them into files yourself."
     if written:
-        note += f" It has committed this ticket's in {', '.join(f'`{path}`' for path in written)}: keep them as agreed, unless a review finding says otherwise."
+        note += f" It has committed this work item's in {', '.join(f'`{path}`' for path in written)}: keep them as agreed, unless a review finding says otherwise."
     return "\n\n".join([note, *left])
 
 
@@ -194,7 +194,7 @@ def reading(glossary: str, listed: list[str], ref: str, reviewing: bool, light: 
         text += f" {kept}. Read {'each' if reviewing else 'those that touch what you plan to change'} with `git show {ref}:<file>`:\n\n" + "\n".join(listed)
         if reviewing:
             kind = "`note` on its own" if light else "`blocking` finding"
-            text += f"\n\nA change that contradicts one of these ADRs is a {kind}, unless the ticket's signed-off `## Design` agreed to replace that decision. The change's own edits to an ADR are part of the diff you review, and don't excuse it."
+            text += f"\n\nA change that contradicts one of these ADRs is a {kind}, unless the work item's signed-off `## Design` agreed to replace that decision. The change's own edits to an ADR are part of the diff you review, and don't excuse it."
         else:
             text += "\n\nPlan within them, and name each one that applies in the task list."
     return text

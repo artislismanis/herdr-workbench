@@ -1,5 +1,5 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places or your pick] | send-to <[repo/]key> <step> "<note>" | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh [--now]] | session-token | label-check | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--over-cap] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places or your pick] | send-to <[repo/]key> <step> "<note>" | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] | rethink <[repo/]key> [note] | override <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh [--now]] | session-token | label-check | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -34,7 +34,7 @@ from .launch import (
     PATIENCE,
     STARTED,
     STACK_DEPTH,
-    TICKET_KEY,
+    WORK_ITEM_KEY,
     TITLE,
     acts_of,
     adrs_for,
@@ -63,7 +63,7 @@ from .launch import (
     code_commit,
     config,
     config_path,
-    find_ticket,
+    find_work_item,
     flaky_for,
     follow_up,
     lead_token,
@@ -103,7 +103,7 @@ from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullReques
 from .store import SIZING, Run, Store, UnknownFormat, read_state, run_fields
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
-from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
+from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_work_items, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_work_items, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
 from .without_me import by_person, label_guard, off_list, start_check
@@ -114,7 +114,7 @@ JSON_COMMANDS = {"needs-you", "explain", "list", "follow-ups"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "send-to": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0,"reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "label-check": 0, "acting-guard": 0, "workstream": 2, "help": 0, "events": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "send-to": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "override": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0,"reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "label-check": 0, "acting-guard": 0, "workstream": 2, "help": 0, "events": 0}
 
 
 def forms(usage: str) -> list[str]:
@@ -172,9 +172,9 @@ def take_me_to(engine: Engine, run: Run) -> None:
         pass  # g on the board still goes there
 
 
-def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> None:
-    """Saves what the board needs to ask a ticket's size and risk, under the words it asked with. The model is only read for what no label says."""
-    name, key = find_ticket(engine, cfg, asked)
+def size_work_item(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> None:
+    """Saves what the board needs to ask a work item's size and risk, under the words it asked with. The model is only read for what no label says."""
+    name, key = find_work_item(engine, cfg, asked)
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     new = not source.stages(prep) and not source.in_queue(prep)  # past new, there's nothing to ask
     entry = {"ticket": f"{name}/{key}", "size": "", "why": "", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": new}
@@ -216,9 +216,9 @@ def repo_commands(cfg: dict[str, Any], run: Run) -> dict[str, Any]:
     return cfg.get("repos", {}).get(run.repo, {}).get("commands", {})
 
 
-def self_review(engine: Engine, run: Run) -> str:
+def your_review(engine: Engine, run: Run) -> str:
     said = engine.review(run)
-    engine.self_review(run)
+    engine.your_review(run)
     return said
 
 
@@ -226,14 +226,14 @@ def keep(engine: Engine, run: Run, text: str) -> str:
     """An answer joins the repo's standing decisions only when you say it's a rule. Most answers are for one run."""
     asked = lead.unsettled(engine, run)
     if not asked or not text.strip():
-        raise ToolError(f"{run.key} has no question the lead agent left for you.")
+        raise ToolError(f"{run.key} has no question the Operator left for you.")
     lead.remember(run, asked, text)
     engine.store.event(run, "decision_kept")
     return f"Kept as a standing decision for {run.repo}."
 
 
 def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
-    """The runs the board lists under Needs you, Merging by itself, Parked and Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
+    """The runs the board lists under Needs you, Merging by itself, On hold and Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
     from .features import asks  # here, as `workshop update` loads no feature file
 
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
@@ -245,7 +245,7 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
         print(json.dumps({"decisions": decisions, "runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
         return
     for run in runs:
-        why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
+        why = f"A draft PR waits for your review: {run.pr}" if engine.reviewable(run) else run.reason
         print(f"{run.label:9} {run.repo}/{run.key} {why}\n          {engine.next_action(run)}")
     for url, notice in dropped.items():
         print(f"{'dropped':9} {url} {notice['why']}")
@@ -301,12 +301,12 @@ def run_update(engine: Engine, root: Path) -> None:
         raise ToolError(MOVED if code_commit() != STARTED else "Not updating: a tick or another command holds the lock. Try again in a moment.")
 
 
-ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look included
-NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "send-to", "cause", "answer", "keep", "retry", "rethink", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
+ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the Operator's look included
+NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "send-to", "cause", "answer", "keep", "retry", "rethink", "override", "drop", "tidy", "sweep"}  # their first word is a work item or a PR, never text a person wrote
 
 
 def main(argv: list[str]) -> int:
-    path = gh_login.past(os.environ.get("PATH", os.defpath))  # workshop labels tickets itself: features/without_me.md
+    path = gh_login.past(os.environ.get("PATH", os.defpath))  # workshop labels work items itself: features/without_me.md
     os.environ["PATH"] = f"{gh_login.BIN}{os.pathsep}{path}" if gh_login.ours(os.environ) else path  # run by an agent, it acts with the token of that agent
     if refused := acting.refusal(argv):  # here alone: what a command runs inside itself was checked with it
         print(refused, file=sys.stderr)
@@ -533,7 +533,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             case "advance":
                 locked(root, lambda: advance_all(engine), ADVANCE_WAIT, "advance")  # an agent's event comes once, so a busy tick mustn't drop it
             case "start":
-                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: (engine.store.all(), start_check(engine, cfg, argv[1], key), print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv)))))
+                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: (engine.store.all(), start_check(engine, cfg, argv[1], key), print(engine.explain(begin(engine, cfg, argv[1], key, "--over-cap" in argv, "--restart" in argv)))))
             case "needs-you":
                 show_needs_you(engine, cfg, as_json)
             case "explain":
@@ -564,7 +564,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 level = next((level for flag, level in RISK_FLAGS.items() if flag in argv[2:]), "")
                 waited(root, lambda: (run := begin_prepare(engine, cfg, argv[1], size, level)) and take_me_to(engine, run))
             case "size":
-                size_ticket(engine, cfg, argv[1], root)
+                size_work_item(engine, cfg, argv[1], root)
             case "cause":
                 run = engine.store.find(argv[1])
                 if len(argv) > 2:
@@ -583,7 +583,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                     raise Park("Not now: every slot is busy, or the limits are holding new work.")
                 waited(root, lambda: print(engine.explain(begin_sweep(engine, cfg, argv[1], argv[2]))))
             case "review":
-                waited(root, lambda: print(self_review(engine, engine.store.find(argv[1]))))
+                waited(root, lambda: print(your_review(engine, engine.store.find(argv[1]))))
             case "pr-context":
                 run = engine.store.find(argv[1])
                 print(engine.pr_context(run, repo_commands(cfg, run).get("ci_status", "")))
@@ -635,8 +635,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 waited(root, lambda: print(engine.explain(engine.retry(fitting("retry"), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry"))))
             case "rethink":
                 waited(root, lambda: print(engine.explain(engine.rethink(engine.store.find(argv[1]), " ".join(argv[2:])))))
-            case "pass":
-                waited(root, lambda: print(engine.explain(engine.accept(fitting("pass"), " ".join(argv[2:])))))
+            case "override":
+                waited(root, lambda: print(engine.explain(engine.accept(fitting("override"), " ".join(argv[2:])))))
             case "drop":
                 waited(root, lambda: print(engine.explain(engine.drop(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "tidy":
@@ -651,8 +651,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 print(autoapprove.reset(engine.store, cfg, argv[1], argv[2]))
             case "refresh":
                 read_limits(engine)
-                warm_tickets(engine)
-                locked(root, lambda: (advance_talks(engine), check_tickets(engine)))
+                warm_work_items(engine)
+                locked(root, lambda: (advance_talks(engine), check_work_items(engine)))
                 show_refresh(cfg, engine.store)
             case "board":
                 show(engine, cfg)
@@ -674,7 +674,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                     print(usage, file=sys.stderr)
                     return 2
                 if argv[1:] == ["--fresh"] and (why := lead_wait.keep_chat(engine, root / "lead")):
-                    raise ToolError(f"The Lead tab stays open, as {why}. Where the person asks for a restart anyway, run `workshop lead --fresh --now`.")
+                    raise ToolError(f"The Principal stays open, as {why}. Where the person asks for a restart anyway, run `workshop lead --fresh --now`.")
                 engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB), prefix if "tickets" in acts_of(cfg) else "", fresh="--fresh" in argv, remote_control=cfg.get("lead", {}).get("remote_control", False))
             case _:
                 return added[command].run(engine, cfg, [*argv, "--json"] if as_json else argv, partial(waited, root)) or 0

@@ -35,8 +35,8 @@ from workshop.tools import agent_settings, lead_brief  # noqa: E402
 PLUGIN = Path(__file__).resolve().parents[1]
 NOW = 1_800_000_000.0
 PR = "https://github.com/o/r/pull/7"
-STEPS = [{"id": "tasks", "kind": "agent", "read_only": True}, {"id": "approve", "kind": "gate"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci"}, {"id": "talk", "kind": "agent", "interactive": True}, {"id": "security", "kind": "agent", "prompt": "security.md", "verdict": ["PASS", "CHANGES_NEEDED"]}]
-TASKS, GATE, IMPLEMENT, CI, TALK = range(5)
+STEPS = [{"id": "tasks", "kind": "agent", "read_only": True}, {"id": "approve", "kind": "gate"}, {"id": "build", "kind": "agent"}, {"id": "ci", "kind": "ci"}, {"id": "talk", "kind": "agent", "interactive": True}, {"id": "security", "kind": "agent", "prompt": "security.md", "verdict": ["PASS", "CHANGES_NEEDED"]}]
+TASKS, GATE, BUILD, CI, TALK = range(5)
 
 
 def ago(minutes):
@@ -83,7 +83,7 @@ class World(unittest.TestCase):
         (home / "installed_plugins.json").write_text('{"plugins": {}}', encoding="utf-8")
         (home / "known_marketplaces.json").write_text("{}", encoding="utf-8")
 
-    def run_(self, key="1", step=IMPLEMENT, **fields):
+    def run_(self, key="1", step=BUILD, **fields):
         fields = {"phase": "prompted", "started_at": ago(1), "begun": ago(600)} | fields
         run = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline={"name": "ticket", "steps": STEPS}, step=step, **fields)
         self.store.save(run)
@@ -93,21 +93,21 @@ class World(unittest.TestCase):
         with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps({"at": at(minutes), "type": kind, "repo": "r", "key": key, **fields}) + "\n")
 
-    def poll(self, *tickets, prs=()):
-        items = [{"key": key, "column": column} for key, column in tickets]
+    def poll(self, *work_items, prs=()):
+        items = [{"key": key, "column": column} for key, column in work_items]
         self.store.write(SNAPSHOT, {"repos": {"r": {"error": "", "items": items}}, "prs": {"error": "", "items": list(prs)}})
 
     def pr_run(self, **fields):
-        return self.run_(**{"pr": PR, "status": "done", "step": CI} | fields)
+        return self.run_(**{"pr": PR, "state": "finished", "step": CI} | fields)
 
     def verdict(self, minutes, verdict="PASS", head="abc"):
         self.event("independent_verdict", minutes, key="rev-7", verdict=verdict, head=head, blocking=[])
 
     def sent_back(self, count, minutes=5, key="1", by="ai-review"):
         for _ in range(count):
-            self.event("sent_back", minutes, key=key, by=by, step="implement", verdict="CHANGES_NEEDED")
+            self.event("sent_to", minutes, key=key, sender=by, step="build", verdict="CHANGES_NEEDED")
 
-    def held(self, step=IMPLEMENT, minutes=20, **fields):
+    def held(self, step=BUILD, minutes=20, **fields):
         return self.run_(step=step, waits_on="2", wake_at=NOW + 60, held_since=ago(minutes), **fields)
 
     def log(self, run, minutes, name="session.jsonl"):
@@ -139,13 +139,13 @@ def retried_to(w):
     """A retry to an earlier step logs the steer a second before the send-back, then renames the report."""
     w.store.files(w.run_()).joinpath("stale-1.security.md").write_text(report(6))
     w.event("intervened", 5 + 1 / 60, what="retry", step="security")
-    w.event("sent_back", 5, by="security", step="implement", verdict="REJECTED")
+    w.event("sent_to", 5, by="security", step="build", verdict="REJECTED")
 
 
 def snoozed(w, entry):
     w.poll(prs=[{"url": PR, "state": "open", "head": "abc"}])
-    w.run_(status="parked", pr=PR, reason="why")
-    w.event("parked", 11)
+    w.run_(stands="stop", pr=PR, reason="why")
+    w.event("stop", 11)
     w.store.write("snoozed.json", {PR: entry})
 
 
@@ -207,44 +207,44 @@ def judged_and_snoozed(w):
 # By check: the setups that show its line, then those that don't.
 CASES = {
     "top": (
-        [lambda w: (w.top(), w.event("step", 11)), lambda w: w.store.write(focus.TOP, {"item": "r/1"}), lambda w: w.top(status="parked"), lambda w: w.top(status="done", landed="merged"), lambda w: w.run_(), lambda w: w.run_(step=GATE, status="waiting"), lambda w: w.poll(("9", "queued"))],
+        [lambda w: (w.top(), w.event("step", 11)), lambda w: w.store.write(focus.TOP, {"item": "r/1"}), lambda w: w.top(stands="stop"), lambda w: w.top(stands="finished", landed="merged"), lambda w: w.run_(), lambda w: w.run_(step=GATE, stands="wait"), lambda w: w.poll(("9", "queued"))],
         [lambda w: (w.top(), w.event("step", 1)), lambda w: w.poll(("9", "new"))],
     ),
     "red_base": ([lambda w: w.base.append({"name": "test", "state": "FAILURE"})], [lambda w: w.base.append({"name": "test", "state": "IN_PROGRESS"})]),
     "stopped": (
-        [lambda w: (w.run_(status="parked"), w.event("parked", 11))],
+        [lambda w: (w.run_(stands="stop"), w.event("stop", 11))],
         [
-            lambda w: (w.run_(status="parked"), w.event("parked", 9)),
-            lambda w: (w.run_(status="parked", on_data=True), w.event("parked", 11)),
-            lambda w: (w.run_(status="parked"), w.event("parked", 11), w.store.write("settled.json", {"r/1": NOW})),
-            lambda w: (w.run_(status="parked"), w.event("parked", 11), w.store.write("snoozed.json", {"r/1": {"until": NOW + 60}})),
+            lambda w: (w.run_(stands="stop"), w.event("stop", 9)),
+            lambda w: (w.run_(stands="stop", on_data=True), w.event("stop", 11)),
+            lambda w: (w.run_(stands="stop"), w.event("stop", 11), w.store.write("settled.json", {"r/1": NOW})),
+            lambda w: (w.run_(stands="stop"), w.event("stop", 11), w.store.write("snoozed.json", {"r/1": {"until": NOW + 60}})),
             lambda w: snoozed(w, {"until": NOW + 60, "change": ""}),
-            lambda w: snoozed(w, {"until": 0, "change": "open|abc|parked|implement|why"}),
+            lambda w: snoozed(w, {"until": 0, "change": "open|abc|stop|build|why"}),
         ],
     ),
     "quiet": (
         [lambda w: quiet(w, 16)],
         [lambda w: quiet(w, 14), lambda w: quiet(w, 40, helper=2), lambda w: w.run_(worktree="/w", started_at=ago(60), resumes_at=NOW - 60), lambda w: w.run_(step=TALK, worktree="/w", started_at=ago(60)), lambda w: w.run_(step=CI, worktree="/w", started_at=ago(60))],
     ),
-    "double": ([lambda w: (w.run_(pr=PR), w.run_("2", pr=PR))], [lambda w: (w.run_(pr=PR), w.run_("2", pr=PR, status="done"))]),
+    "double": ([lambda w: (w.run_(pr=PR), w.run_("2", pr=PR))], [lambda w: (w.run_(pr=PR), w.run_("2", pr=PR, stands="finished"))]),
     "clash": (
         [
             clash,
             lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR, "mine": True, "move": "you"}])),
-            lambda w: (clash(w), w.run_("reply-7", pr=PR, status="done", replying=True, replied=True)),
+            lambda w: (clash(w), w.run_("reply-7", pr=PR, stands="finished", replying=True, replied=True)),
             lambda w: (clash(w), w.run_("rev-7", pr=PR, independent=True)),
         ],
-        [lambda w: clash(w, "UNKNOWN"), lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR.replace("/o/r/", "/o/other/"), "mine": True, "move": "you"}])), lambda w: clash(w, status="running"), lambda w: (clash(w), w.run_("fix", pr=PR, fixing=True, resolving=True)), lambda w: (clash(w), w.run_("reply-7", pr=PR, status="done", replying=True))],
+        [lambda w: clash(w, "UNKNOWN"), lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR.replace("/o/r/", "/o/other/"), "mine": True, "move": "you"}])), lambda w: clash(w, stands="working"), lambda w: (clash(w), w.run_("fix", pr=PR, fixing=True, resolving=True)), lambda w: (clash(w), w.run_("reply-7", pr=PR, stands="finished", replying=True))],
     ),
     "held": ([lambda w: w.held()], [lambda w: w.held(minutes=9)]),
-    "not_asked": ([lambda w: w.held(step=GATE)], [lambda w: w.held(), lambda w: w.run_(step=GATE, status="waiting")]),
+    "not_asked": ([lambda w: w.held(step=GATE)], [lambda w: w.held(), lambda w: w.run_(step=GATE, stands="wait")]),
     "send_backs": ([lambda w: (w.run_(), w.sent_back(2))], [lambda w: (w.run_(), w.sent_back(1)), lambda w: (w.run_(begun=ago(2)), w.sent_back(2, minutes=5))]),
     "growing": (
         [lambda w: reviewed(w, report(6)), lambda w: reviewed(w, report(6), "half written", step=5)],
         [
             lambda w: reviewed(w, report(5)),
             lambda w: reviewed(w, report(6), report(0)),
-            lambda w: (reviewed(w, report(6)), w.event("intervened", 1, what="answer", step="implement")),
+            lambda w: (reviewed(w, report(6)), w.event("intervened", 1, what="answer", step="build")),
             lambda w: (w.run_(), w.sent_back(1, by="qa")),
             retried_to,
         ],
@@ -256,12 +256,12 @@ CASES = {
     ),
     "cap": ([lambda w: [w.run_(key) for key in "123"]], [lambda w: [w.run_(key) for key in "12"]]),
     "load_high": ([lambda w: setattr(w, "load", 8.5)], [lambda w: setattr(w, "load", 8.0)]),
-    "early": ([review_running, lambda w: (passed(w), w.pr_run(status="running", step=IMPLEMENT))], [passed, lambda w: (passed(w), w.pr_run(status="running"))]),
+    "early": ([review_running, lambda w: (passed(w), w.pr_run(stands="working", step=BUILD))], [passed, lambda w: (passed(w), w.pr_run(stands="working"))]),
     "ready": (
         [passed],
         [
             review_running,
-            lambda w: (passed(w), w.pr_run(status="running", step=IMPLEMENT)),
+            lambda w: (passed(w), w.pr_run(stands="working", step=BUILD)),
             lambda w: passed(w, verdict="CHANGES_NEEDED"),
             lambda w: passed(w, head="old"),
             lambda w: (passed(w), w.verdict(8, "CHANGES_NEEDED")),
@@ -307,8 +307,8 @@ class Checks(World):
 
     def test_the_lines_say_what_to_do(self):
         self.held(step=GATE)
-        self.run_("3", status="parked", begun=ago(60))
-        self.assertIn('workshop pass r/1 "<note>"', self.said("held"))
+        self.run_("3", stands="stop", begun=ago(60))
+        self.assertIn('workshop override r/1 "<note>"', self.said("held"))
         self.assertIn("workshop retry r/3", self.said("stopped"))
 
 
@@ -321,7 +321,7 @@ class Top(World):
         return self.run_(key, **HELPERS[key] | fields)
 
     def green(self, **fields):
-        return self.top(**{"pr": PR, "status": "done", "step": CI} | fields)
+        return self.top(**{"pr": PR, "state": "finished", "step": CI} | fields)
 
     def listed(self, state):
         self.poll(prs=[{"url": PR, "mine": True, "move": "you", "state": state, "head": "abc"}])
@@ -336,7 +336,7 @@ class Top(World):
                 self.fresh()
                 self.green()
                 self.health["checks"] = [{"name": "test", "state": "FAILURE"}]
-                self.helper(key, status="running")
+                self.helper(key, stands="working")
                 self.event("step", 1, key=key)
                 self.assertEqual(self.said("top"), "")
         for key in ("1", "prep-1"):
@@ -348,13 +348,13 @@ class Top(World):
 
     def test_a_run_at_work_counts_before_one_that_waits(self):
         self.green()
-        self.helper("reply-7", status="done")
-        self.helper("ci-7", status="running")
+        self.helper("reply-7", stands="finished")
+        self.helper("ci-7", stands="working")
         self.event("step", 11, key="ci-7")
-        self.assertEqual(self.said("top"), "Top item r/1 is at implement and last moved 11 minutes ago")
+        self.assertEqual(self.said("top"), "Top item r/1 is at build and last moved 11 minutes ago")
 
     def test_a_run_that_waits_on_you_gives_no_line(self):
-        for fields in ({"step": GATE, "status": "waiting"}, {"status": "waiting"}, {"step": TALK, "your_turn": True}):
+        for fields in ({"step": GATE, "state": "held", "held_as": "wait"}, {"state": "held", "held_as": "wait"}, {"step": TALK, "your_turn": True}):
             with self.subTest(fields):
                 self.fresh()
                 self.top(**fields)
@@ -364,7 +364,7 @@ class Top(World):
             self.fresh()
             self.green()
             self.health["checks"] = []
-            self.helper("reply-7", status="done")
+            self.helper("reply-7", stands="finished")
             self.assertEqual(self.said("top"), "")
 
     def test_a_finished_green_pr_that_only_you_may_merge_gives_no_line(self):
@@ -398,18 +398,18 @@ class Top(World):
         self.assertIn(NO_LIVE_RUN, self.said("top"))
 
     def test_a_run_at_work_prints_only_past_the_limit_from_its_own_events(self):
-        for minutes, wanted in ((10, ""), (11, "Top item r/1 is at implement and last moved 11 minutes ago")):
+        for minutes, wanted in ((10, ""), (11, "Top item r/1 is at build and last moved 11 minutes ago")):
             with self.subTest(minutes):
                 self.fresh()
                 self.green()
                 self.event("step", 60)
-                self.helper(status="running")
+                self.helper(stands="working")
                 self.event("step", minutes, key="rev-7")
                 self.assertEqual(self.said("top"), wanted)
-                self.assertEqual(focus.report(self.engine, self.cfg)["top"], {"item": "r/1", "step": "implement", "minutes": minutes})
+                self.assertEqual(focus.report(self.engine, self.cfg)["top"], {"item": "r/1", "step": "build", "minutes": minutes})
 
     def test_a_stopped_or_dropped_run_keeps_the_line(self):
-        for fields, said in (({"status": "parked"}, "fix at implement"), ({"status": "done", "landed": "dropped"}, "dropped at implement")):
+        for fields, said in (({"state": "held", "held_as": "stop"}, "held at build"), ({"state": "finished", "landed": "dropped"}, "dropped at build")):
             with self.subTest(said):
                 self.fresh()
                 self.top(**fields)
@@ -420,7 +420,7 @@ class Top(World):
             with self.subTest(key):
                 self.fresh()
                 self.green()
-                self.helper(key, status="parked")
+                self.helper(key, stands="stop")
                 self.assertIn(NO_LIVE_RUN, self.said("top"))
 
     def test_a_failed_read_of_the_pr_or_of_the_merges_is_said(self):
@@ -442,9 +442,9 @@ class Top(World):
         for case in range(100):
             with self.subTest(case=case):
                 self.fresh()
-                self.top(pr=PR, status="done", step=CI, **dice.choice(({"landed": "merged"}, {"merged_by": "someone"})))
+                self.top(pr=PR, stands="finished", step=CI, **dice.choice(({"landed": "merged"}, {"merged_by": "someone"})))
                 for key in dice.sample(list(HELPERS), dice.randrange(len(HELPERS) + 1)):
-                    self.helper(key, status=dice.choice(("running", "waiting", "parked", "done")))
+                    self.helper(key, stands=dice.choice(("working", "wait", "stop", "finished")))
                 self.assertIn("Top item r/1 has landed", self.said("top"))
 
     def test_property_a_failed_read_never_leaves_top_silent(self):
@@ -501,7 +501,7 @@ class Command(World):
         self.assertEqual(self.state(), before)
 
     def test_lines_come_worst_first_as_the_page_lists_them(self):
-        self.top(status="parked")
+        self.top(stands="stop")
         self.base.append({"name": "test", "state": "FAILURE"})
         self.missing.append("A fix")
         self.load = 9
@@ -516,7 +516,7 @@ class Command(World):
         self.event("step", 3)
         self.load = 9
         found = json.loads(self.printed("--json"))
-        self.assertEqual(found["top"], {"item": "r/1", "step": "implement", "minutes": 3})
+        self.assertEqual(found["top"], {"item": "r/1", "step": "build", "minutes": 3})
         self.assertEqual([sorted(line) for line in found["lines"]], [["check", "text", "unread"]])
 
     def test_top_is_set_and_an_unknown_repo_is_refused(self):
@@ -626,8 +626,8 @@ class Unread(World):
                 self.assertIn("events.jsonl", " ".join(self.unread()))
                 (self.store.root / "runs" / "r--1.json").unlink()
 
-    def test_the_missing_top_item_prints_with_a_ticket_queued_and_the_log_unread(self):
-        self.run_(status="done")
+    def test_the_missing_top_item_prints_with_a_work_item_queued_and_the_log_unread(self):
+        self.run_(stands="finished")
         self.poll(("9", "queued"))
         for text in ("", "not json\n"):
             with self.subTest(text=text):
@@ -663,8 +663,8 @@ class Unread(World):
             (self.store.root / name).unlink()
         self.health["mergeable"] = "CONFLICTING"
         self.pr_run()
-        self.run_("3", status="parked")
-        self.event("parked", 11, key="3")
+        self.run_("3", stands="stop")
+        self.event("stop", 11, key="3")
         self.assertIn("r/3 has been stopped", self.said("stopped"))
         self.assertIn("fix-conflict", self.said("clash"))
 
@@ -678,12 +678,12 @@ class Unread(World):
 
     def test_a_run_testing_its_own_clash_fix_is_clearing_it_until_it_ends(self):
         self.health["mergeable"] = "CONFLICTING"
-        run = self.pr_run(status="running")
+        run = self.pr_run(stands="working")
         run.pipeline = {"name": "ticket", "steps": [{"id": "qa", "kind": "agent", "clash": True}, {"id": "security", "kind": "agent"}]}
-        for step, status, printed in ((0, "running", False), (1, "running", False), (1, "done", True)):
-            run.step, run.status = step, status
+        for step, status, printed in ((0, "working", False), (1, "working", False), (1, "finished", True)):
+            run.step, run.stands = step, status
             self.store.save(run)
-            with self.subTest(step=step, status=status):
+            with self.subTest(step=step, stands=status):
                 self.assertEqual("fix-conflict" in self.said("clash"), printed)
 
 
@@ -720,7 +720,7 @@ class Settings(unittest.TestCase):
 class Brief(unittest.TestCase):
     def test_the_lead_sets_both_schedules_and_acts_on_each_line(self):
         job = section(lead_brief(""), "Drive delivery", "##")
-        for wanted in ("as the chat opens", "again after a restart", "`workshop wait`", "`workshop focus`", "every hour", "what landed", "did the top item move", "what was missed", "follow-up ticket", "in the same look", "merged, installed and measured", "`workshop ask` until it is cleared", "second fault of one kind", "while the last small fix", "evidence is enough", "a run can finish"):
+        for wanted in ("as the chat opens", "again after a restart", "`workshop wait`", "`workshop focus`", "every hour", "what landed", "did the top item move", "what was missed", "follow-up work item", "in the same look", "merged, installed and measured", "`workshop ask` until it is cleared", "second fault of one kind", "while the last small fix", "evidence is enough", "a run can finish"):
             with self.subTest(wanted):
                 self.assertIn(wanted, job)
 

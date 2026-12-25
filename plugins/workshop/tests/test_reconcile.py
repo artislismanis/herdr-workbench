@@ -17,7 +17,7 @@ from workshop import lead, reconcile, workstreams  # noqa: E402
 from workshop.features.status import show_status  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Ticket, noted  # noqa: E402
+from workshop.sources import WorkItem, noted  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.tick import consult_lead  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
@@ -29,7 +29,7 @@ DEVIATION = {"entries": [{"kind": "interface", "text": "`Table.load` is now `Tab
 
 
 class Tracker:
-    """Each ticket's text, and the notes added to it."""
+    """Each work item's text, and the notes added to it."""
 
     def __init__(self, bodies):
         self.bodies, self.notes = bodies, []
@@ -52,7 +52,7 @@ class Reconcile(Case):
         patch = mock.patch.object(reconcile, "make_source", self.tracker)
         patch.start()
         self.addCleanup(patch.stop)
-        same = mock.patch.object(self.source, "get", lambda key: Ticket(key, "Title", self.tracker.bodies.get(key.removeprefix("prep-"), "Body")))  # a brief the engine writes holds the body the tracker holds
+        same = mock.patch.object(self.source, "get", lambda key: WorkItem(key, "Title", self.tracker.bodies.get(key.removeprefix("prep-"), "Body")))  # a brief the engine writes holds the body the tracker holds
         same.start()
         self.addCleanup(same.stop)
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1"), ("DE-3", "")], "The design.")
@@ -65,7 +65,7 @@ class Reconcile(Case):
 
     def merge(self, key="DE-1", reports=None):
         run = self.run_of(key, merged_by="someone")
-        for name, text in (reports or {"implement.md": "## Others rely on\n\n`Table.read` reads it.\n"}).items():
+        for name, text in (reports or {"build.md": "## Others rely on\n\n`Table.read` reads it.\n"}).items():
             (self.store.files(run) / name).write_text(text, encoding="utf-8")
         self.store.event(run, "merged", by="someone", approved=True, commit="abc")
         return run
@@ -87,7 +87,7 @@ class Reconcile(Case):
     def test_a_sibling_is_judged_by_its_brief_where_its_run_has_one(self):
         self.tracker.bodies["DE-2"] = "See the design."  # what a split's pointer says
         run = self.run_of("DE-2")
-        (self.store.files(run) / "brief.md").write_text(f"# DE-2\n\nSee the design.\n\n{OLD}\n", encoding="utf-8")
+        (self.store.files(run) / "work-item.md").write_text(f"# DE-2\n\nSee the design.\n\n{OLD}\n", encoding="utf-8")
         self.merge()
         self.look(DEVIATION)
         self.assertIn(OLD, self.tools.asked[0]["prompt"])
@@ -96,7 +96,7 @@ class Reconcile(Case):
     def test_a_part_whose_run_is_keyed_prep_is_judged_by_that_brief(self):
         self.tracker.bodies["DE-2"] = "See the design."
         run = self.run_of("prep-DE-2")
-        (self.store.files(run) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
+        (self.store.files(run) / "work-item.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
         self.merge()
         self.look(DEVIATION)
         self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
@@ -282,7 +282,7 @@ class Reconcile(Case):
         for part in ("repo/DE-1", PR, f"> {OLD}", "Call `Table.read`."):
             self.assertIn(part, text)
         self.assertIn("brief is written again", said)
-        self.assertTrue(self.store.load("repo", "DE-2").brief_changed)
+        self.assertTrue(self.store.load("repo", "DE-2").work_item_changed)
         self.assertEqual(self.cards()[0]["state"], "applied")
         self.assertEqual(len(self.log()), 1)  # the entry itself is not edited
 
@@ -290,30 +290,30 @@ class Reconcile(Case):
         self.merge()
         self.look(DEVIATION)
         run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
-        run.status = "done"
+        run.stands = "finished"
         self.engine.save(run)
         self.assertIn("brief is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
-        self.assertTrue(self.store.load("repo", "DE-2").brief_changed)
+        self.assertTrue(self.store.load("repo", "DE-2").work_item_changed)
         again = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source, restart=True)
-        self.assertIn("brief.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets
+        self.assertIn("work-item.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets
 
-    def test_the_note_reaches_the_brief_and_the_copy_of_the_ticket(self):
+    def test_the_note_reaches_the_brief_and_the_copy_of_the_work_item(self):
         self.merge()
         self.look(DEVIATION)
         run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
         self.tracker.note = lambda key, origin, text: self.tracker.bodies.update({key: noted(self.tracker.bodies[key], origin, text)})
         reconcile.decide(self.engine, CFG, "apply", "1")
-        for name in ("brief.md", "ticket.json"):
+        for name in ("work-item.md", "ticket.json"):
             self.assertIn("Since the design: repo/DE-1", (self.store.files(run) / name).read_text(encoding="utf-8"))
 
     def test_skip_marks_the_card_and_writes_nothing_else(self):
         self.merge()
         self.look(DEVIATION)
         self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
-        before = (self.store.files(self.store.load("repo", "DE-2")) / "brief.md").read_text(encoding="utf-8")
+        before = (self.store.files(self.store.load("repo", "DE-2")) / "work-item.md").read_text(encoding="utf-8")
         reconcile.decide(self.engine, CFG, "skip", "1")
-        self.assertEqual((self.tracker.notes, self.cards()[0]["state"], self.store.load("repo", "DE-2").brief_changed), ([], "skipped", False))
-        self.assertEqual((self.store.files(self.store.load("repo", "DE-2")) / "brief.md").read_text(encoding="utf-8"), before)
+        self.assertEqual((self.tracker.notes, self.cards()[0]["state"], self.store.load("repo", "DE-2").work_item_changed), ([], "skipped", False))
+        self.assertEqual((self.store.files(self.store.load("repo", "DE-2")) / "work-item.md").read_text(encoding="utf-8"), before)
         with self.assertRaises(ToolError):
             reconcile.decide(self.engine, CFG, "apply", "1")
 
@@ -332,8 +332,8 @@ class Restack(Reconcile):
 
     def setUp(self):
         super().setUp()
-        self.lower = self.run_of("DE-1", status="done")
-        (self.store.files(self.lower) / "implement.md").write_text("## Others rely on\n\n`Table.read` reads it.\n", encoding="utf-8")
+        self.lower = self.run_of("DE-1", stands="finished")
+        (self.store.files(self.lower) / "build.md").write_text("## Others rely on\n\n`Table.read` reads it.\n", encoding="utf-8")
 
     def move(self, key="DE-2", below="DE-1", was="a1", now="a2", kind="restacked", merged=False, head="b2"):
         run = self.store.load("repo", key) if self.store.exists("repo", key) else self.run_of(key, below=below)
@@ -352,7 +352,7 @@ class Restack(Reconcile):
     def test_a_restack_look_judges_a_layer_above_by_its_brief_too(self):
         self.tracker.bodies["DE-2"] = "See the design."
         self.move()
-        (self.store.files(self.store.load("repo", "DE-2")) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
+        (self.store.files(self.store.load("repo", "DE-2")) / "work-item.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
         self.look(DEVIATION)
         self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
 
@@ -373,7 +373,7 @@ class Restack(Reconcile):
     def test_a_stack_with_no_design_is_looked_at_too(self):
         self.tracker.bodies["DE-7"] = "Part seven."
         workstreams.split(self.store, "repo", [("DE-6", ""), ("DE-7", "DE-6")], "")
-        self.run_of("DE-6", status="done")
+        self.run_of("DE-6", stands="finished")
         self.move("DE-7", "DE-6")
         self.look({"entries": [], "proposals": []})
         self.assertEqual(len(self.tools.asked), 1)
@@ -553,12 +553,12 @@ class Restack(Reconcile):
 
 
 class Ask(Case):
-    """The implement prompt asks for `## Others rely on` only of a build whose ticket is in a record."""
+    """The build prompt asks for `## Others rely on` only of a build whose work item is in a record."""
 
     def prompt(self):
         run = self.start()
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        return (self.kept() / "prompt-implement-1.md").read_text(encoding="utf-8")
+        return (self.kept() / "prompt-build-1.md").read_text(encoding="utf-8")
 
     def test_a_build_in_a_workstream_is_asked_what_others_rely_on(self):
         workstreams.split(self.engine.store, "repo", [("DE-0", ""), ("DE-1", "DE-0")], "The design.")
@@ -569,11 +569,11 @@ class Ask(Case):
 
     def test_a_changed_brief_is_said_once(self):
         run = self.start()
-        run.brief_changed = True
+        run.work_item_changed = True
         self.engine.save(run)
         run = self.finish_agent(self.engine.store.load("repo", "DE-1"), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertIn("brief.md` changed", (self.kept() / "prompt-implement-1.md").read_text(encoding="utf-8"))
-        self.assertFalse(self.engine.store.load("repo", "DE-1").brief_changed)
+        self.assertIn("work-item.md` changed", (self.kept() / "prompt-build-1.md").read_text(encoding="utf-8"))
+        self.assertFalse(self.engine.store.load("repo", "DE-1").work_item_changed)
 
 
 if __name__ == "__main__":

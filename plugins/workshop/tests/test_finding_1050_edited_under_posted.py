@@ -1,4 +1,4 @@
-"""A base run that changes a hidden test's path stops, and that reason is posted on the ticket."""
+"""A base run that changes a hidden test's path stops, and that reason is posted on the work item."""
 
 import isolation  # noqa: F401
 import sys
@@ -13,16 +13,16 @@ from test_engine_proof_hidden import Hidden  # noqa: E402
 
 class EditedUnder(Hidden):
     def stopped(self, dead=()):
-        run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
+        run = self.build(self.to_build(bug="yes"), built(regression=TEST))
         self.tools.edited_under, self.tools.dead = [("tests/test_lock.py", "1a2b3c")], list(dead)
         return self.engine.advance(run) if dead else self.ran(run, "base", 1)
 
     def assert_withheld(self, run):
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertNotIn("test_lock", "\n".join(self.source.reports))
         self.assertIn("tests/test_lock.py (blob 1a2b3c)", self.file("hidden-tests/stop-reason.md"))
 
-    def test_an_edited_path_is_not_named_on_the_ticket(self):
+    def test_an_edited_path_is_not_named_on_the_work_item(self):
         self.assert_withheld(self.stopped())
 
     def test_nor_where_the_run_left_no_exit_code(self):

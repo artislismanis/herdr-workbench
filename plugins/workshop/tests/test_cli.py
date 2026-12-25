@@ -933,14 +933,14 @@ class BoundMerge(unittest.TestCase):
                 self.merge(head)
             self.assertNotIsInstance(caught.exception, HeadMoved)
 
-RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "outcome", "outcome_text", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "unread_note"}
+RUN_KEYS = {"repo", "key", "label", "state", "held_as", "step", "reason", "held", "pr", "landed", "outcome", "outcome_text", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "unread_note"}
 
 
 class Status(unittest.TestCase):
     def test_json_lists_runs_held_and_skipped(self):
         state = tempfile.mkdtemp()
         engine = mock.Mock()
-        run = cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, status="parked", reason="tests fail", pr="https://pr/1", begun=5.0)
+        run = cli.Run("r", "7", "/x", "main", {"steps": [{"id": "build"}]}, stands="stop", reason="tests fail", pr="https://pr/1", begun=5.0)
         engine.store.all.return_value = [run]
         engine.store.exists.return_value = False
         engine.store.read.return_value = {}
@@ -953,7 +953,7 @@ class Status(unittest.TestCase):
         shown = json.loads(out.getvalue())
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
-        self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
+        self.assertEqual({k: shown["runs"][0][k] for k in ("key", "state", "held_as", "step", "reason", "pr", "begun")}, {"key": "7", "state": "held", "held_as": "stop", "step": "build", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
         self.assertEqual(set(shown), {"runs", "held", "skipped", "kept", "unpushed", "suite", "suite_waits", "copies"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
 
@@ -992,7 +992,7 @@ class JsonOutput(unittest.TestCase):
     def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
         engine = mock.Mock()
         engine.store.root = self.config.parent
-        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, status="waiting", step=1)
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, stands="wait", step=1)
         engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "answer")
         code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
         self.assertEqual(code, 0)
@@ -1002,7 +1002,7 @@ class JsonOutput(unittest.TestCase):
     def test_waiting_on_data_at_a_gate_leaves_it_with_people(self):
         engine = mock.Mock()
         engine.store.root = self.config.parent
-        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, status="waiting")
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, stands="wait")
         with cli_patch("waited", side_effect=lambda root, work: work()):
             code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)
         self.assertEqual(code, 0)
@@ -1012,7 +1012,7 @@ class JsonOutput(unittest.TestCase):
     def test_answering_an_agent_step_looks_the_run_up_once_the_lock_is_held(self):
         engine = mock.Mock()
         engine.store.root = self.config.parent
-        before, after = a_run("1", status="waiting"), a_run("1", status="done")
+        before, after = a_run("1", stands="wait"), a_run("1", stands="finished")
         engine.store.find.return_value = before
 
         def turn(root, work, what=""):
@@ -1045,7 +1045,7 @@ class JsonOutput(unittest.TestCase):
     @mock.patch("workshop.features.asks.listing", return_value=[])  # test_asks.py reads the list itself
     def test_needs_you_lists_what_the_board_does(self, _):
         engine = mock.Mock()
-        engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
+        engine.store.all.return_value = [a_run("1", stands="stop", reason="tests fail"), a_run("2", stands="wait", reason="needs approval"), a_run("3", stands="working", your_turn=True), a_run("4", stands="working"), a_run("5", stands="stop", landed="dropped")]
         engine.next_action.return_value = "a on the board"
         engine.choices_data.return_value = {"options": [], "typed": {"label": "Your answer", "command": "retry"}}
         dropped = {"https://github.com/o/r/pull/9": {"why": "DE-1 was rejected and is back at work", "run": "", "told": True}}
@@ -1063,16 +1063,16 @@ class JsonOutput(unittest.TestCase):
         self.assertIn("dropped   https://github.com/o/r/pull/9 DE-1 was rejected and is back at work", text)
 
     @mock.patch("workshop.features.asks.listing", return_value=[])
-    def test_needs_you_says_a_draft_waits_for_self_review(self, _):
+    def test_needs_you_says_a_draft_waits_for_your_review(self, _):
         engine = mock.Mock()
         url = "https://github.com/o/r/pull/7"
-        engine.store.all.return_value = [a_run("1", status="done", pr=url), a_run("2", status="done", pr=url, reviewing=True)]
+        engine.store.all.return_value = [a_run("1", stands="finished", pr=url), a_run("2", stands="finished", pr=url, reviewing=True)]
         engine.reviewable.side_effect = lambda run: not run.on_a_pr
         engine.store.read.return_value = {}
         engine.store.history.return_value = []
         engine.next_action.return_value = "Finish with prefix+shift+u in the workspace"
         _, text, _ = self.run_main("needs-you", engine=engine)
-        self.assertRegex(text, rf"(?m)^drafted +r/1 A draft PR waits for your self-review: {re.escape(url)}$")
+        self.assertRegex(text, rf"(?m)^drafted +r/1 A draft PR waits for your review: {re.escape(url)}$")
         self.assertRegex(text, r"(?m)^drafted +r/2 $")
 
     def test_list_keeps_going_when_one_source_fails(self):
@@ -1149,11 +1149,11 @@ class Counting(unittest.TestCase):
             self.assertEqual(cli.show_doctor({}, False, False), 1)
         self.assertEqual(out.getvalue(), "FAIL name resolution: DNS can't resolve api.github.com\nskip gh login: skipped: DNS can't resolve api.github.com\n")
 
-    def test_opening_a_review_counts_as_your_self_review(self):
+    def test_opening_a_review_counts_as_your_your_review(self):
         engine = mock.Mock()
         engine.review.return_value = "Loaded"
         self.assertEqual(self.run_main(engine, ["review", "7"]), 0)
-        engine.self_review.assert_called_once_with(engine.store.find.return_value)
+        engine.your_review.assert_called_once_with(engine.store.find.return_value)
 
     def test_the_engines_throttle_reads_the_usage_samples_in_the_state_folder(self):
         engine = mock.Mock()
@@ -1214,7 +1214,7 @@ class Cli(unittest.TestCase):
 
     def test_tidy_refuses_a_run_that_isnt_done(self):
         self.config.write_text("[repos]\n", encoding="utf-8")
-        cli.Store(cli.state_root()).save(cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, status="running"))
+        cli.Store(cli.state_root()).save(cli.Run("r", "7", "/x", "main", {"steps": [{"id": "build"}]}, stands="working"))
         code, err = self.run_main("tidy", "7")
         self.assertEqual((code, err), (1, "workshop: 7 is working, not done.\n"))
 
@@ -1246,7 +1246,7 @@ class Cli(unittest.TestCase):
             self.assertIn("herdr_socket", err)
 
     def test_the_lead_session_takes_its_name_from_the_config(self):
-        for text, name in (("[repos]\n", "Lead"), ('[lead]\nname = "Team lead"\n[repos]\n', "Team lead")):
+        for text, name in (("[repos]\n", "Principal"), ('[lead]\nname = "Team lead"\n[repos]\n', "Team lead")):
             with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
                 self.config.write_text(text, encoding="utf-8")
                 self.assertEqual(self.run_main("lead"), (0, ""))
@@ -1260,7 +1260,7 @@ class Cli(unittest.TestCase):
             self.assertEqual(self.run_main("lead", "--new")[0], 2)
             opened.assert_called_once()
 
-    def test_the_lead_gets_your_tag_with_tickets_and_none_without(self):
+    def test_the_lead_gets_your_tag_with_work_items_and_none_without(self):
         for text, tag in (('[lead]\nact = ["tickets"]\n[repos]\n', "[ai]"), ('comment_prefix = "[bot]"\n[lead]\nact = ["tickets"]\n[repos]\n', "[bot]"), ('[lead]\nact = ["fix"]\n[repos]\n', "")):
             with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
                 self.config.write_text(text, encoding="utf-8")
@@ -1268,7 +1268,7 @@ class Cli(unittest.TestCase):
                 self.assertEqual(opened.call_args.args[4], tag)
 
     def test_a_lead_name_that_is_blank_or_not_text_is_refused(self):
-        for text in ('[lead]\nname = ""\n', '[lead]\nname = "  "\n', "[lead]\nname = 3\n", "[lead]\nname = true\n", '[lead]\nname = ["Lead"]\n', 'lead = "Lead"\n'):
+        for text in ('[lead]\nname = ""\n', '[lead]\nname = "  "\n', "[lead]\nname = 3\n", "[lead]\nname = true\n", '[lead]\nname = ["Principal"]\n', 'lead = "Principal"\n'):
             with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
                 self.config.write_text(text, encoding="utf-8")
                 code, err = self.run_main("lead")
@@ -1276,7 +1276,7 @@ class Cli(unittest.TestCase):
                 self.assertIn(f"workshop: {self.config}: lead", err)
                 opened.assert_not_called()
 
-    def test_lead_act_takes_only_a_list_of_fix_merge_resume_and_tickets(self):
+    def test_lead_act_takes_only_a_list_of_fix_merge_resume_and_work_items(self):
         for act, ok in (('["fix", "merge", "resume", "tickets"]', True), ("[]", True), ('["tidy"]', False), ('"fix"', False), ("[1]", False), ('["fix", "Merge"]', False)):
             with self.subTest(act=act):
                 self.config.write_text(f"[lead]\nact = {act}\n[repos]\n", encoding="utf-8")

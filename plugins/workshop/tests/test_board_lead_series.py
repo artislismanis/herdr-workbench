@@ -17,7 +17,7 @@ SECOND = "Ask: Keep the old API?\nWhy now: One client calls it.\nOption 1: Keep 
 class LeadSeries(Keys):
     def led(self, agent, card):
         reason = "Dev asks: " + agent
-        found = run("1", "waiting", reason=reason, step=0)
+        found = run("1", "wait", reason=reason, step=0)
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
         (self.store.files(found) / "lead.json").write_text(json.dumps({"question": reason, "answer": "", "rule": "", "suggest": "", "card": card}), encoding="utf-8")
@@ -80,7 +80,7 @@ class LeadSeries(Keys):
     def test_a_lead_card_never_changes_what_a_series_of_answers_sends(self):
         reason = "Dev asks: " + FIRST + SECOND
         sharp = FIRST.replace("Store widgets in the existing table?", "Drop the old tables too?") + SECOND.replace("Keep the old API?", "Break every client today?")
-        found = run("1", "waiting", reason=reason, step=0)
+        found = run("1", "wait", reason=reason, step=0)
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
         (self.store.files(found) / "lead.json").write_text(json.dumps({"question": reason, "answer": "", "rule": "", "suggest": "", "card": sharp}), encoding="utf-8")

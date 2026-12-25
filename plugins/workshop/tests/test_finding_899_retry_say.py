@@ -1,4 +1,4 @@
-"""A pick of the Lead never goes against what the person told a run with `workshop retry`."""
+"""A pick of the Principal never goes against what the person told a run with `workshop retry`."""
 import isolation  # noqa: F401
 import sys
 import unittest
@@ -21,7 +21,7 @@ class RetrySay(Clashes):
         self.says(pick="DE-2")
         with mock.patch.object(note, "deliver"):
             plan_clash.settle(self.engine, plan_clash.consult(self.engine, {}))
-        self.assertEqual((self.load().status, self.logged("plan_clash_settled"), self.load("DE-1").guidance), ("waiting", [], []))
+        self.assertEqual((self.load().stands, self.logged("plan_clash_settled"), self.load("DE-1").guidance), ("wait", [], []))
 
 
 if __name__ == "__main__":

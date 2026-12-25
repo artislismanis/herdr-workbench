@@ -46,36 +46,36 @@ PR_RUN = re.compile(r"(?:ci|conflict|reply)-(\d+)")  # a run on the PR, keyed by
 
 
 def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    """The tickets a draft prepared, as its step is what ran."""
+    """The work items a draft prepared, as its step is what ran."""
     return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in DRAFTED}
 
 
 def _staged(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    """The tickets prepare-staged prepared, as its outline step is what ran."""
+    """The work items prepare-staged prepared, as its outline step is what ran."""
     return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == OUTLINE}
 
 
 def _by_size(events: list[dict[str, Any]]) -> list[str]:
-    """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
+    """What preparing cost at each size, beside how often delivery's tasks step found the work item too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     blocked, drafted = set(), _drafted(events)
     for e in events:
-        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        work_item = (e["repo"], e["key"].removeprefix("prep-"))
         if e["type"] == "sized" and e["key"].startswith("prep-"):
-            sizes[ticket] = e["size"]  # the last one, as you can choose again
+            sizes[work_item] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
-            rounds[ticket].append(e)
+            rounds[work_item].append(e)
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
-            blocked.add(ticket)
+            blocked.add(work_item)
     talked = {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in TALKED}
     how = {t: ", drafted then talked" if t in talked else ", drafted" for t in drafted} | dict.fromkeys(_staged(events), ", staged")
     lines = []
     for size, kind in ((size, kind) for size in (*SIZES, "unsized") for kind in ("", ", drafted", ", drafted then talked", ", staged")):
-        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), how.get(t, "")) == (size, kind)]:
-            spent = [e for t in tickets for e in rounds.get(t, [])]
+        if work_items := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), how.get(t, "")) == (size, kind)]:
+            spent = [e for t in work_items for e in rounds.get(t, [])]
             unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
-            lines.append(f"  {size}{kind}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+            lines.append(f"  {size}{kind}: {len(work_items)} work items, ${sum(e['usd'] or 0 for e in spent) / len(work_items):.2f} each{unpriced}, {len(blocked & set(work_items))} with tasks BLOCKED")
     return ["Prepare cost by size:", *lines] if lines else []
 
 
@@ -94,7 +94,7 @@ def _by_depth(events: list[dict[str, Any]]) -> list[str]:
 
 
 def outside_by_split(splits: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[int]:
-    """For each split whose parts all have a count, the files outside the plan added up over its parts. The latest count of a ticket stands."""
+    """For each split whose parts all have a count, the files outside the plan added up over its parts. The latest count of a work item stands."""
     counted = {(e["repo"], e["key"]): e["outside"] for e in events if e["type"] == "files_outside_plan"}
     runs = ([(e["repo"], key) for key in [e["key"].removeprefix("prep-"), *e["parts"]]] for e in splits if isinstance(e["parts"], list))
     return [sum(counted[run] for run in group) for group in runs if all(run in counted for run in group)]
@@ -106,12 +106,12 @@ def _outside_plan(events: list[dict[str, Any]]) -> list[str]:
     return [f"Files outside a split's plan: median {median(found):g}, max {max(found)} ({len(found)} splits)"]
 
 
-def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
+def _split(rounds: list[dict[str, Any]], work_items: int) -> list[str]:
     """Each step's cost as three factors, so a change in spend says whether it's more rework, more context or a dearer price."""
     by_step = defaultdict(list)
     for e in rounds:
         by_step[e["step"]].append(e)
-    lines = ["Cost split by step, finished tickets:"]
+    lines = ["Cost split by step, finished work items:"]
     for name, spent in sorted(by_step.items()):
         if not _count(spent):
             continue  # a scorer's grades are no rounds to split
@@ -121,7 +121,7 @@ def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
         price = "unpriced"
         if priced:
             price = f"${sum(e['usd'] for e in priced) / max(priced_tokens, 1) * 1_000_000:.2f} per million tokens" + ("" if len(priced) == len(spent) else ", plus unpriced")
-        lines.append(f"  {name}: {_count(spent) / tickets:.2f} rounds per ticket × {tokens / max(_count(spent), 1):,.0f} tokens per round × {price}")
+        lines.append(f"  {name}: {_count(spent) / work_items:.2f} rounds per work item × {tokens / max(_count(spent), 1):,.0f} tokens per round × {price}")
     return lines
 
 
@@ -163,7 +163,7 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
     found = []
     for e in events:
         run = (e["repo"], e["key"])
-        if e["type"] in ("parked", "waiting", "finished"):
+        if e.get("held_as", e["type"]) in ("stop", "wait", "finished"):
             stopped[run] = spent_at(e)
         elif e["type"] in ("lead_answered", "lead_retried", "merged") or ended_as(e) in ("merged", "released", "dropped"):  # it moved on without you
             stopped.pop(run, None)
@@ -174,9 +174,9 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
     return found
 
 
-def _tickets(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    # Neither chat checks nor the lead agent's looks for standing decisions, logged under workshop/lead, are a ticket.
-    ran = [e for e in events if not (e.get("check") and e.get("step") in ("size", "risk"))]  # a rating alone makes no ticket
+def _work_items(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    # Neither chat checks nor the Operator's looks for standing decisions, logged under workshop/lead, are a work item.
+    ran = [e for e in events if not (e.get("check") and e.get("step") in ("size", "risk"))]  # a rating alone makes no work item
     return {(e["repo"], e["key"].removeprefix("prep-")) for e in ran if e["repo"] != "chat" and (e["repo"], e["key"]) != ("workshop", "lead")}
 
 
@@ -185,12 +185,12 @@ def _intervention_figures(events: list[dict[str, Any]], work: Work) -> tuple[dic
     acted = [e for e in events if e["type"] == "intervened"]
     if not acted:
         return {"count": 0, "per_ticket": 0, "where": {}, "median_wait_minutes": None, "stops_measured": 0}, 0
-    # Nothing was recorded before the first one, so tickets that were over by then would only dilute the figure.
+    # Nothing was recorded before the first one, so work items that were over by then would only dilute the figure.
     since = events[events.index(acted[0]):]
-    tickets = len(_tickets([e for e in since if e["type"] in ("spent", "intervened")]))
+    work_items = len(_work_items([e for e in since if e["type"] in ("spent", "intervened")]))
     where = Counter(f"{e['what']} at {e['step']}" if e["step"] else e["what"] for e in acted)
     waits = _waits(events, work)
-    found = {"count": len(acted), "per_ticket": len(acted) / tickets, "where": dict(where.most_common()), "median_wait_minutes": median(waited for waited, _ in waits) / 60 if waits else None, "stops_measured": len(waits)}
+    found = {"count": len(acted), "per_ticket": len(acted) / work_items, "where": dict(where.most_common()), "median_wait_minutes": median(waited for waited, _ in waits) / 60 if waits else None, "stops_measured": len(waits)}
     return found, sum(out for _, out in waits)
 
 
@@ -198,7 +198,7 @@ def _interventions(events: list[dict[str, Any]], work: Work) -> list[str]:
     found, out_of_hours = _intervention_figures(events, work)
     if not found["count"]:
         return []
-    lines = [f"Interventions per ticket: {found['per_ticket']:.2f} ({found['count']} in all)"]
+    lines = [f"Interventions per work item: {found['per_ticket']:.2f} ({found['count']} in all)"]
     lines += ["Where you stepped in:", *(f"  {n} x {what}" for what, n in list(found["where"].items())[:5])]
     if found["stops_measured"]:
         lines.append(f"Median wait on you: {found['median_wait_minutes']:.0f} min of working time, over {found['stops_measured']} stops, {out_of_hours} of them wholly out of hours")
@@ -301,8 +301,8 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
             latest: dict[str, str] = {}
             for e in attempt:
                 if e["type"] == "intervened":
-                    # An approval or self-review that a passing verdict would have saved you.
-                    step = e["step"] if e["what"] == "approve" else "handover" if e["what"] == "self-review" else ""
+                    # An approval or your-review that a passing verdict would have saved you.
+                    step = e["step"] if e["what"] == "approve" else "handover" if e["what"] == "your-review" else ""
                     if latest.get(step) == "passes":
                         saved[f"{e['what']} at {e['step']}" if e["step"] else e["what"]] += 1
                 elif e["type"] == "shadow":
@@ -329,19 +329,19 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
 
 
 def _risk_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """Each ticket's rated risk against the one its last passing review gave. Ratings nobody made, which fell back to the default, are counted apart."""
+    """Each work item's rated risk against the one its last passing review gave. Ratings nobody made, which fell back to the default, are counted apart."""
     rated: dict[tuple[str, str], tuple[str, bool]] = {}
     reviewed: dict[tuple[str, str], str] = {}
     for e in events:
-        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        work_item = (e["repo"], e["key"].removeprefix("prep-"))
         if e["type"] == "rated":
-            rated[ticket] = (e["risk"], e["by"] == "default")  # the last one, as `Store.rated` reads it
+            rated[work_item] = (e["risk"], e["by"] == "default")  # the last one, as `Store.rated` reads it
         elif e["type"] == "shadow" and e["step"] == "handover" and (reviewer := e.get("reviewer")):
-            reviewed[ticket] = reviewer["risk"]
+            reviewed[work_item] = reviewer["risk"]
     compared: dict[tuple[bool, str], Counter[str]] = defaultdict(Counter)
-    for ticket, (risk, default) in rated.items():
-        if ticket in reviewed:
-            gap = RISKS.index(reviewed[ticket]) - RISKS.index(risk)
+    for work_item, (risk, default) in rated.items():
+        if work_item in reviewed:
+            gap = RISKS.index(reviewed[work_item]) - RISKS.index(risk)
             compared[default, risk].update(["compared", "too_low" if gap > 0 else "too_high" if gap < 0 else "matched"])
     tables = {name: {risk: {k: n[k] for k in ("compared", "matched", "too_low", "too_high")} for risk in RISKS if (n := compared.get((default, risk)))} for name, default in (("rated", False), ("by_default", True))}
     return {**tables, "not_reviewed": len(rated.keys() - reviewed.keys())}
@@ -399,16 +399,16 @@ def _scores(events: list[dict[str, Any]]) -> list[str]:
 
 
 def _counted_for(merges: list[Merged], e: dict[str, Any]) -> Merged:
-    """A ticket that merged twice: an event counts for the next merge after it, or else the last."""
+    """A work item that merged twice: an event counts for the next merge after it, or else the last."""
     return merges[0] if len(merges) == 1 else next((m for m in merges if m.at >= spent_at(e)), merges[-1])
 
 
 def _merges(events: list[dict[str, Any]]) -> list[Merged]:
-    """Each merged PR with its cost: its ticket's delivery and preparing, and the runs on the PR."""
+    """Each merged PR with its cost: its work item's delivery and preparing, and the runs on the PR."""
     found = merged_prs(events)
-    by_ticket, by_pr = defaultdict(list), {}
+    by_work_item, by_pr = defaultdict(list), {}
     for m in found:
-        by_ticket[m.repo, m.key].append(m)
+        by_work_item[m.repo, m.key].append(m)
         by_pr[m.repo, m.pr.rstrip("/").rsplit("/", 1)[-1]] = m
     for e in events:
         if e["type"] != "spent":
@@ -416,20 +416,20 @@ def _merges(events: list[dict[str, Any]]) -> list[Merged]:
         if fix := PR_RUN.fullmatch(e["key"]):
             if m := by_pr.get((e["repo"], fix[1])):
                 m.spent.append(e)
-        elif rounds := by_ticket.get((e["repo"], e["key"].removeprefix("prep-"))):
+        elif rounds := by_work_item.get((e["repo"], e["key"].removeprefix("prep-"))):
             _counted_for(rounds, e).spent.append(e)
     return found
 
 
 def _send_back_figures(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """By the Monday of each week of merges: the tickets merged, and the send-backs a step made over every attempt at them."""
-    by_ticket: dict[tuple[str, str], list[Merged]] = defaultdict(list)
+    """By the Monday of each week of merges: the work items merged, and the send-backs a step made over every attempt at them."""
+    by_work_item: dict[tuple[str, str], list[Merged]] = defaultdict(list)
     weeks: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for m in merged_prs(events):
-        by_ticket[m.repo, m.key].append(m)
+        by_work_item[m.repo, m.key].append(m)
         weeks[_week(m.at)].add((m.repo, m.key))
-    sent = Counter(_week(_counted_for(merges, e).at) for e in _machine_send_backs(events) if (merges := by_ticket.get((e["repo"], e["key"]))))
-    return {week: {"merged": len(tickets), "send_backs": sent[week], "per_ticket": sent[week] / len(tickets)} for week, tickets in sorted(weeks.items())}
+    sent = Counter(_week(_counted_for(merges, e).at) for e in _machine_send_backs(events) if (merges := by_work_item.get((e["repo"], e["key"]))))
+    return {week: {"merged": len(work_items), "send_backs": sent[week], "per_ticket": sent[week] / len(work_items)} for week, work_items in sorted(weeks.items())}
 
 
 def _week(at: float) -> str:
@@ -439,7 +439,7 @@ def _week(at: float) -> str:
 
 def _send_backs(events: list[dict[str, Any]]) -> list[str]:
     lines = [f"  {week}: {n['per_ticket']:.2f} ({n['send_backs']} over {n['merged']} merged)" for week, n in _send_back_figures(events).items()]
-    return ["Send-backs per merged ticket, by week merged:", *lines] if lines else []
+    return ["Send-backs per merged work item, by week merged:", *lines] if lines else []
 
 
 def _unchanged(merges: list[Merged]) -> str:
@@ -459,7 +459,7 @@ def _long(seconds: float) -> str:
 
 
 def _lead_time(merges: list[Merged]) -> list[str]:
-    """Wall clock, as it's how long a ticket takes end to end. A leg missing either end is left out of its median."""
+    """Wall clock, as it's how long a work item takes end to end. A leg missing either end is left out of its median."""
     legs: dict[str, list[float]] = {"queued to draft": [], "draft to ready": [], "ready to merged": [], "in all": []}
     for m in merges:
         claim = next((e for e in m.attempt if e["type"] == "claimed"), None)
@@ -478,7 +478,7 @@ def _after_merge(merges: list[Merged], later: dict[str, set[tuple[str, str]]]) -
     # A later pass doesn't undo it: the merge still went out failing.
     failed = sum(any(e["type"] == "step" and e["step"] == "after-merge" and e.get("verdict") == "FAILED" for e in m.attempt) for m in checked)
     reopened, followed, reverted = (sum((m.repo, m.pr) in later[kind] for m in merges) for kind in ("reopened", "followed_up", "reverted"))
-    return f"    After merge: {failed} of {len(checked)} failed their checks, {reopened} tickets reopened, {followed} followed by a fix, {reverted} reverted"
+    return f"    After merge: {failed} of {len(checked)} failed their checks, {reopened} work items reopened, {followed} followed by a fix, {reverted} reverted"
 
 
 def _outcomes(events: list[dict[str, Any]]) -> list[str]:
@@ -517,23 +517,23 @@ def _machine_send_backs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
-    """The figures over finished tickets, the rounds those tickets spent, and how many finished."""
-    by_run, by_ticket = defaultdict(list), defaultdict(list)
+    """The figures over finished work items, the rounds those work items spent, and how many finished."""
+    by_run, by_work_item = defaultdict(list), defaultdict(list)
     for e in spent:
         by_run[(e["repo"], e["key"])].append(e)
-        by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
-    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")} - analysed(events)  # a grade alone makes no ticket one to measure
+        by_work_item[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a work item is part of what it cost
+    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")} - analysed(events)  # a grade alone makes no work item one to measure
     found: dict[str, Any] = {"finished": len(done), "first_pass": 0, "first_pass_machine": 0, "cost_per_ticket": None, "rounds_per_ticket": None}
-    ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
+    work_item_rounds = [e for repo, key in sorted(done) for e in by_work_item[f"{repo}/{key}"]]
     if done:
-        # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
+        # A step that ran twice in a work item means something sent it back. Stopping to ask a question doesn't.
         found["first_pass"] = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked") and not e.get("check")).values()) == 1 for run in done)
         by_machine = {(e["repo"], e["key"]) for e in _machine_send_backs(events)}
         found["first_pass_machine"] = len(done - by_machine)
-        total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (ticket_rounds, [e for e in ticket_rounds if e["key"].startswith("prep-")]))
+        total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (work_item_rounds, [e for e in work_item_rounds if e["key"].startswith("prep-")]))
         found["cost_per_ticket"] = {"total": total, "delivery": total - prepare, "prepare": prepare}
         found["rounds_per_ticket"] = sum(_count(by_run[run]) for run in done) / len(done)
-    return found, ticket_rounds, len(done)
+    return found, work_item_rounds, len(done)
 
 
 def _security_rounds(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -558,13 +558,13 @@ def _security(events: list[dict[str, Any]]) -> list[str]:
 def _senders(events: list[dict[str, Any]]) -> dict[str, int]:
     """Who sent work back, most first."""
     senders = Counter(e["by"] for e in _machine_send_backs(events))
-    senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your self-review's feedback
+    senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your review's feedback
     return dict((+senders).most_common())
 
 
 def _causes(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """Why work came back, by who sent it, as counts of each fixed cause. A send-back with no cause chosen, or from before causes were logged, is `unset`."""
-    sent: Counter[str] = Counter({"self-review": sum(e["type"] == "rework" for e in events)})
+    sent: Counter[str] = Counter({"your-review": sum(e["type"] == "rework" for e in events)})
     sent.update(e["by"] for e in _machine_send_backs(events) if e["by"] in ("ai-review", "copilot"))
     tagged: Counter[str] = Counter()
     found: dict[str, Counter[str]] = {}
@@ -580,7 +580,7 @@ def _causes(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
 
 def _stops(events: list[dict[str, Any]]) -> dict[str, int]:
     """Why runs stopped, most first."""
-    stops = Counter(kind_of(e["reason"], e.get("reason_code"), e.get("round_cap")) for e in events if e["type"] == "parked" or e["type"] == "waiting" and wait_in_stops(e["reason"], e.get("reason_code")))
+    stops = Counter(kind_of(e["reason"], e.get("reason_code"), e.get("round_cap")) for e in events if e.get("held_as") == "stop" or e.get("held_as") == "wait" and wait_in_stops(e["reason"], e.get("reason_code")))
     return dict(stops.most_common())
 
 
@@ -598,7 +598,7 @@ def _corrections(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     found = {}
     for repo in sorted({e["repo"] for e in events if e["type"] == "correction"}):
         records = ledger(events, repo)
-        waiting = {key: "waiting for you" if one["state"] == "proposed" else f"approved as {one.get('ticket')}, not landed" for key, one in sorted(records.items()) if one["state"] in ("proposed", "approved")}
+        waiting = {key: "waiting for you" if one["state"] == "proposed" else f"approved as {one.get('work_item')}, not landed" for key, one in sorted(records.items()) if one["state"] in ("proposed", "approved")}
         ended = Counter(one["state"] for one in records.values())
         found[repo] = {"open": waiting, "landed": ended["landed"], "rejected": ended["rejected"], "released": ended["released"]}
     return found
@@ -639,8 +639,8 @@ def _repo_of(e: dict[str, Any]) -> str:
     return e["repo"]
 
 
-def _ticket_of(e: dict[str, Any]) -> str:
-    return f"{e['repo']}/{e['key'].removeprefix('prep-')}"  # preparing a ticket is part of what it cost
+def _work_item_of(e: dict[str, Any]) -> str:
+    return f"{e['repo']}/{e['key'].removeprefix('prep-')}"  # preparing a work item is part of what it cost
 
 
 def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -653,7 +653,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
-    tables = {name: {row: _rounded(rows) for row, rows in sorted(_by(spent, key).items())} for name, key in (("by_step", _step_of), ("by_model", _model_of), ("by_repo", _repo_of), ("by_ticket", _ticket_of))}
+    tables = {name: {row: _rounded(rows) for row, rows in sorted(_by(spent, key).items())} for name, key in (("by_step", _step_of), ("by_model", _model_of), ("by_repo", _repo_of), ("by_ticket", _work_item_of))}
     return {
         "tickets_finished": head["finished"],
         "first_pass": head["first_pass"],
@@ -685,25 +685,25 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     added = [line for module in features.having("stats_lines").values() for line in module.stats_lines(events)]
     if not spent:
         return "\n".join(_board(events) + added) or "Nothing recorded yet."
-    head, ticket_rounds, done = _headline(events, spent)
-    lines = [f"Tickets finished: {head['finished']}"]
+    head, work_item_rounds, done = _headline(events, spent)
+    lines = [f"Work items finished: {head['finished']}"]
     if done:
         cost = head["cost_per_ticket"]
         lines += [
             f"First pass: {head['first_pass']} of {done}",
             f"First pass by the machine: {head['first_pass_machine']} of {done}",
-            f"Average cost per ticket (API-equivalent USD): ${cost['total']:.2f} (delivery ${cost['delivery']:.2f}, prepare ${cost['prepare']:.2f})",
-            f"Rounds per ticket: {head['rounds_per_ticket']:.2f}",
+            f"Average cost per work item (API-equivalent USD): ${cost['total']:.2f} (delivery ${cost['delivery']:.2f}, prepare ${cost['prepare']:.2f})",
+            f"Rounds per work item: {head['rounds_per_ticket']:.2f}",
         ]
     if (found := _analysis(events, spent))["finished"]:
         lines.append(f"Analysis runs finished: {found['finished']}, ${found['cost_per_run']:.2f} each")
     if senders := _senders(events):
-        tickets = len(_tickets(spent))
-        lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
+        work_items = len(_work_items(spent))
+        lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / work_items:.2f} per work item)" if work_items else "") for who, n in senders.items())]
     if found := _causes(events):
         lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
     lines += _security(events) + added + _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events) + _send_backs(events)
-    lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
+    lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By work item:", _by(spent, _work_item_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
     if watched := _watch_calls(events):
@@ -711,7 +711,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     lines += _by_size(events) + _by_depth(events)
     lines += _outside_plan(events)
     if done:
-        lines += _split(ticket_rounds, done)
+        lines += _split(work_item_rounds, done)
     lines += _cache_writes(spent) + _setup(spent) + _peak_context(events) + _corrected(events)
     if stops := _stops(events):
         lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.items())]

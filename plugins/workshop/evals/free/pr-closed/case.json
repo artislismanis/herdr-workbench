@@ -1,11 +1,11 @@
 {
-  "about": "A PR closed on GitHub ends its delivery and stops the fix running on it, and the ticket isn't moved to merged.",
+  "about": "A PR closed on GitHub ends its delivery and stops the fix running on it, and the work item isn't moved to merged.",
   "actions": [
     {
       "start": "DE-1",
       "steps": [
         "tasks",
-        "implement",
+        "build",
         "open-pr"
       ],
       "agent": {
@@ -14,9 +14,9 @@
             "tasks.md": "VERDICT: READY\n"
           }
         ],
-        "implement": [
+        "build": [
           {
-            "implement.md": "Adds the widget list.\n"
+            "build.md": "Adds the widget list.\n"
           }
         ]
       }
@@ -34,11 +34,11 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "stands": "finished",
             "landed": ""
           },
           "ci-1": {
-            "status": "running",
+            "stands": "working",
             "step": "fix-ci"
           }
         }
@@ -51,14 +51,14 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "stands": "finished",
             "landed": "closed",
             "moves": [
               "working"
             ]
           },
           "ci-1": {
-            "status": "done",
+            "stands": "finished",
             "landed": "closed"
           }
         },

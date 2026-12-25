@@ -8,7 +8,7 @@ from test_focus import PR, World
 
 class TopDone(World):
     def test_a_finished_run_leaves_no_dangling_at(self):
-        self.top(status="done", step=99, pr=PR)
+        self.top(stands="finished", step=99, pr=PR)
         said = self.said("top")
         self.assertNotRegex(said, r"\bat\s*$")
 

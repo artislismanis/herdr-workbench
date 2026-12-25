@@ -16,12 +16,12 @@
             "tasks.md": "Add the widget list.\n\nVERDICT: READY\n"
           }
         ],
-        "implement": [
+        "build": [
           {
-            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
+            "build.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
           },
           {
-            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
+            "build.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
             "checkout/tests/test_empty.py": "def test_empty_list():\n    assert widgets([]) == []\n"
           }
         ],
@@ -46,14 +46,14 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "stands": "finished",
             "steps": [
               "tasks READY",
-              "implement",
+              "build",
               "qa SKIPPED",
               "proof PASS",
               "ai-review CHANGES_NEEDED",
-              "implement",
+              "build",
               "qa PASS",
               "proof PASS",
               "ai-review PASS",

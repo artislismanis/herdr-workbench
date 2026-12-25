@@ -88,11 +88,11 @@ class Notices(unittest.TestCase):
         tools.notify = lambda title, body: self.sent.append((title, body))
         self.engine = Engine(tools, self.store, lambda run: None, FakeThrottle())
 
-    def stop(self, status="parked", reason="It broke.", at=MONDAY_NINE):
-        run = make("7", status, reason=reason)
+    def stop(self, stands="stop", reason="It broke.", at=MONDAY_NINE):
+        run = make("7", stands, reason=reason)
         self.store.save(run)
         with logged(at):
-            self.store.event(run, status, reason=reason)
+            self.store.event(run, stands, reason=reason)
         return run, stamp(self.store.history()[-1]["at"])
 
     def look(self, now):
@@ -100,8 +100,8 @@ class Notices(unittest.TestCase):
             tick.look_after(self.engine, {"repos": {}})
 
     def test_one_notice_after_half_an_hour(self):
-        for status, reason, said in (("parked", "It broke.", "It broke."), ("waiting", self.ASK, "Which tax rate?")):
-            with self.subTest(status=status):
+        for status, reason, said in (("stop", "It broke.", "It broke."), ("wait", self.ASK, "Which tax rate?")):
+            with self.subTest(stands=status):
                 self.setUp()
                 _, at = self.stop(status, reason)
                 self.look(at + 1799)
@@ -161,11 +161,11 @@ class Notices(unittest.TestCase):
             self.assertEqual(len(self.notices()), before + more, after)
 
     def talk(self, run, at):
-        run.status, run.your_turn, run.turn_at = "running", True, at
+        run.stands, run.your_turn, run.turn_at = "working", True, at
         self.store.save(run)
 
     def done(self, **fields):
-        run = make("7", "done", pr=self.PR, **fields)
+        run = make("7", "finished", pr=self.PR, **fields)
         self.store.save(run)
         with logged(MONDAY_NINE):
             self.store.event(run, "finished", pr=run.pr)
@@ -209,10 +209,10 @@ class Notices(unittest.TestCase):
     def test_a_restacked_draft_sends_no_second(self):
         run, at = self.done()
         self.waits(at)
-        run.status = "running"
+        run.stands = "working"
         self.store.save(run)
         self.look(at + 2400)
-        run.status = "done"
+        run.stands = "finished"
         self.store.save(run)
         self.look(at + 2700)
         self.assertEqual(len(self.notices()), 1)

@@ -151,7 +151,7 @@ class SecurityStep(StandIns):
         self.tools.scan = lambda work, since: scanners.scan(self.work, ["a.py"])
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
         security = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}["security"]
-        pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, security]}
+        pipeline = {"name": "x", "steps": [{"id": "build", "kind": "agent", "prompt": "build.md"}, security]}
         self.write("a.py", f"# one\nkey = '{PLANTED}'\n")
         self.run = self.engine.start("r", "1", self.root, "main", pipeline, FakeSource())
 
@@ -161,7 +161,7 @@ class SecurityStep(StandIns):
         self.run = self.engine.advance(self.run)
 
     def test_the_agent_is_told_of_the_findings_and_the_report_lists_them_whatever_it_says(self):
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         files = self.engine.store.files(self.run)
         self.assertIn(f"{files}/scanners.md", (files / "prompt-security-1.md").read_text())
         self.assertIn("`a.py:2`", (files / "scanners.md").read_text())
@@ -172,18 +172,18 @@ class SecurityStep(StandIns):
                 self.assertNotIn(PLANTED, path.read_text(errors="replace"), path)
 
     def test_a_hit_the_agent_passes_lets_the_run_go_on(self):
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         self.finish("security", "## Findings\n\nVERDICT: PASS\n")
-        self.assertNotEqual((self.run.status, self.run.reason), ("parked", self.run.reason))
+        self.assertNotEqual((self.run.stands, self.run.reason), ("stop", self.run.reason))
         self.assertGreater(self.run.step, 1)
 
     def test_a_later_round_scans_afresh(self):
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         self.finish("security", "## Findings\n\n### F1 blocking: A key in the code\n\n`a.py:2`\n\nVERDICT: CHANGES_NEEDED\n")
         files = self.engine.store.files(self.run)
         self.assertIn("github-pat", (files / "scanners.md").read_text())
         self.write("a.py", "# fixed\n")
-        self.finish("implement", "Fixed\n")
+        self.finish("build", "Fixed\n")
         self.assertEqual(self.run.pipeline["steps"][self.run.step]["id"], "security")
         self.assertNotIn("github-pat", (files / "scanners.md").read_text())
         self.assertIn(f"{files}/scanners.md", (files / "prompt-security-2.md").read_text())

@@ -14,7 +14,7 @@ AGAIN = "TOPIC: light | Stats | How is it counted?\nTOPIC: settled | Engine | Kn
 
 class OutlineAgain(unittest.TestCase):
     def setUp(self):
-        self.p = planning.Prepare("test_nothing_reaches_the_ticket_while_you_talk")
+        self.p = planning.Prepare("test_nothing_reaches_the_work_item_while_you_talk")
         self.p.setUp()
 
     def test_an_outline_made_again_gets_the_steps_of_the_new_one(self):

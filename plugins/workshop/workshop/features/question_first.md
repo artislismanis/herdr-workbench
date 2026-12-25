@@ -6,7 +6,7 @@ On a window of 130 columns or more, the detail is on the right. It follows the r
 
 It has these parts, in this order:
 
-- The number of the decision and the question, then the ticket.
+- The number of the decision and the question, then the work item.
 - `Why now`.
 - Each option in full, with the number it has on the card from `a`. The recommended one is first, with a mark.
 - The recommendation.
@@ -18,7 +18,7 @@ A row under `Parked` or `Merging by itself` asks nothing. Its detail has no ques
 
 ## Two runs on one PR
 
-The keys on a PR act on one run. A fix, reply or review comes before the ticket. You see the question of that run and never of another. The list has the number of that same question.
+The keys on a PR act on one run. A fix, reply or review comes before the work item. You see the question of that run and never of another. The list has the number of that same question.
 
 That run can have no question. You then see its state without options, and the list has no number. This happens in two cases:
 

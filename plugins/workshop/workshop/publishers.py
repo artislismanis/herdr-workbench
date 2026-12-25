@@ -1,4 +1,4 @@
-"""Publishers post an approved analysis report somewhere other than its ticket, and each gives back one link. They are `[[publishers]]` tables in config, each with a name and a command, an agent or `lead = true`."""
+"""Publishers post an approved analysis report somewhere other than its work item, and each gives back one link. They are `[[publishers]]` tables in config, each with a name and a command, an agent or `lead = true`."""
 
 import json
 import os
@@ -64,10 +64,10 @@ def _wrong(raw: dict[str, Any]) -> str:
 
 
 def warnings(publisher: dict[str, Any], state: Path | None = None) -> str:
-    """What doctor says of a publisher set up right: a command it can't run, an agent with tools that can delete, or no Lead tab to publish from."""
+    """What doctor says of a publisher set up right: a command it can't run, an agent with tools that can delete, or no Principal to publish from."""
     if "lead" in publisher:
         ready = ((state or state_root()) / "lead" / "CLAUDE.md").exists()  # written as the tab opens
-        return "" if ready else f"warning: {publisher['name']} publishes from the Lead tab, which has never been opened here. Run `workshop lead`"
+        return "" if ready else f"warning: {publisher['name']} publishes from the Principal, which has never been opened here. Run `workshop lead`"
     if "command" in publisher:
         path = Path(publisher["command"][0]).expanduser()
         return "" if os.access(path, os.X_OK) else f"{path} isn't there, or can't run"

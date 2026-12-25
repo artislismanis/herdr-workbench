@@ -175,8 +175,8 @@ def _width() -> int:
 
 
 def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
-    """What a person reads before their yes: the ticket, the ask, then each line of the diff with its number."""
-    brief = engine.store.files(run) / "brief.md"
+    """What a person reads before their yes: the work item, the ask, then each line of the diff with its number."""
+    brief = engine.store.files(run) / "work-item.md"
     title = brief.read_text(encoding="utf-8", errors="replace").partition("\n")[0].removeprefix("# ").removeprefix(f"{run.key}: ") if brief.exists() else ""
     lines = text.removesuffix("\n").split("\n")
     wide = len(str(len(lines)))
@@ -325,7 +325,7 @@ def _clear(run: Run, told: str) -> None:
 
 def _logged(engine: Engine, run: Run) -> bool:
     """Whether the log has this yes already, as it was cut off after that."""
-    last = [event["type"] for event in engine.store.events(run) if event["type"] in ("waiting", "protected_edit_applied")][-1:]
+    last = [event["type"] for event in engine.store.events(run) if event.get("held_as", event["type"]) in ("wait", "protected_edit_applied")][-1:]
     return last == ["protected_edit_applied"]
 
 
@@ -353,7 +353,7 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
     """Applies the diff a person said yes to. Returns why it didn't, or nothing."""
     if not engine.person:
         raise KeyError("only a person applies a diff to a protected file: from the board, or a terminal of their own")
-    if run.status != "waiting" or not run.edit_digest or run.current is None:
+    if run.stands != "wait" or not run.edit_digest or run.current is None:
         raise KeyError(f"{run.key} has no diff waiting for your yes")
     if digest not in (run.edit_digest, RECHECK):
         raise KeyError(f"that yes was for another diff, so nothing was applied. Read the one {run.key} waits on")

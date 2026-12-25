@@ -12,7 +12,7 @@ class DroppedRecommendsMerge(Numbered):
     extra = LANDS
 
     def test_no_option_is_recommended(self):
-        self.add("926", status="done", pr=url(926), quiet=0.1, opened=True)
+        self.add("926", stands="finished", pr=url(926), quiet=0.1, opened=True)
         self.pr(926, move="others", mine=True, state="awaiting review")
         self.store.write(DROPPED, {url(926): {"why": "The tick marked it ready and now leaves it: its second check says not safe."}})
         (one,) = [one for one in self.decisions() if one["ref"] == url(926)]

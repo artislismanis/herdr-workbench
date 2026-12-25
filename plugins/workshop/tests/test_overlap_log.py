@@ -40,7 +40,7 @@ class Builds(Case):
         git(self.main, "worktree", "add", "-q", "-b", key, str(work), "origin/main")
         self.edit(work, files or {}, commit)
         pipeline = to_draft()
-        step = next(n for n, s in enumerate(pipeline["steps"]) if s["id"] == "implement")
+        step = next(n for n, s in enumerate(pipeline["steps"]) if s["id"] == "build")
         run = Run("repo", key, str(self.main), "main", pipeline, worktree=str(work), branch=key, step=step, **fields)
         self.engine.store.save(run)
         return run
@@ -57,7 +57,7 @@ class Builds(Case):
             overlap_log.settle(self.engine, found)
 
     def logged(self, kind="overlap_found"):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def parts(self):
         return [e["parts"] for e in self.logged()]
@@ -70,7 +70,7 @@ class Look(Builds):
         self.look()
         self.look()
         [found] = self.logged()
-        self.assertEqual((found["key"], found["other"], found["parts"], found["step"], found["other_step"]), ("DE-1", "DE-2", ["a.py#one"], "implement", "implement"))
+        self.assertEqual((found["key"], found["other"], found["parts"], found["step"], found["other_step"]), ("DE-1", "DE-2", ["a.py#one"], "build", "build"))
 
     def test_different_functions_of_one_file_log_nothing(self):
         self.build("DE-1", {"a.py": ONE})
@@ -103,7 +103,7 @@ class Look(Builds):
         before = state()
         self.look()
         self.assertEqual(state(), before)
-        self.assertEqual([self.engine.store.load("repo", r.key).status for r in runs], ["running", "running"])
+        self.assertEqual([self.engine.store.load("repo", r.key).stands for r in runs], ["working", "working"])
         self.assertEqual(self.source.sent, [])
 
     def test_a_half_written_python_file_is_skipped_for_that_look(self):
@@ -119,14 +119,14 @@ class Look(Builds):
     def test_a_build_with_a_pr_or_finished_or_dropped_logs_nothing(self):
         self.build("DE-1", {"a.py": ONE})
         self.build("DE-2", {"a.py": ONE}, pr="https://github.com/o/r/pull/1")
-        self.build("DE-3", {"a.py": ONE}, status="done")
+        self.build("DE-3", {"a.py": ONE}, stands="finished")
         self.build("DE-4", {"a.py": ONE}, outcome="dropped")
         self.look()
         self.assertEqual(self.logged(), [])
 
     def test_a_stopped_build_counts(self):
         self.build("DE-1", {"a.py": ONE})
-        self.build("DE-2", {"a.py": ONE}, status="parked")
+        self.build("DE-2", {"a.py": ONE}, stands="stop")
         self.look()
         self.assertEqual(len(self.logged()), 1)
 

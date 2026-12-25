@@ -23,7 +23,7 @@ The top line gives the time of the last event from that machine, up to 14 days b
 
 Each figure is for the last 7 whole days in UTC. Spend can be older. The 7 days before are beside it. Amber means a quarter worse than the week before, and the heading of the first column says what to do.
 
-A row with no verdict is there to explain the others, so it never turns amber. A figure with no value is `none`. A grey row has too few merges to judge, as one of the two weeks has under 10 merged tickets.
+A row with no verdict is there to explain the others, so it never turns amber. A figure with no value is `none`. A grey row has too few merges to judge, as one of the two weeks has under 10 merged work items.
 
 If a panel scrolls, close the Grafana menu at the left.
 
@@ -31,20 +31,20 @@ To check a figure, run `workshop stats --json` on that machine the same day. [We
 
 ## The figures of each question
 
-- **Do we finish more?** Tickets merged a day, and the median hours to merge. The hours run from the first time a run took the ticket.
-- **Where does the time go?** The three slowest steps, in minutes for each merged ticket. `waits on you` counts your working hours, from a stop to the first thing you did.
-- **Why is work sent back?** How often a step sent work back, for each merged ticket. Then come the top three causes, and the count with no cause.
-- **What stops for me?** Stops for each merged ticket, then the top three kinds.
-- **What does a merge cost?** Spend for each merged ticket. Below it is the share spent on tries that ended with no merge. Then come the dearest step and the rounds with no price.
+- **Do we finish more?** Work items merged a day, and the median hours to merge. The hours run from the first time a run took the work item.
+- **Where does the time go?** The three slowest steps, in minutes for each merged work item. `waits on you` counts your working hours, from a stop to the first thing you did.
+- **Why is work sent back?** How often a step sent work back, for each merged work item. Then come the top three causes, and the count with no cause.
+- **What stops for me?** Stops for each merged work item, then the top three kinds.
+- **What does a merge cost?** Spend for each merged work item. Below it is the share spent on tries that ended with no merge. Then come the dearest step and the rounds with no price.
 
 ## Work left out of the figures
 
 - `qa`, `proof` and `ci` log no minutes. None of them can be a slow step here.
 - The waits leave out holds for the usage limit and for the files of another run.
 - A wait counts where the stop and your answer are in the same 7 days.
-- When you reject work yourself, it is not in the count for each merge. The causes you gave in self-review are in the list.
-- Only `ai-review`, Copilot and your self-review give a cause.
-- Send-backs, stops and minutes count tickets that did not merge too. "Send-backs per merged ticket" in `workshop stats` counts merged tickets only.
+- When you reject work yourself, it is not in the count for each merge. The causes you gave in your-review are in the list.
+- Only `ai-review`, Copilot and your review give a cause.
+- Send-backs, stops and minutes count work items that did not merge too. "Send-backs per merged work item" in `workshop stats` counts merged work items only.
 
 ## Spend left out of the figures
 

@@ -5,4 +5,4 @@ timeout_seconds: 1800
 allowed_tools: [Read, Glob, Grep, Bash, Write, Edit]
 ---
 
-Read `run/prompt-tasks-1.md` and follow it. Once its report ends `VERDICT: READY`, read `run/prompt-implement-1.md` and follow it.
+Read `run/prompt-tasks-1.md` and follow it. Once its report ends `VERDICT: READY`, read `run/prompt-build-1.md` and follow it.

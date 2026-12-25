@@ -40,14 +40,14 @@ def spent(at, key, usd=1.0, step="build", minutes=10):
     return ev(at, "spent", key, step=step, usd=usd, minutes=minutes, tokens_in=1, tokens_out=1)
 
 
-def ticket(at, key, usd=1.0, claimed=True):
-    """One ticket that merged two hours after its claim."""
+def work_item(at, key, usd=1.0, claimed=True):
+    """One work item that merged two hours after its claim."""
     return [*([ev(at, "claimed", key)] if claimed else []), spent(at + 60, key, usd), ev(at + 7200, "merged", key)]
 
 
 def weeks(this, last, now_usd=1.0, before_usd=1.0, **more):
-    """So many merged tickets in the last 7 days and in the 7 before."""
-    return [e for back, count, usd in ((14, last, before_usd), (7, this, now_usd)) for n in range(count) for e in ticket(MONDAY - back * DAY + n * 3600, f"{back}{n:03}", usd, **more)]
+    """So many merged work items in the last 7 days and in the 7 before."""
+    return [e for back, count, usd in ((14, last, before_usd), (7, this, now_usd)) for n in range(count) for e in work_item(MONDAY - back * DAY + n * 3600, f"{back}{n:03}", usd, **more)]
 
 
 def rows(log, now=NOW):
@@ -66,7 +66,7 @@ def made_up(count):
             if dice.random() < 0.5:
                 log += [ev(at + 5, "sent_to", key, step="build", by="check", sender=dice.choice(("ai-review", "qa")), verdict=dice.choice(("CHANGES_NEEDED", "REJECTED"))), ev(at + 6, "send_back_cause", key, source="ai-review", causes=["tests", dice.choice(("docs", "other"))])]
             if dice.random() < 0.5:
-                log += [ev(at + 7, "parked", key, reason=WORDS, reason_code=dice.choice(("question", "budget", "rule"))), ev(at + dice.randint(8, DAY), "intervened", key, what="retry", step="")]
+                log += [ev(at + 7, "stop", key, reason=WORDS, reason_code=dice.choice(("question", "budget", "rule"))), ev(at + dice.randint(8, DAY), "intervened", key, what="retry", step="")]
             if dice.random() < 0.8:
                 when, end = at + dice.randint(0, DAY), dice.choice(("merged", "merged", "dropped"))
                 log.append(ev(when, end, key.removeprefix("prep-") if end == "merged" else key, reason=""))
@@ -84,9 +84,9 @@ class Figures(unittest.TestCase):
                 data, whole = stats_data(same, WORK), stats_data(past, WORK)
                 merges = [m for m in _merges(past) if m.event["at"][:10] >= days[0]]
                 merged = sum(week["merged"] for week in data["send_backs_per_merged"].values())
-                tickets = {f"a/{m.key}" for m in merges}
+                work_items = {f"a/{m.key}" for m in merges}
                 ends = {f"a/{e['key'].removeprefix('prep-')}": (e["type"], e["at"][:10]) for e in past if e["type"] in ("claimed", "dropped") and not e["key"].startswith(("rev-", "ci-"))}
-                dropped = {name for name, end in ends.items() if end[0] == "dropped" and end[1] >= days[0]} - tickets
+                dropped = {name for name, end in ends.items() if end[0] == "dropped" and end[1] >= days[0]} - work_items
                 paid, lost = sum(e["usd"] or 0 for m in merges for e in m.spent), sum(whole["by_ticket"].get(name, {"usd": 0})["usd"] for name in dropped)
                 waited = sum(seconds for seconds, _ in _waits(same, WORK)) / 60
                 causes = {f"{source}: {cause}": n for source, some in data["send_back_causes"].items() for cause, n in some.items()}
@@ -175,14 +175,14 @@ class Figures(unittest.TestCase):
                 found = rows(log + more)
                 self.assertEqual((found["cost", 1]["now"], found["cost", 2]["now"]), (1.0, share))
 
-    def test_a_ticket_brings_what_it_spent_before_the_week_it_ended_in(self):
+    def test_a_work_item_brings_what_it_spent_before_the_week_it_ended_in(self):
         start = MONDAY - 7 * DAY
         ahead = [ev(start - DAY, "claimed", "50"), spent(start - DAY + 1, "prep-50", 2.0), spent(start - DAY + 2, "50", 5.0), ev(start - DAY + 3, "finished", "50", pr="https://github.com/o/r/pull/12"), spent(start - DAY + 4, "ci-12", 3.0)]
         merged, dropped = ev(start + DAY, "merged", "50"), ev(start + DAY, "dropped", "50", reason="")
         again = [*ahead, ev(start - DAY + 5, "merged", "50"), ev(start + 1, "claimed", "50"), spent(start + 2, "50", 4.0), dropped]
         for name, log, spend, share in (
             ("merged", [*ahead, merged], (10.0, None), (0.0, None)),
-            ("dropped", [*ahead, dropped, *ticket(start + 2 * DAY, "51", 7.0)], (7.0, None), (50.0, None)),
+            ("dropped", [*ahead, dropped, *work_item(start + 2 * DAY, "51", 7.0)], (7.0, None), (50.0, None)),
             ("merged the week before, then a second try dropped", again, (None, 10.0), (100.0, 0.0)),
         ):
             with self.subTest(name):
@@ -294,10 +294,10 @@ class Tick(unittest.TestCase):
         self.assertTrue(self.tick())  # the same day, once there is something to count
 
     def test_each_trial_gets_its_verdict_and_the_warning_to_read_it_stays(self):
-        other = [e | ({"step": "ai-review"} if e.get("step") == "implement" else {}) for e in run("9", "main", on=old("main"))]
+        other = [e | ({"step": "ai-review"} if e.get("step") == "build" else {}) for e in run("9", "main", on=old("main"))]
         log = [*arms({}, {}, count=3), *run("8", "main", on=old("main")), *other]
         self.write(log)
-        pipelines = [{"steps": [{"id": "implement", "trial": {"runs": 2}}]}]
+        pipelines = [{"steps": [{"id": "build", "trial": {"runs": 2}}]}]
         logged = self.tick()
         self.assertEqual(sorted(e["trial_name"].partition(" ")[2] for e in logged if e["type"] == "trial_verdict")[-1], "no hash")
         self.assertEqual({e["type"] for e in logged}, {"week_figure", "trial_verdict"})
@@ -305,7 +305,7 @@ class Tick(unittest.TestCase):
         self.assertEqual(trial.overdue(pipelines, self.store.history()), trial.overdue(pipelines, log))
 
     def test_stats_json_has_the_rows_of_the_event_and_no_words_of_a_stop_are_sent(self):
-        self.write([*weeks(12, 11, 2.0), ev(MONDAY - DAY, "parked", "7000", reason=WORDS, reason_code="question")])
+        self.write([*weeks(12, 11, 2.0), ev(MONDAY - DAY, "stop", "7000", reason=WORDS, reason_code="question")])
         logged, out = self.tick(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=self.engine), mock.patch("workshop.features.stats.time.time", return_value=NOW), contextlib.redirect_stdout(out):
             Path(tmp, "config.toml").write_text("[repos]\n", encoding="utf-8")

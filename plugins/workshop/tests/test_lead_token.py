@@ -65,7 +65,7 @@ class Tabs(unittest.TestCase):
         local, flag, typed = self.open(Tools("agent-token-for-tests", "read-token-for-tests"))
         for path in (local, flag):
             self.assertFalse(set(agent_env()) & set(json.loads(path.read_text()).get("env", {})))
-        self.assertEqual(typed, f"claude --settings {shlex.quote(str(flag))} --name Lead")
+        self.assertEqual(typed, f"claude --settings {shlex.quote(str(flag))} --name Principal")
 
     def test_the_token_is_never_in_the_command_typed_into_the_pane(self):
         self.assertNotIn(LEAD, self.open(Tools(lead_token=LEAD))[2])
@@ -77,7 +77,7 @@ class Doctor(unittest.TestCase):
         path = Path(tempfile.mkdtemp()) / "lead"
         path.write_text(LEAD)
         path.chmod(0o644)
-        self.assertIn("warning: others can read", token_file(path, "Lead token file").note)
+        self.assertIn("warning: others can read", token_file(path, "Principal token file").note)
         for env, token, warns in ((agent_env(), LEAD, True), (agent_env(), "other", False), ({}, LEAD, False)):
             with mock.patch.dict(os.environ, env), mock.patch("workshop.gh_login.callers_token", return_value=token):
                 self.assertEqual("warning:" in lead_login(LEAD).note, warns)
@@ -90,7 +90,7 @@ class Doctor(unittest.TestCase):
             import subprocess
             return subprocess.CompletedProcess(argv, 0, "HTTP/2.0 200 OK\ngithub-authentication-token-expiration: 2999-01-01 00:00:00 UTC\n", "")
 
-        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=Result("r git uses the Lead token", True)):
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=Result("r git uses the Principal token", True)):
             found = list(lead_token_checks("r", Path("/r"), LEAD))
         self.assertEqual([r.ok for r in found], [True] * 4)
         self.assertIn("the token expires 2999-01-01", found[0].note)
@@ -108,7 +108,7 @@ class Doctor(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 1, "", "denied")
             return subprocess.CompletedProcess(argv, 1, "HTTP/2.0 404 Not Found\n", "Not Found")
 
-        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=Result("r git uses the Lead token", True)):
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=Result("r git uses the Principal token", True)):
             found = list(lead_token_checks("r", Path("/r"), LEAD))
         self.assertEqual([r.ok for r in found], [False, True, False, True])
 
@@ -116,12 +116,12 @@ class Doctor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             passed = Result("p", True)
-            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.lead_token_checks", return_value=[Result("r Lead", True)]) as checks:
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.lead_token_checks", return_value=[Result("r Principal", True)]) as checks:
                 _repo("r", {"path": tmp}, {}, [])
                 checks.assert_not_called()
                 found = _repo("r", {"path": tmp}, {}, [], lead=LEAD)
             checks.assert_called_once_with("r", Path(tmp), LEAD)
-            self.assertIn("r Lead", [r.name for r in found])
+            self.assertIn("r Principal", [r.name for r in found])
 
     def test_the_whole_doctor_checks_the_file_and_hides_the_token(self):
         path = Path(tempfile.mkdtemp()) / "lead"
@@ -130,7 +130,7 @@ class Doctor(unittest.TestCase):
         shown = [Result("r launch", False, f"saw {LEAD}", f"saw {LEAD}")]
         with mock.patch("workshop.doctor._repo", side_effect=lambda *args: [args[9](r) for r in shown]) as repo, mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
             found = doctor({"github": {"lead_token_file": str(path)}, "repos": {"r": {}}}, lead=LEAD)
-        self.assertIn("Lead token file", [r.name for r in found])
+        self.assertIn("Principal token file", [r.name for r in found])
         self.assertEqual(repo.call_args.args[7], LEAD)
         self.assertNotIn(LEAD, repr(found))
 

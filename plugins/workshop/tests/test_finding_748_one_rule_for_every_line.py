@@ -17,10 +17,10 @@ class OneRule(Case):
     def test_a_title_takes_only_the_room_the_name_leaves(self):
         self.put(*delivery("DATA-1234", 1234))
         bare = {width: self.found(width, "$1.00   1r") for width in WIDTHS}
-        one = run("DATA-1234", "done", landed="merged", pr=PR.format(1234))
+        one = run("DATA-1234", "finished", landed="merged", pr=PR.format(1234))
         one.repo = REPO
         self.store.save(one)
-        (self.store.files(one) / "brief.md").write_text("# DATA-1234: Add the filter\n", encoding="utf-8")
+        (self.store.files(one) / "work-item.md").write_text("# DATA-1234: Add the filter\n", encoding="utf-8")
         for width in WIDTHS:
             with self.subTest(width=width):
                 titled = self.found(width, "$1.00   1r")
@@ -28,7 +28,7 @@ class OneRule(Case):
                 self.assertTrue(name.endswith("/DATA-1234 #1234"), name)
                 self.assertTrue(titled.startswith(f"{name} "), titled)
 
-    def test_the_dearest_line_keeps_the_ticket(self):
+    def test_the_dearest_line_keeps_the_work_item(self):
         self.put(*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=123.45))
         for width in WIDTHS:
             with self.subTest(width=width):

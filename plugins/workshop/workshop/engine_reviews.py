@@ -1,4 +1,4 @@
-"""Reviews: of other people's PRs, your self-review of a delivery and its handover, replies to comments, and the shadow verdict."""
+"""Reviews: of other people's PRs, your review of a delivery and its handover, replies to comments, and the shadow verdict."""
 
 import json
 from pathlib import Path
@@ -61,7 +61,7 @@ class Reviews:
 
     def review(self, run: Run, fresh: bool = False) -> str:
         """Opens the change in hunk with the reviewer's notes on it."""
-        if not run.pr and run.status not in ("parked", "waiting"):  # a stopped run's card opens its diff
+        if not run.pr and run.stands not in ("stop", "wait"):  # a stopped run's card opens its diff
             raise KeyError(f"{run.key} has no PR to review yet")
         self._look_alikes(run)
         work, kept = Path(run.worktree), self.store.files(run)
@@ -86,7 +86,7 @@ class Reviews:
         return "\n".join(lines + [f"  {n['file']}:{n['line']} {n['note']}" for n in outside])
 
     def reviewer_report(self, run: Run) -> tuple[str, str]:
-        """The report of an independent review or a second check, or why it gives no verdict: features/second_check.md. A verdict comes from no other read."""
+        """The report of a second AI review or a second check, or why it gives no verdict: features/second_check.md. A verdict comes from no other read."""
         report = self._report(run, run.pipeline["steps"][-1])
         text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
         if run.judged_at or run.landed:  # the verdict is taken, and its checkout can be gone
@@ -108,14 +108,14 @@ class Reviews:
         return "it changed after its agent ended the turn." if changed > ended else ""
 
     def _suite(self, run: Run) -> str:
-        """What an independent review is told to run: less where CI passed on the very files it reads."""
+        """What a second AI review is told to run: less where CI passed on the very files it reads."""
         full = "Run the test files that cover the change yourself." if run.commands.get("touched") else "Run the repo's own checks yourself."
         if not run.pr or run.baseline:
             return full
         try:
             head, checks = self.tools.checks(run.pr)
         except STOPS as failed:
-            self.store.event(run, "check_failed", reason=f"CI before the independent review: {failed}")
+            self.store.event(run, "check_failed", reason=f"CI before the second AI review: {failed}")
             return full
         tests = [c for c in checks if c["name"] == "test"]
         if head != run.read_head or not tests or not all(c["state"] == "SUCCESS" and c["link"] for c in tests):
@@ -149,7 +149,7 @@ class Reviews:
             self.card_late(run, text)
             return
         if blocking:
-            run.conclude("reviewed", "The independent review asked for changes.")
+            run.conclude("reviewed", "The second AI review asked for changes.")
             self.save(run)
             return
         notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] not in BLOCKS]
@@ -159,7 +159,7 @@ class Reviews:
         run.offered = True
         self.ask_again(run, "\n".join([
             f"Ask: Approve and merge {run.pr} at {run.read_head[:7]}?",
-            f"Why now: An independent review read {run.read_head[:7]} and found nothing blocking.",
+            f"Why now: A second AI review read {run.read_head[:7]} and found nothing blocking.",
             f"Why now: {'Notes: ' + '; '.join(notes) + '.' if notes else 'It has no notes.'} A push after that ends this offer.",
             f"Option 1: Approve and merge it at {run.read_head[:7]}.",
             "Option 2: Leave it unmerged, and say what to change.",
@@ -175,12 +175,12 @@ class Reviews:
             return False
 
     def end_if_merged(self, run: Run) -> Run:
-        """Ends an independent review whose PR has merged. One that found something blocking, or owes a verdict, goes to you instead."""
+        """Ends a second AI review whose PR has merged. One that found something blocking, or owes a verdict, goes to you instead."""
         # A go that waits on this run's offer closes the offer itself, once it has said how the merge went.
         if not run.ends_on_merge or self.store.read(MERGING).get(run.pr, {}).get("run") == f"{run.repo}/{run.key}" or not self._pr_merged(run):
             return run
         try:
-            if run.status == "running" and self._mid_turn(run):
+            if run.stands == "working" and self._mid_turn(run):
                 return run  # its report is read once the turn ends
             run.queued_at, run.queued_prompt, run.wake_at = 0.0, "", 0.0
             report = self._report(run, run.pipeline["steps"][-1])
@@ -218,7 +218,7 @@ class Reviews:
         return status in ("working", "blocked") or self._in_background(run, run.pipeline["steps"][-1], status)
 
     def card_late(self, run: Run, text: str, why: str = "", report: Path | None = None) -> None:
-        """Puts what an independent review found to you, or `why` it gives no verdict, as no reply run can start on a merged PR."""
+        """Puts what a second AI review found to you, or `why` it gives no verdict, as no reply run can start on a merged PR."""
         report = report or self._report(run, run.pipeline["steps"][-1])
         blocking = blocking_ids(text)
         found = [f"{f['id']}: {f['summary']}" for f in findings(text) or [] if f["id"] in blocking]
@@ -228,7 +228,7 @@ class Reviews:
             f"Ask: {run.pr} merged, and its review gives no verdict. Will you check it?" if why else f"Ask: {run.pr} merged with a fault its review found. Will you fix it?",
             f"Why now: No verdict, as {why}" if why else f"Why now: {'; '.join(found) or 'The review asks for changes'}.",
             f"Why now: {f'The full report is in {report}. ' if report.exists() else ''}No reply can start on a merged PR.",
-            "Option 1: Yes. You read what merged, as workshop can't judge it." if why else "Option 1: Yes. You open a ticket for the fix, as workshop opens none.",
+            "Option 1: Yes. You read what merged, as workshop can't judge it." if why else "Option 1: Yes. You open a work item for the fix, as workshop opens none.",
             "Option 2: No. The code stays as it merged.",
             "Recommendation: 1, as no review stands behind the merge." if why else "Recommendation: 1, as the review calls it blocking.",
         ]), "question")
@@ -310,16 +310,16 @@ class Reviews:
         """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""
         self.forget_offer(run)
         run.reason, run.blocked_at = "", 0.0
-        self.store.event(run, "answered", **run.conclude("reviewed", "You settled what the independent review asked."))
+        self.store.event(run, "answered", **run.conclude("reviewed", "You settled what the second AI review asked."))
         self.save(run)
         if "Not merged" in text:
             self.tools.notify(f"Workshop: {run.key} wasn't merged", f"{run.pr} was not merged. {text}")
         return run
 
-    def self_review(self, run: Run) -> None:
+    def your_review(self, run: Run) -> None:
         """Your look at a delivery counts once each time it's handed to you, however often you reopen it."""
         if self.delivered(run) and not run.self_reviewed:
-            self._intervened(run, "self-review")
+            self._intervened(run, "your-review")
             run.self_reviewed = True
             self.save(run)
 
@@ -349,7 +349,7 @@ class Reviews:
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
         protected_edit.list_files(self, run)
-        self.self_review(run)
+        self.your_review(run)
 
     def ready(self, run: Run) -> Run:
         """Your go on a finished draft: any fixes go first, then the PR opens to reviewers."""
@@ -435,7 +435,7 @@ class Reviews:
 
     def send_replies(self, run: Run) -> Run:
         """Your go: fixes first, so a reply that says fixed is true when it lands. Sent ones are recorded, so a retry doesn't repeat them."""
-        if not run.replying or run.status != "done":
+        if not run.replying or run.stands != "finished":
             raise KeyError(f"{run.key} has no replies waiting")
         self._look_alikes(run)  # or the count below is 0, and a reply says fixed for a commit that never left
         work = Path(run.worktree)
@@ -541,9 +541,9 @@ class Reviews:
         return found
 
     def _source_kind(self, run: Run) -> str:
-        """The sweep that filed the ticket, from the log, as a ticket's text can be edited to claim one."""
+        """The sweep that filed the work item, from the log, as a work item's text can be edited to claim one."""
         for e in self.store.history():
-            if e["type"] == "created" and e["repo"] == run.repo and e.get("ticket") == run.key and e["key"].startswith("sweep-"):
+            if e["type"] == "created" and e["repo"] == run.repo and e.get("work_item") == run.key and e["key"].startswith("sweep-"):
                 return e["key"].removeprefix("sweep-").rpartition("-")[0]
         return "ticket"
 
@@ -567,13 +567,13 @@ class Reviews:
         return "" if autoapprove.eligibility(self.store.history(), run.repo, source, self.clock())[2] else source
 
     def _auto_ready(self, run: Run, source: str) -> bool:
-        """Marks the draft ready in place of your self-review. It never merges. Where GitHub refuses, the draft comes to you as usual."""
+        """Marks the draft ready in place of your review. It never merges. Where GitHub refuses, the draft comes to you as usual."""
         try:
             self.tools.mark_ready(Path(run.worktree), run.pr)
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"auto-approve: {failed}")
             return False
-        run.opened, run.handed_at = True, 0.0  # no self-review of yours to cost
+        run.opened, run.handed_at = True, 0.0  # no your-review of yours to cost
         self.store.event(run, "auto_approved", source=source, pr=run.pr)
         self.save(run)
         self._post(run, "Marked ready for review, as auto-approve passed it.")
@@ -608,13 +608,13 @@ class Reviews:
             return ""
 
     def rework(self, run: Run) -> Run:
-        """The plan you agreed in self-review is built, checked and reviewed again before the draft comes back to you."""
+        """The plan you agreed in your-review is built, checked and reviewed again before the draft comes back to you."""
         plan = self.store.files(run) / "rework.md"
-        if not self.delivered(run) or not plan.exists() or "implement" not in [s["id"] for s in run.pipeline["steps"]]:
+        if not self.delivered(run) or not plan.exists() or "build" not in [s["id"] for s in run.pipeline["steps"]]:
             return run
         try:
-            self._take_back(run, "Building the changes agreed in self-review.")
-        except STOPS as failed:  # such as a PR merged or closed since: the tick goes on to check_tickets, which lands it
+            self._take_back(run, "Building the changes agreed in your-review.")
+        except STOPS as failed:  # such as a PR merged or closed since: the tick goes on to check_work_items, which lands it
             self.store.event(run, "check_failed", reason=f"rework: {failed}")
             return run
         kept = self.store.files(run) / "rework-plan.md"
@@ -626,37 +626,37 @@ class Reviews:
             notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
         from .features import ladder  # here, as `workshop update` loads no feature file
 
-        run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
-        ladder.back(run, run.step, "self-review")
+        run.stands, run.reason, run.step, run.phase = "working", "", run.index_of("build"), ""
+        ladder.back(run, run.step, "your-review")
         run.next_prompt, run.sent_back = "rework.md", ""
         self.save(run)
         return self.advance(run)
 
     def cause(self, run: Run, words: str) -> None:
-        """The causes you chose for your latest self-review send-back that has none yet. It adds to the log only, so a send-back never waits on it."""
+        """The causes you chose for your latest your-review send-back that has none yet. It adds to the log only, so a send-back never waits on it."""
         sent = self.store.events(run)
-        if sum(e["type"] == "rework" for e in sent) <= sum(e["type"] == "send_back_cause" and e["source"] == "self-review" for e in sent):
-            raise KeyError(f"{run.key} has no send-back from your self-review that lacks a cause")
-        self.store.event(run, "send_back_cause", source="self-review", causes=causes.chosen(words) or ["other"])
+        if sum(e["type"] == "rework" for e in sent) <= sum(e["type"] == "send_back_cause" and e["source"] == "your-review" for e in sent):
+            raise KeyError(f"{run.key} has no send-back from your review that lacks a cause")
+        self.store.event(run, "send_back_cause", source="your-review", causes=causes.chosen(words) or ["other"])
 
-    def _cost_self_review(self, run: Run) -> None:
+    def _cost_your_review(self, run: Run) -> None:
         if not run.handed_at:
             return
         spent = self.tools.spent(Path(run.worktree), run.handed_at, self.clock())
         run.handed_at = 0.0
         if spent["turns"]:
-            self.store.event(run, "spent", step="self-review", **spent)
+            self.store.event(run, "spent", step="your-review", **spent)
 
     def _take_back(self, run: Run, said: str) -> None:
-        """A delivery goes back into the pipeline on your word in self-review."""
+        """A delivery goes back into the pipeline on your word in your-review."""
         self._end_review(run.repo, run.pr, run)
-        self._cost_self_review(run)
+        self._cost_your_review(run)
         self._end_github_wait(run)
-        self._lose_go(run, "went back to work after self-review")
+        self._lose_go(run, "went back to work after your-review")
         if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
             self.tools.mark_draft(Path(run.worktree), run.pr)
             run.opened = False
-        self.self_review(run)  # it came out of your review, however you opened it
+        self.your_review(run)  # it came out of your review, however you opened it
         self._fresh_rounds(run)
         self._forget_tests(run)
         self._new_guidance(run)

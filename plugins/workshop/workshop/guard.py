@@ -1,4 +1,4 @@
-"""Ticket text steers the agent, so a ticket only runs if you were the last person to change it."""
+"""Work item text steers the agent, so a work item only runs if you were the last person to change it."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,7 +16,7 @@ def _when(stamp: str) -> datetime:
 
 
 def check(changes: list[Change], me: str, overrides: list[str]) -> str:
-    """The reason to skip the ticket, or nothing. An override covers only what came before it."""
+    """The reason to skip the work item, or nothing. An override covers only what came before it."""
     people = [c for c in changes if c.human]
     if not people:
         return ""

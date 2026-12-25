@@ -55,7 +55,7 @@ class Checkouts(unittest.TestCase):
         checkouts.sync_checkouts(self.engine, self.cfg)
 
     def logged(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def test_a_clean_checkout_behind_github_ends_at_its_commit_with_its_files(self):
         self.push("Second")

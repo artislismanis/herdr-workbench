@@ -47,34 +47,34 @@ class Profile(unittest.TestCase):
         self.assertNotIn("--disable-slash-commands", args)
 
     def test_a_builder_keeps_the_default_tools(self):
-        args, settings, _ = launch_profile(blocks()["implement"], WORK, skills=False)
+        args, settings, _ = launch_profile(blocks()["build"], WORK, skills=False)
         self.assertFalse(any(a.startswith("--tools") for a in args))
         self.assertIn("--strict-mcp-config", args)
         self.assertEqual((settings["autoMemoryEnabled"], settings["permissions"]), (False, {"deny": protected_edits(WORK)}))
 
     def test_a_step_that_names_a_server_leaves_connectors_to_the_allowlist(self):
-        args, *_ = launch_profile(blocks()["implement"] | {"mcp": ["slack"]}, WORK, skills=True)
+        args, *_ = launch_profile(blocks()["build"] | {"mcp": ["slack"]}, WORK, skills=True)
         self.assertNotIn("--strict-mcp-config", args)
         self.assertEqual(agent_settings(WORK, ["slack"])["allowedMcpServers"], [{"serverName": "slack"}])
 
-    def test_a_tagged_agent_tells_telemetry_its_repo_ticket_and_step(self):
+    def test_a_tagged_agent_tells_telemetry_its_repo_work_item_and_step(self):
         with mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OTEL_RESOURCE_ATTRIBUTES", None)
-            settings = launch_profile(blocks()["implement"], WORK, skills=False, tags={"repo": "my repo", "ticket": "DE-1", "cell": "S-low", "round": "2", "role": "run", "step": "implement"}).settings
-        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=my%20repo,ticket=DE-1,cell=S-low,round=2,role=run,step=implement")
+            settings = launch_profile(blocks()["build"], WORK, skills=False, tags={"repo": "my repo", "ticket": "DE-1", "cell": "S-low", "round": "2", "role": "run", "step": "build"}).settings
+        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=my%20repo,ticket=DE-1,cell=S-low,round=2,role=run,step=build")
 
     def test_your_own_telemetry_tags_stay_ahead_of_ours(self):
         with mock.patch("workshop.tools.claude_settings", return_value={"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}):
-            settings = launch_profile(blocks()["implement"], WORK, skills=False, tags={"step": "implement"}).settings
-        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "host=dev,step=implement")
+            settings = launch_profile(blocks()["build"], WORK, skills=False, tags={"step": "build"}).settings
+        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "host=dev,step=build")
 
     def test_an_untagged_launch_sets_no_telemetry_tags(self):
-        self.assertNotIn("OTEL_RESOURCE_ATTRIBUTES", launch_profile(blocks()["implement"], WORK, skills=False).settings["env"])
+        self.assertNotIn("OTEL_RESOURCE_ATTRIBUTES", launch_profile(blocks()["build"], WORK, skills=False).settings["env"])
 
-    def test_a_handed_over_worktree_counts_your_session_as_self_review(self):
+    def test_a_handed_over_worktree_counts_your_session_as_your_review(self):
         with mock.patch("workshop.tools.claude_settings", return_value={}):
             launch = launch_profile(blocks()["tasks"], WORK, skills=False, tags={"repo": "r", "ticket": "DE-1", "step": "tasks"})
-        self.assertEqual(launch.handed_over().settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=self-review")
+        self.assertEqual(launch.handed_over().settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=your-review")
         self.assertEqual(launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=tasks")
 
     def test_prompt_suggestions_are_off_at_launch_and_in_a_handed_over_worktree(self):
@@ -99,23 +99,23 @@ class HiddenTests(unittest.TestCase):
         return json.loads(flag.read_text())["permissions"]["deny"], (work / ".claude" / "settings.local.json").read_text()
 
     def test_a_builder_is_refused_them_at_launch_and_on_a_resume(self):
-        flag, local = self.start("implement", self.FOLDER, repo())
+        flag, local = self.start("build", self.FOLDER, repo())
         for deny in (flag, json.loads(local)["permissions"]["deny"]):
             self.assertLessEqual(set(self.RULES), set(deny))
 
     def test_their_writer_is_not_refused_them_even_after_a_builder(self):
         work = repo()
-        _, left = self.start("implement", self.FOLDER, work)
+        _, left = self.start("build", self.FOLDER, work)
         flag, local = self.start("acceptance-tests", None, work, before=left)
         for deny in (flag, json.loads(local)["permissions"]["deny"]):
             self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
             self.assertIn(f"Edit(/{work}/**)", deny)
 
     def test_without_the_step_the_settings_are_as_they_were(self):
-        flag, local = self.start("implement", None, repo())
+        flag, local = self.start("build", None, repo())
         for deny in (flag, json.loads(local)["permissions"]["deny"]):
             self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
-        self.assertEqual(launch_profile(blocks()["implement"], WORK, skills=False).settings["permissions"], {"deny": protected_edits(WORK)})
+        self.assertEqual(launch_profile(blocks()["build"], WORK, skills=False).settings["permissions"], {"deny": protected_edits(WORK)})
 
 
 class Saw(unittest.TestCase):
@@ -156,7 +156,7 @@ class Started(unittest.TestCase):
 
     def test_a_builder_after_a_read_only_round_is_not_locked_out_of_the_code(self):
         _, _, local, work = self.start(blocks()["tasks"])
-        again = json.loads(keep_on_resume(work, "", "", json.dumps(local), launch=launch_profile(blocks()["implement"], work, skills=False)))
+        again = json.loads(keep_on_resume(work, "", "", json.dumps(local), launch=launch_profile(blocks()["build"], work, skills=False)))
         self.assertNotIn(f"Edit(/{work}/**)", again["permissions"]["deny"])
         self.assertEqual(again["autoMemoryEnabled"], False)
 

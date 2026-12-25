@@ -13,7 +13,7 @@ from .store import Store
 
 LINE = re.compile(r"^\s*[-*+] Live check: `(?P<recipe>[^`]+)` on `(?P<repo>[^`]+)`, \$(?P<budget>\d+(?:\.\d+)?)(?P<spans>(?:, with(?: `[^`]+`(?:,| and)?)+)?)\s*$")
 SPAN = re.compile(r"`([^`]+)`")
-KEYS = {"stack": bool, "pipeline": str, "max_active": int}  # a key that loosens the guard or runs shell never comes from ticket text
+KEYS = {"stack": bool, "pipeline": str, "max_active": int}  # a key that loosens the guard or runs shell never comes from work item text
 MAX_USD = 10.0
 FOLDER = "live-checks"
 OVER = "over-budget"  # in the check's folder once its runs were dropped for spending the budget

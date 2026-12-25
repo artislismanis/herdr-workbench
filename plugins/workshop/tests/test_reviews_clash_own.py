@@ -30,9 +30,9 @@ class OwnClashReview(Case):
         self.addCleanup(env.stop)
 
     def at_the_clash_review(self):
-        pipeline = validate(expand({"steps": ["implement", "ai-review", "security"]}, "mine"))
+        pipeline = validate(expand({"steps": ["build", "ai-review", "security"]}, "mine"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
         self.engine._add_clash_fix(run, Path(run.worktree), "newbase", ["app.py"])
         run = self.engine.advance(run)
@@ -41,7 +41,7 @@ class OwnClashReview(Case):
 
     def test_it_reads_the_fix_and_where_md_leaves_the_pair_out(self):
         run = self.at_the_clash_review()
-        self.assertEqual((run.current["id"], bool(run.current.get("clash")), run.status), ("ai-review", True, "running"), run.reason)
+        self.assertEqual((run.current["id"], bool(run.current.get("clash")), run.stands), ("ai-review", True, "working"), run.reason)
         where = (self.engine.store.files(run) / "where.md").read_text(encoding="utf-8")
         self.assertIn("- CHANGES_NEEDED: goes back to fix-conflict", where)
 

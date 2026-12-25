@@ -20,7 +20,7 @@ import render
 HERE = Path(__file__).resolve().parent
 HARNESS = ("run.sh", "score.py", "check.py", "render.py", "merge.py", "severity.md", "cache.py")
 RESULT = "aggregate-result.json"
-SOLO = ("tasks", "implement")  # the prompts ticket-solo's one agent gets, which a solo case follows
+SOLO = ("tasks", "build")  # the prompts ticket-solo's one agent gets, which a solo case follows
 
 
 def hashed(folder: Path) -> dict[str, str]:

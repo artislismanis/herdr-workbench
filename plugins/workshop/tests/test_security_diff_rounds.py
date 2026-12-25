@@ -22,11 +22,11 @@ class SecurityDiffRounds(unittest.TestCase):
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         by = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}
         self.tools.tree, self.tools.touched_files = "tree0", ["a.py"]  # each build changes a file both reviewed
-        pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
+        pipeline = {"name": "x", "steps": [{"id": "build", "kind": "agent", "prompt": "build.md"}, by["ai-review"], by["security"]]}
         self.run = self.engine.start("r", "1", self.root, "main", pipeline, self.source)
 
     def finish(self, step, text):
-        if step == "implement":
+        if step == "build":
             self.tools.tree = f"tree{len(self.tools.prompts)}"
         (self.engine.store.files(self.run) / f"{step}.md").write_text(text)
         self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
@@ -34,13 +34,13 @@ class SecurityDiffRounds(unittest.TestCase):
 
     def test_a_second_security_round_reads_from_the_tree_the_first_security_round_saw(self):
         self.tools.replies = ["F1 | KEEP | real"]
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
         self.assertEqual(self.run.current["id"], "security")
         first_saw = self.run.checking
         self.assertTrue(first_saw)
         self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nIn a.py:3.\n\nVERDICT: CHANGES_NEEDED\n")
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
         self.assertEqual(self.run.current["id"], "security")
         told = self.tools.prompts[-1][1]
@@ -50,7 +50,7 @@ class SecurityDiffRounds(unittest.TestCase):
         self.assertNotEqual(found[1], found[2])
 
     def test_a_first_security_round_that_is_sent_again_still_reads_the_whole_diff(self):
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
         self.assertTrue(self.run.reviewed)
         step = self.run.current
@@ -60,7 +60,7 @@ class SecurityDiffRounds(unittest.TestCase):
         self.assertNotIn("git diff tree", self.tools.prompts[-1][1])
 
     def test_security_reads_from_its_own_tree_once_a_round_has_finished(self):
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
         first_saw = self.run.checking
         self.finish("security", "## Findings\n\nVERDICT: PASS\n")

@@ -297,7 +297,7 @@ def main(argv: list[str]) -> int:
             return 2
         return 0
     if args.step not in STEPS:
-        why = "implement isn't supported yet: check.py holds every implement case to the files dated-id may touch" if args.step == "implement" else f"--step is one of {', '.join(STEPS)}"
+        why = "build isn't supported yet: check.py holds every build case to the files dated-id may touch" if args.step == "build" else f"--step is one of {', '.join(STEPS)}"
         print(f"promote.py: {why}", file=sys.stderr)
         return 2
     held = held_out(args.cases) / args.step

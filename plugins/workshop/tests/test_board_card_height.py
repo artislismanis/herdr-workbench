@@ -39,7 +39,7 @@ class CardHeight(unittest.TestCase):
     sent = test_board_keys.Keys.sent
 
     def opened(self, reason):
-        found = run("1", "waiting", reason=reason, step=0)
+        found = run("1", "wait", reason=reason, step=0)
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
         (self.store.files(found) / "lead.json").write_text(json.dumps({"question": reason, "answer": ""}), encoding="utf-8")

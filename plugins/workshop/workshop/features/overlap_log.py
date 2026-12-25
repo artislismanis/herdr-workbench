@@ -20,7 +20,7 @@ def build(run: Run) -> Build:
 
 
 def live(store: Store) -> list[Run]:
-    return [r for r in sorted(store.all(), key=lambda r: (r.repo, r.key)) if delivers(r) and r.worktree and not (r.pr or r.merged_by or r.outcome or r.status == "done")]
+    return [r for r in sorted(store.all(), key=lambda r: (r.repo, r.key)) if delivers(r) and r.worktree and not (r.pr or r.merged_by or r.outcome or r.stands == "finished")]
 
 
 def logged(events: list[dict[str, Any]]) -> set[frozenset[Build]]:

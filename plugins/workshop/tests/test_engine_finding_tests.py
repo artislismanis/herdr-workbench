@@ -23,7 +23,7 @@ class FindingTests(Case):
         commands = {"test": "pytest"} if commands is None else commands
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands=commands)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.copy = self.kept() / "finding-tests" / "F1" / PATH
         if copy is not None:
             self.copy.parent.mkdir(parents=True)
@@ -37,7 +37,7 @@ class FindingTests(Case):
         (self.tools.work / PATH).write_text(text)
 
     def rework(self, run, report="done"):
-        return self.finish_agent(run, run.step_agent, "implement", report)
+        return self.finish_agent(run, run.step_agent, "build", report)
 
     def ran(self, run, code):
         """The test now running ends with this exit code."""
@@ -55,7 +55,7 @@ class FindingTests(Case):
 
     def test_both_review_prompts_ask_with_one(self):
         run = self.review()
-        first = next(text for _, text in self.tools.prompts if "independent reviewer" in text)
+        first = next(text for _, text in self.tools.prompts if "second AI reviewer" in text)
         self.assertIn(f"{self.kept()}/finding-tests/<id>/<path>", first)
         self.assertIn("`test` command is `pytest`", first)
         run = self.ran(self.ran(self.rework_and_land(run), 1), 0)
@@ -66,7 +66,7 @@ class FindingTests(Case):
 
     def test_both_review_prompts_say_to_follow_the_repos_test_rules(self):
         run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
-        first = next(text for _, text in self.tools.prompts if "independent reviewer" in text)
+        first = next(text for _, text in self.tools.prompts if "second AI reviewer" in text)
         for sent in (first, self.tools.prompts[-1][1]):
             self.assertIn("Follow them all, any on the first import included", sent)
             self.assertIn("read the rules this repo has for tests", sent)
@@ -104,12 +104,12 @@ class FindingTests(Case):
         self.assertIn("didn't fail at the code the review read", self.report())
         self.assertEqual(len(self.tools.commands), 1)
 
-    def test_red_with_the_change_goes_back_then_parks_at_the_cap(self):
+    def test_red_with_the_change_goes_back_then_stops_at_the_cap(self):
         run = self.review()
         (self.kept() / "premise.md").write_text("PREMISE: the first cause\n")
         run = self.rework_and_land(run)
         run = self.ran(self.ran(run, 1), "timeout")
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.stands), ("build", "working"))
         self.assertIn("F1: with the change the test ran past its time limit.", self.report())
         self.assertIn("finding-tests.md", self.tools.prompts[-1][1])
         self.tools.replies = ["DIFFERENT | another cause"] * 3
@@ -117,12 +117,12 @@ class FindingTests(Case):
             (self.kept() / "premise.md").write_text(f"PREMISE: cause {n}\n")
             run = self.rework(run)
             run = self.ran(run, 1)  # the red run is kept, so this is the green one
-        self.assertEqual((run.status, run.current["id"]), ("parked", "qa"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "qa"))
         self.assertIn("after 2 rounds", run.reason)
 
     def test_a_test_that_isnt_landed_goes_back(self):
         run = self.ran(self.ran(self.rework(self.review()), 1), 0)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertIn(f"F1: the test isn't at `{PATH}`.", self.report())
 
     def test_a_weaker_landed_copy_is_shown_to_the_re_review(self):
@@ -138,11 +138,11 @@ class FindingTests(Case):
         run = self.finish_agent(run, run.step_agent, "ai-review", PROSE)  # still open, its lines not repeated
         self.assertEqual(self.rework(run).phase, "proof-red-F1")
 
-    def test_a_test_run_with_no_readable_exit_parks_with_the_files_back(self):
+    def test_a_test_run_with_no_readable_exit_stops_with_the_files_back(self):
         run = self.rework_and_land(self.review())
         self.tools.dead.add(4242)
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.proof_laid), ("parked", False))
+        self.assertEqual((run.stands, run.proof_laid), ("stop", False))
 
     def another(self, fid):
         """A blocking finding with a test of its own, and its copy."""
@@ -178,7 +178,7 @@ class FindingTests(Case):
 
     def test_a_failed_qa_command_goes_back_without_running_the_tests(self):
         run = self.ran_qa(self.rework_and_land(self.review_past_qa()), 1)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual(self.tools.commands, ["make", "make"])
 
     def ran_qa(self, run, code):
@@ -188,7 +188,7 @@ class FindingTests(Case):
     def review_past_qa(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make", "test": "pytest"})
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        run = self.ran_qa(self.finish_agent(run, run.step_agent, "implement"), 0)
+        run = self.ran_qa(self.finish_agent(run, run.step_agent, "build"), 0)
         self.another("F1")
         self.copy = self.kept() / "finding-tests" / "F1" / PATH
         self.copy.write_text(COPY)
@@ -215,7 +215,7 @@ class FindingTests(Case):
         self.assertFalse((self.kept() / "finding-tests.md").exists())
         self.assert_no_copy_is_left_to_hand_on()
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.finish_agent(run, run.step_agent, "ai-review", TESTED)  # the same id and path, and no copy written
         self.assertIn("no readable copy", json.loads((self.kept() / "finding-tests.json").read_text())["F1"]["problem"])
 
@@ -234,18 +234,18 @@ class FindingTests(Case):
         run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
         run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")
         run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")  # the ask for one came first
-        self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "ai-review"))
         self.engine.accept(run)
         self.assertFalse((self.kept() / "finding-tests.json").exists())
         self.assert_no_copy_is_left_to_hand_on()
 
-    def test_a_self_review_rework_forgets_the_tests(self):
+    def test_a_your_review_rework_forgets_the_tests(self):
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.another("F1")
         (self.kept() / "finding-tests.json").write_text(json.dumps({"F1": {"test": "t", "problem": "p"}}))
         (self.kept() / "rework.md").write_text("Rename x to y.")
         run = self.engine.rework(run)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertFalse((self.kept() / "finding-tests.json").exists())
         self.assert_no_copy_is_left_to_hand_on()
 
@@ -253,15 +253,15 @@ class FindingTests(Case):
         run = self.ran(self.rework_and_land(self.review()), 1)
         self.tools.edited_under = [("a.py", "abc123")]
         run = self.ran(run, 0)
-        self.assertEqual((run.status, run.proof_laid), ("parked", False))
+        self.assertEqual((run.stands, run.proof_laid), ("stop", False))
         self.assertIn("green-F1 run can't be trusted", run.reason)
 
     def test_the_rework_of_a_red_test_is_a_fix_on_a_stated_premise(self):
         run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 1)
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         (self.kept() / "premise.md").write_text("PREMISE: the first cause\n")
         run = self.rework(run)
-        self.assertEqual(run.premises["implement"][-1], {"sender": "qa", "premise": "the first cause"})
+        self.assertEqual(run.premises["build"][-1], {"sender": "qa", "premise": "the first cause"})
 
     def test_the_board_shows_the_finding_tests_output(self):
         run = self.rework_and_land(self.review())

@@ -128,7 +128,7 @@ class Proof:
             return
         test = regression(text)
         if not test:
-            self._proof_done(run, step, [*problems, "The ticket is a bug, and there's no `## Regression test` with a `Test:` line and a `Files:` line."])
+            self._proof_done(run, step, [*problems, "The work item is a bug, and there's no `## Regression test` with a `Test:` line and a `Files:` line."])
             return
         run.proof_tree = self.tools.proof_snapshot(work)
         run.proof_base, missing = self.tools.base_tree(work, self.tools.fork_point(work, run.base), run.proof_tree, test[1])
@@ -399,7 +399,7 @@ class Proof:
 
     def _built(self, run: Run) -> str:
         """The builder's report."""
-        step = next((s for s in run.pipeline["steps"] if s["id"] == "implement"), {"id": "implement"})
+        step = next((s for s in run.pipeline["steps"] if s["id"] == "build"), {"id": "build"})
         report = self._report(run, step)
         return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
 
@@ -415,7 +415,7 @@ class Proof:
         if wrong and not problems:  # with other faults, the builder is told of those alone
             listed = ["\n".join(f"- {self._done_line(run, number)}: its hidden test is written again, so there's nothing to fix." for number in wrong)]
         files = self.store.files(run)
-        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "work-item.md"))
         public = hidden.public_text(tasks, brief)
         reasons = [f"- {self._done_line(run, entry['line'])}: {REASON_LEFT_OUT if hidden.quotes(files / hidden.FOLDER, entry['reason'], run.hidden_entries, public) else entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
         uncovered = ["## Done lines no hidden test covers\n\n" + "\n".join(reasons)] if reasons else []

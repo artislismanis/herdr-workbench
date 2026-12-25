@@ -18,7 +18,7 @@ from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
-from fakes import Case, FakeTickets, HOOKS, to_draft  # noqa: E402
+from fakes import Case, FakeWorkItems, HOOKS, to_draft  # noqa: E402
 
 
 class Budget(Case):
@@ -37,34 +37,34 @@ class Budget(Case):
         return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def two_steps(self, **first):
-        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md", **first}, {"id": "implement", "kind": "agent", "prompt": "implement.md"}]
+        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md", **first}, {"id": "build", "kind": "agent", "prompt": "build.md"}]
         return self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
 
     def events(self, run, kind):
-        return [e for e in self.engine.store.events(run) if e["type"] == kind]
+        return [e for e in self.engine.store.events(run) if e.get("held_as", e["type"]) == kind]
 
     def test_over_budget_it_stops_before_the_next_step_and_says_where_it_went(self):
         self.price = 11.0
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         prompted = len(self.tools.prompts)
-        run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual((run.status, run.current["id"], run.over_budget), ("waiting", "implement", True))
-        self.assertEqual(run.reason, "It has spent $22.00 of its $20.00 budget: tasks $11.00, implement $11.00.")
+        run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual((run.stands, run.current["id"], run.over_budget), ("wait", "build", True))
+        self.assertEqual(run.reason, "It has spent $22.00 of its $20.00 budget: tasks $11.00, build $11.00.")
         self.assertEqual((len(self.tools.prompts), self.source.moves[-1]), (prompted, "blocked"))
         self.assertIn(f"[ai] Workshop is waiting: {run.reason}", self.source.reports)
         advance_all(self.fresh_engine())
         run = self.engine.store.load("repo", "DE-1")
-        self.assertEqual((run.status, len(self.tools.prompts)), ("waiting", prompted))
+        self.assertEqual((run.stands, len(self.tools.prompts)), ("wait", prompted))
 
     def test_past_80_percent_it_says_so_once_and_carries_on(self):
         self.price = 8.5
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertNotIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
-        run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual(self.tools.bodies[-1], "tasks $8.50, implement $8.50")
+        run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual(self.tools.bodies[-1], "tasks $8.50, build $8.50")
         self.price = 1.0
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.status, run.over_budget), ("running", False))
+        self.assertEqual((run.stands, run.over_budget), ("working", False))
         self.assertEqual(self.tools.notes.count("Workshop: DE-1 past 80% of its budget"), 1)
         self.assertEqual(len(self.events(run, "budget")), 1)
 
@@ -75,18 +75,18 @@ class Budget(Case):
     def test_a_budget_that_only_warns_says_so_at_80_and_100_percent_once_each(self):
         self.stops, self.price = False, 8.5
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.price = 5.0
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual((run.status, run.over_budget), ("running", False))
+        run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual((run.stands, run.over_budget), ("working", False))
         self.assertEqual((self.tools.notes.count("Workshop: DE-1 past 80% of its budget"), self.tools.notes.count("Workshop: DE-1 past its budget")), (1, 1))
         self.assertEqual([e["spent"] for e in self.events(run, "budget")], [17.0, 22.0])
 
     def test_a_jump_past_a_budget_that_only_warns_gets_one_notice(self):
         self.stops = False
         run = self.stopped()
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
         self.assertNotIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
         self.assertEqual(self.tools.notes.count("Workshop: DE-1 past its budget"), 1)
 
@@ -100,47 +100,47 @@ class Budget(Case):
     def test_no_budget_means_no_notice_and_no_stop(self):
         self.limit = 0
         run = self.stopped()
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
         self.assertEqual(self.events(run, "budget"), [])
 
     def test_pass_follows_the_verdict_and_buys_another_budget(self):
         self.price = 1.0
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.price = 25.0
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "ai-review"))
-        self.assertEqual(self.engine.choices(run), ([("Carry on, with another $20.00", "pass", ""), ("Run the step again", "retry", "")], "Say what to change first", "retry"))
+        self.assertEqual((run.stands, run.current["id"]), ("wait", "ai-review"))
+        self.assertEqual(self.engine.choices(run), ([("Carry on, with another $20.00", "override", ""), ("Run the step again", "retry", "")], "Say what to change first", "retry"))
         run = self.engine.accept(run, "Worth it")
-        self.assertEqual((run.status, run.current["id"], run.over_budget, run.budget_from), ("running", "implement", False, 27.0))
+        self.assertEqual((run.stands, run.current["id"], run.over_budget, run.budget_from), ("working", "build", False, 27.0))
         self.assertEqual(self.source.moves[-1], "working")
         self.assertIn("A: Worth it", (self.kept() / "answers.md").read_text(encoding="utf-8"))
-        self.assertEqual((self.events(run, "passed"), self.events(run, "budget")[-1]["passed"]), ([], True))
+        self.assertEqual((self.events(run, "overridden"), self.events(run, "budget")[-1]["passed"]), ([], True))
         self.price = 19.0
-        self.assertEqual(self.finish_agent(run, run.step_agent, "implement").status, "running")
+        self.assertEqual(self.finish_agent(run, run.step_agent, "build").stands, "working")
 
     def test_it_stops_again_once_the_next_budget_is_spent(self):
         run = self.engine.accept(self.stopped())
-        run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual(run.reason, "It has spent $50.00 of its $45.00 budget: tasks $25.00, implement $25.00.")
+        run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual(run.reason, "It has spent $50.00 of its $45.00 budget: tasks $25.00, build $25.00.")
 
-    def test_pass_still_publishes_a_report_for_the_ticket(self):
+    def test_pass_still_publishes_a_report_for_the_work_item(self):
         run = self.finish_agent(self.two_steps(publish="ticket"), "ws-fd420d-de-1", "tasks", "The plan.")
         self.assertFalse(any("The plan." in text for text in self.source.reports))
         self.engine.accept(run)
         self.assertTrue(any("The plan." in text for text in self.source.reports))
 
-    def test_a_park_after_a_pass_resumes_by_running_the_step_again(self):
+    def test_a_stop_after_a_pass_resumes_by_running_the_step_again(self):
         run = self.two_steps(verdict=["FAILED"], then={"FAILED": {"park": "No good."}})
         run = self.engine.accept(self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: FAILED\n"))
-        self.assertEqual((run.status, run.phase), ("parked", ""))
+        self.assertEqual((run.stands, run.phase), ("stop", ""))
 
     def test_retry_runs_the_step_again(self):
         for note in ("", "Be brief"):
             with self.subTest(note=note):
                 self.setUp()
                 run = self.engine.retry(self.stopped(), note)
-                self.assertEqual((run.status, run.current["id"], run.phase, run.over_budget, run.budget_from), ("running", "tasks", "prompted", False, 25.0))
+                self.assertEqual((run.stands, run.current["id"], run.phase, run.over_budget, run.budget_from), ("working", "tasks", "prompted", False, 25.0))
                 self.assertIn("prompt-tasks-2.md", self.tools.lines[-1])
                 self.assertIn(f"[ai] Retrying tasks. {note}".strip(), self.source.reports)
                 self.assertFalse([r for r in self.source.reports if "No longer needed" in r])  # a budget stop is no question
@@ -149,32 +149,32 @@ class Budget(Case):
 
     def test_drop_ends_it(self):
         run = self.engine.drop(self.stopped())
-        self.assertEqual((run.status, run.landed), ("done", "dropped"))
+        self.assertEqual((run.stands, run.landed), ("finished", "dropped"))
 
-    def test_my_ticket_comments_answer_it(self):
-        for said, step in (("/ai pass", "implement"), ("Keep it small", "tasks")):
+    def test_my_work_item_comments_answer_it(self):
+        for said, step in (("/ai override", "build"), ("Keep it small", "tasks")):
             with self.subTest(said=said):
                 self.setUp()
                 run = self.stopped()
                 self.source.said = [Comment(run.blocked_at + 1, True, "me", said)]
                 run = self.engine.advance(self.engine.unblock(run))
-                self.assertEqual((run.status, run.current["id"], run.over_budget), ("running", step, False))
+                self.assertEqual((run.stands, run.current["id"], run.over_budget), ("working", step, False))
 
     def test_a_quiet_pane_doesnt_answer_it(self):
         run = self.engine.answered_in_pane(self.stopped())
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
 
     def test_nothing_stops_after_the_last_step(self):
         pipeline = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]}
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, preparing=True)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks")
-        self.assertEqual((run.status, run.over_budget), ("done", False))
+        self.assertEqual((run.stands, run.over_budget), ("finished", False))
 
     def test_a_talk_isnt_stopped_but_still_gets_the_notice(self):
         run = self.finish_agent(self.two_steps(interactive=True, verdict=["AGREED"]), "ws-fd420d-de-1", "tasks", "VERDICT: AGREED\n")
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
         self.assertIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
-        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "implement").status, "done")
+        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "build").stands, "finished")
 
     def test_a_question_keeps_its_own_stop(self):
         run = self.start()
@@ -186,7 +186,7 @@ class Budget(Case):
         self.price = 1.0
         old = Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline=to_draft())
         self.engine.store.event(old, "spent", step="tasks", usd=100.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1.0)
-        self.assertEqual(self.stopped().status, "running")
+        self.assertEqual(self.stopped().stands, "working")
 
 def short(settings):
     return hashlib.sha256(hooks_of(settings).encode()).hexdigest()[:32]
@@ -525,7 +525,7 @@ class RealCommit(unittest.TestCase):
         run = Run(repo="r", key="1", repo_path=str(repo), base="main", pipeline={}, worktree=str(self.work), branch="work", **fields)
         Engine(Tools(), mock.Mock(), None, None)._guard_hooks(run)
 
-    def test_hooks_in_an_ignored_settings_file_park(self):
+    def test_hooks_in_an_ignored_settings_file_stop(self):
         self.branch()
         self.write(".gitignore", ".claude/\n")
         self.write(".claude/settings.json", self.hooked("x"))
@@ -533,7 +533,7 @@ class RealCommit(unittest.TestCase):
         with self.assertRaisesRegex(Park, ".claude/settings.json adds or changes hooks"):
             self.guard()
 
-    def test_committed_hooks_park_though_the_file_was_put_back(self):
+    def test_committed_hooks_stop_though_the_file_was_put_back(self):
         self.branch()
         self.write(".claude/settings.json", self.hooked("x"))
         self.git("add", "-A")
@@ -552,16 +552,16 @@ class RealCommit(unittest.TestCase):
             self.guard()
         self.assertIn(f"Short hash: {short(self.hooked('y'))} for .claude/settings.json; {short(self.hooked('x'))} for .claude/settings.json in HEAD.", str(stop.exception))
 
-    def test_a_file_that_cant_be_read_parks(self):
+    def test_a_file_that_cant_be_read_stops(self):
         self.write(".claude/settings.json", "{half")
         with self.assertRaisesRegex(Park, "adds or changes hooks"):
             self.guard()
 
-    def test_settings_without_hooks_dont_park(self):
+    def test_settings_without_hooks_dont_stop(self):
         self.write(".claude/settings.json", '{"hooks": {}, "model": "opus"}')
         self.guard()
 
-    def test_the_bases_hooks_dont_park_however_theyre_laid_out(self):
+    def test_the_bases_hooks_dont_stop_however_theyre_laid_out(self):
         self.write(".claude/settings.json", self.hooked("x"))
         self.git("add", "-A")
         self.git("commit", "-qm", "the team's hooks")
@@ -573,7 +573,7 @@ class RealCommit(unittest.TestCase):
         with self.assertRaises(Park):
             self.guard()
 
-    def test_hooks_the_base_has_gained_since_the_branch_dont_park(self):
+    def test_hooks_the_base_has_gained_since_the_branch_dont_stop(self):
         self.branch()
         self.git("checkout", "-q", "main")
         self.write(".claude/settings.json", self.hooked("new"))
@@ -584,13 +584,13 @@ class RealCommit(unittest.TestCase):
         self.write(".claude/settings.json", self.hooked("new"))
         self.guard()
 
-    def test_the_main_checkouts_hooks_dont_park(self):
+    def test_the_main_checkouts_hooks_dont_stop(self):
         self.write(".claude/settings.json", self.hooked("mine"))
         (self.work.parent / "main-checkout" / ".claude").mkdir(parents=True)
         (self.work.parent / "main-checkout" / ".claude" / "settings.json").write_text(self.hooked("mine"))
         self.guard()
 
-    def test_a_prs_own_hooks_dont_park_a_run_on_it(self):
+    def test_a_prs_own_hooks_dont_stop_a_run_on_it(self):
         self.branch()
         self.write(".claude/settings.json", self.hooked("theirs"))
         self.git("add", "-A")
@@ -727,52 +727,52 @@ class RealChangedSince(unittest.TestCase):
 OTHER_HOOKS = '{"hooks": {"Stop": ["y"]}}'
 
 class HooksGuard(Case):
-    def parked(self):
+    def held(self):
         self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
         run = self.start()
-        self.assertEqual((run.status, self.tools.started, self.tools.prompts), ("parked", [], []))
-        self.assertIn("retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry.", run.reason)
+        self.assertEqual((run.stands, self.tools.started, self.tools.prompts), ("stop", [], []))
+        self.assertIn("retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Principal must ask them to retry.", run.reason)
         return run
 
     def change(self, text):
         self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = text
 
-    def test_it_parks_before_any_agent_starts_and_your_retry_accepts_them(self):
-        run = self.engine.retry(self.parked(), accept_hooks=True)
-        self.assertEqual((run.status, self.tools.started, run.hooks_pending), ("running", ["ws-fd420d-de-1"], []))
+    def test_it_stops_before_any_agent_starts_and_your_retry_accepts_them(self):
+        run = self.engine.retry(self.held(), accept_hooks=True)
+        self.assertEqual((run.stands, self.tools.started, run.hooks_pending), ("working", ["ws-fd420d-de-1"], []))
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
 
     def test_a_retry_with_a_note_accepts_them_too(self):
-        run = self.engine.retry(self.parked(), "They're fine", accept_hooks=True)
-        self.assertEqual((run.status, self.tools.started), ("running", ["ws-fd420d-de-1"]))
+        run = self.engine.retry(self.held(), "They're fine", accept_hooks=True)
+        self.assertEqual((run.stands, self.tools.started), ("working", ["ws-fd420d-de-1"]))
 
-    def test_different_hooks_park_again(self):
-        run = self.engine.retry(self.parked(), accept_hooks=True)
+    def test_different_hooks_stop_again(self):
+        run = self.engine.retry(self.held(), accept_hooks=True)
         self.change(OTHER_HOOKS)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "build"))
         self.assertNotIn(CHANGED_SINCE, run.reason)
 
-    def test_hooks_changed_since_the_park_arent_accepted_with_it(self):
+    def test_hooks_changed_since_the_stop_arent_accepted_with_it(self):
         for note in ("", "They're fine"):
             with self.subTest(note=note):
                 self.setUp()
-                run = self.parked()
+                run = self.held()
                 self.assertIn(f"Short hash: {short(HOOKS)} for .claude/settings.json.", run.reason)
                 self.assertNotIn(CHANGED_SINCE, run.reason)
                 self.change(OTHER_HOOKS)
                 run = self.engine.retry(run, note, accept_hooks=True)
-                self.assertEqual((run.status, run.hooks_accepted, self.tools.started), ("parked", [], []))
+                self.assertEqual((run.stands, run.hooks_accepted, self.tools.started), ("stop", [], []))
                 self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)} for .claude/settings.json.", run.reason)
                 run = self.engine.retry(run, accept_hooks=True)
-                self.assertEqual((run.status, self.tools.started), ("running", ["ws-fd420d-de-1"]))
+                self.assertEqual((run.stands, self.tools.started), ("working", ["ws-fd420d-de-1"]))
 
     def test_the_stop_shows_32_characters_of_the_hash(self):
-        self.assertRegex(self.parked().reason, r"Short hash: [0-9a-f]{32} for ")
+        self.assertRegex(self.held().reason, r"Short hash: [0-9a-f]{32} for ")
 
     def test_hooks_you_accept_are_in_the_decision_log(self):
-        run = self.parked()
+        run = self.held()
         self.engine.person, self.engine.via = True, "board"
         self.engine.retry(run, accept_hooks=True)
         logged = [json.loads(line) for line in (self.engine.store.root / "audit.jsonl").read_text().splitlines()]
@@ -782,7 +782,7 @@ class HooksGuard(Case):
         for before in (HOOKS, "{}"):
             with self.subTest(before=before):
                 self.setUp()
-                run, accept = self.parked(), self.engine._accept_hooks
+                run, accept = self.held(), self.engine._accept_hooks
                 self.change(before)
 
                 def then_swap(run):
@@ -791,30 +791,30 @@ class HooksGuard(Case):
 
                 with mock.patch.object(self.engine, "_accept_hooks", then_swap):
                     run = self.engine.retry(run, accept_hooks=True)
-                self.assertEqual((run.status, self.tools.started), ("parked", []))
+                self.assertEqual((run.stands, self.tools.started), ("stop", []))
                 self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)}", run.reason)
 
     def test_the_stop_says_they_changed_through_retries_that_accept_nothing(self):
-        run = self.parked()
+        run = self.held()
         self.change(OTHER_HOOKS)
         for again in (lambda run: self.engine.retry(run, person=False), self.engine.resume, lambda run: self.engine.retry(run, person=False)):
             run = again(run)
             self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)}", run.reason)
 
     def test_unchanged_hooks_arent_said_to_have_changed(self):
-        run = self.parked()
+        run = self.held()
         said = run.reason
         self.assertEqual(self.engine.retry(run, person=False).reason, said)
 
     def test_restoring_the_file_forgets_that_they_changed(self):
-        run = self.parked()
+        run = self.held()
         self.change(OTHER_HOOKS)
         run = self.engine.resume(run)
         self.change("{}")
         run = self.engine.resume(run)
         self.change(HOOKS)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertNotIn(CHANGED_SINCE, run.reason)
 
     def test_your_retry_accepts_the_place_that_stayed_and_says_the_other_changed(self):
@@ -823,37 +823,37 @@ class HooksGuard(Case):
         run = self.start()
         self.change('{"hooks": {"Stop": ["z"]}}')
         run = self.engine.retry(run, accept_hooks=True)
-        self.assertEqual((run.status, run.hooks_accepted), ("parked", [hashlib.sha256(hooks_of(HOOKS).encode()).hexdigest()]))
+        self.assertEqual((run.stands, run.hooks_accepted), ("stop", [hashlib.sha256(hooks_of(HOOKS).encode()).hexdigest()]))
         self.assertIn(CHANGED_SINCE, run.reason)
 
     def test_restoring_the_file_accepts_nothing(self):
-        run = self.parked()
+        run = self.held()
         self.change("{}")
         run = self.engine.retry(run, accept_hooks=True)
-        self.assertEqual((run.status, run.hooks_accepted, run.hooks_pending), ("running", [], []))
+        self.assertEqual((run.stands, run.hooks_accepted, run.hooks_pending), ("working", [], []))
 
     def test_resume_doesnt_accept_them(self):
-        self.assertEqual(self.engine.resume(self.parked()).status, "parked")
+        self.assertEqual(self.engine.resume(self.held()).stands, "stop")
 
     def test_the_lead_agents_retry_doesnt_accept_them(self):
-        self.assertEqual(self.engine.retry(self.parked(), "The lead agent: try again").status, "parked")
+        self.assertEqual(self.engine.retry(self.held(), "The Operator: try again").stands, "stop")
 
-    def test_a_ticket_comment_doesnt_accept_them(self):
+    def test_a_work_item_comment_doesnt_accept_them(self):
         for words in ("carry on", "/ai retry", "/ai retry they're fine"):
             with self.subTest(words=words):
                 self.setUp()
-                run = self.parked()
+                run = self.held()
                 self.source.said = [Comment(run.blocked_at + 1, True, "me", words)]
                 run = self.engine.unblock(run)
-                self.assertEqual((run.status, self.tools.started, run.hooks_accepted), ("parked", [], []))
+                self.assertEqual((run.stands, self.tools.started, run.hooks_accepted), ("stop", [], []))
 
     def test_a_talk_opens_in_the_main_checkout_while_theyre_in_doubt(self):
         self.tools.split = mock.Mock(return_value="p2")
-        self.engine.talk(self.parked())
+        self.engine.talk(self.held())
         self.assertEqual(self.tools.split.call_args.args[1], self.root)
 
     def test_a_talk_goes_to_the_worktree_once_theyre_accepted(self):
-        run = self.engine.retry(self.parked(), accept_hooks=True)
+        run = self.engine.retry(self.held(), accept_hooks=True)
         self.engine._park(run, "Stopped for something else", "broken")
         self.tools.split = mock.Mock(return_value="p2")
         self.engine.talk(run)
@@ -861,54 +861,54 @@ class HooksGuard(Case):
 
     def test_the_lead_agent_waits_and_nothing_says_ready_until_theyre_accepted(self):
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         self.setUp()
         run = self.to_verify()
         self.change(HOOKS)
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         prompted = len(self.tools.prompts)
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, run.current, len(self.tools.prompts), self.source.finished), ("parked", None, prompted, []))
+        self.assertEqual((run.stands, run.current, len(self.tools.prompts), self.source.finished), ("stop", None, prompted, []))
         self.assertFalse([r for r in self.source.reports if "Draft PR ready" in r])
         with self.assertRaises(KeyError):
             self.engine.accept(run)
         run = self.engine.retry(run, accept_hooks=True)
-        self.assertEqual((run.status, self.source.finished, self.tools.prompts[-1][0]), ("done", ["DE-1"], "ws-fd420d-de-1"))
+        self.assertEqual((run.stands, self.source.finished, self.tools.prompts[-1][0]), ("finished", ["DE-1"], "ws-fd420d-de-1"))
 
 class AgentCommits(Case):
-    def to_implement(self):
+    def to_build(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
         return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
-    def test_a_secret_in_an_agents_commit_parks_the_step_once(self):
-        run = self.to_implement()
+    def test_a_secret_in_an_agents_commit_stops_the_step_once(self):
+        run = self.to_build()
         self.tools.secrets = [".env"]
-        run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "build"))
         self.assertIn("committed what looks like a secret: .env", run.reason)
         self.assertEqual(self.tools.secret_checks, [("one", "main")])
         run = self.engine.accept(run)
-        self.assertEqual((run.status, run.current["id"], len(self.tools.secret_checks)), ("running", "ai-review", 1))
+        self.assertEqual((run.stands, run.current["id"], len(self.tools.secret_checks)), ("working", "ai-review", 1))
 
     def test_a_step_that_stopped_partway_is_checked_from_where_it_began(self):
-        run = self.park_gone(self.to_implement())
+        run = self.park_gone(self.to_build())
         self.tools.heads = ["later"]
         run = self.engine.retry(run)
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.assertEqual(self.tools.secret_checks, [("one", "main")])
 
     def test_passing_a_stopped_step_still_checks_what_it_committed(self):
-        run = self.park_gone(self.to_implement())
+        run = self.park_gone(self.to_build())
         self.tools.secrets = ["id_rsa"]
         run = self.engine.accept(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
-        self.assertEqual(self.engine.accept(run).status, "running")
+        self.assertEqual((run.stands, run.current["id"]), ("stop", "build"))
+        self.assertEqual(self.engine.accept(run).stands, "working")
 
-    def test_a_read_only_step_that_commits_parks(self):
+    def test_a_read_only_step_that_commits_stops(self):
         run = self.start()
         self.tools.heads = ["its own commit"]
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("read-only but changed files", run.reason)
         self.assertEqual(self.tools.secret_checks, [])
 
@@ -937,7 +937,7 @@ class AgentCommits(Case):
         run = self.to_verify()
         self.tools.tips, self.tools.made, self.tools.ancestor = {run.branch: "agents"}, ["agents"], False
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, self.tools.leases, self.tools.pushes, self.tools.created), ("done", ["agents"], 0, 1))
+        self.assertEqual((run.stands, self.tools.leases, self.tools.pushes, self.tools.created), ("finished", ["agents"], 0, 1))
 
     def test_a_delivery_may_push_and_a_read_only_step_neither(self):
         run = self.start()
@@ -964,14 +964,14 @@ class AgentCommits(Case):
         self.assertEqual(commit_rules(replace(run, reviewing=True), {}), "Commit and push nothing.")
 
 class LocalSettings(Case):
-    def to_implement(self):
+    def to_build(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
         return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def test_an_edit_is_put_back_and_the_handover_says_so(self):
-        run = self.to_implement()
+        run = self.to_build()
         self.tools.local = '{"hooks": {}}'
-        run = self.finish_agent(run, run.step_agent, "implement", "## Handover\n\n- Built it.\n")
+        run = self.finish_agent(run, run.step_agent, "build", "## Handover\n\n- Built it.\n")
         self.assertEqual(self.tools.local, '{"by": "workshop"}')
         handover = self.engine.handover(run)
         self.assertIn("- Built it.", handover)
@@ -982,16 +982,16 @@ class LocalSettings(Case):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
 
     def test_a_deleted_file_is_in_the_handover(self):
-        run = self.to_implement()
+        run = self.to_build()
         self.tools.local = None
         self.engine._restore_settings(run)
         self.assertIn("The changed one: deleted", self.engine.handover(run))
 
     def test_the_next_agent_is_written_from_before_the_first_and_told_the_base(self):
         self.tools.local = '{"mine": 1}'
-        run = self.to_implement()
+        run = self.to_build()
         self.tools.local = '{"hooks": {}}'
-        self.finish_agent(run, run.step_agent, "implement")
+        self.finish_agent(run, run.step_agent, "build")
         self.assertEqual(self.tools.befores, ['{"mine": 1}'] * 3)
         self.assertEqual(self.tools.bases["ws-fd420d-de-1"], "main")
         self.assertEqual([e["type"] for e in self.engine.store.events(run)].count("settings_restored"), 1)
@@ -999,12 +999,12 @@ class LocalSettings(Case):
     def test_a_failed_start_keeps_what_was_there_before_any_agent(self):
         self.tools.local, self.tools.start_fails = '{"mine": 1}', True
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         kept = self.engine.store.read("local-settings.json")[run.worktree]
         self.assertEqual(kept, {"before": '{"mine": 1}', "wrote": '{"by": "workshop"}'})
         self.tools.start_fails = False
         run = self.engine.resume(run)
-        self.assertEqual((run.status, self.tools.befores), ("running", ['{"mine": 1}', '{"mine": 1}']))
+        self.assertEqual((run.stands, self.tools.befores), ("working", ['{"mine": 1}', '{"mine": 1}']))
         self.assertNotIn("settings_restored", [e["type"] for e in self.engine.store.events(run)])
 
     def test_a_fresh_steps_servers_reach_its_agent(self):
@@ -1012,17 +1012,17 @@ class LocalSettings(Case):
         next(s for s in pipeline["steps"] if s["id"] == "ai-review")["mcp"] = ["local"]
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.finish_agent(run, run.step_agent, "implement")
+        self.finish_agent(run, run.step_agent, "build")
         self.assertEqual((self.tools.servers["ws-fd420d-de-1"], self.tools.servers["ws-fd420d-de-1-ai-review-1"]), ([], ["local"]))
 
 
 class Quarantine(Case):
-    """A ticket quarantined after three failed runs in a row."""
+    """A work item quarantined after three failed runs in a row."""
 
     def setUp(self):
         self.limit = 3
         super().setUp()
-        self.source = FakeTickets()
+        self.source = FakeWorkItems()
         self.source.label, self.source.labelled = "ai", self.source.tags
 
     def fresh_engine(self):
@@ -1037,12 +1037,12 @@ class Quarantine(Case):
         return self.park_gone(self.engine.resume(run))
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def notices(self):
         return self.tools.notes.count("Workshop: DE-1 quarantined")
 
-    def test_the_third_failure_in_a_row_labels_the_ticket_and_tells_you_once(self):
+    def test_the_third_failure_in_a_row_labels_the_work_item_and_tells_you_once(self):
         self.fail(restart=False)
         self.fail()
         self.assertEqual((self.source.tags, self.notices()), ([], 0))
@@ -1068,7 +1068,7 @@ class Quarantine(Case):
         self.fail()
         run = self.engine.resume(self.fail())
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks")
-        self.assertEqual((run.status, self.source.tags), ("done", []))
+        self.assertEqual((run.stands, self.source.tags), ("finished", []))
         self.assertEqual([e["reason"] for e in self.events("released")], ["The run finished."])
 
     def test_once_you_take_the_label_off_the_count_starts_again(self):
@@ -1080,7 +1080,7 @@ class Quarantine(Case):
         self.fail()
         self.assertEqual((self.source.tags, self.events("released"), len(self.events("quarantined"))), ([], [], 1))
 
-    def test_a_ticket_workshop_drops_as_closed_counts(self):
+    def test_a_work_item_workshop_drops_as_closed_counts(self):
         self.limit = 1
         self.source.is_closed = True
         steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]
@@ -1094,7 +1094,7 @@ class Quarantine(Case):
 
     def test_your_reject_at_a_gate_with_nowhere_to_go_doesnt_count(self):
         self.limit = 1
-        self.assertEqual(self.reject(restart=False).status, "parked")
+        self.assertEqual(self.reject(restart=False).stands, "stop")
         self.assertEqual((self.source.tags, self.events("quarantined")), ([], []))
 
     def test_your_reject_in_the_run_that_tripped_it_leaves_it_quarantined(self):
@@ -1103,13 +1103,13 @@ class Quarantine(Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
         run = self.engine.resume(self.park_gone(run))
         run = self.engine.reject(self.finish_agent(run, run.step_agent or run.agent, "tasks"), "no")
-        self.assertEqual((run.status, self.source.tags, self.events("released")), ("parked", ["ai-quarantined"], []))
+        self.assertEqual((run.stands, self.source.tags, self.events("released")), ("stop", ["ai-quarantined"], []))
 
-    def test_a_label_that_cant_be_added_is_tried_again_at_the_next_park(self):
+    def test_a_label_that_cant_be_added_is_tried_again_at_the_next_stop(self):
         self.limit = 1
         with mock.patch.object(self.source, "tag", side_effect=ToolError("no answer")):
             run = self.fail(restart=False)
-        self.assertEqual((run.status, self.events("quarantined"), self.notices()), ("parked", [], 0))
+        self.assertEqual((run.stands, self.events("quarantined"), self.notices()), ("stop", [], 0))
         self.assertEqual([e["reason"] for e in self.events("check_failed")], ["quarantine: no answer"])
         self.park_again(run)
         self.assertEqual(self.source.tags, ["ai-quarantined"])

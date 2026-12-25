@@ -24,20 +24,20 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `decides` names the figure that decides the trial. `guards` lists the figures to check for harm. [Read the verdict](#read-the-verdict) has the names.
 - `later = true` holds the draw until the second round of the step. The first round runs as the step sets it. A run with one round counts for neither arm.
 - A run in a cell such as `M-high` never draws an arm, and takes no part in the figures. A repo with its own `pipeline` has no cell. Its runs draw, unless the next point refuses them.
-- A trial `prompt` on any step is for low and medium-risk runs. Before each round, workshop reads the logged rating and the risk label. It takes the higher of the two. A run rated high gets the prompt of the step itself from then on. An unrated run does too, such as one with no ticket. Some reviews also need a `pr-text` step after them. These are the reviews whose notes workshop reads, listed below. The id of the review makes no difference. Without that step, the run gets the prompt of the step itself. A refused run counts for neither arm.
-- A ticket raised to high after its last review round is not reviewed again.
+- A trial `prompt` on any step is for low and medium-risk runs. Before each round, workshop reads the logged rating and the risk label. It takes the higher of the two. A run rated high gets the prompt of the step itself from then on. An unrated run does too, such as one with no work item. Some reviews also need a `pr-text` step after them. These are the reviews whose notes workshop reads, listed below. The id of the review makes no difference. Without that step, the run gets the prompt of the step itself. A refused run counts for neither arm.
+- A work item raised to high after its last review round is not reviewed again.
 - Each run draws an arm as the step first starts, and keeps it. A run refused by the rule above leaves its arm. `start --restart` is a new run, so it draws again.
 - A trial with a `prompt` alone can't fail a start, so the run never moves to `main`.
 - A failed start of a trial model or effort gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
 - A herdr that gives no answer is no error of the model, and no failed start. The run keeps its arm and the next tick tries again.
-- Claude Code can start and then refuse the model. Where that leaves no report, the run parks. The next retry takes the `main` arm.
+- Claude Code can start and then refuse the model. Where that leaves no report, the run stops. The next retry takes the `main` arm.
 - You replace a profile cell whole, so copy the cell to set a trial there. A trial in your own `ticket` pipeline reaches every cell that starts from it.
 
 ### Trial an effort
 
 Each arm starts on its own model and effort. It then climbs the ladder of its cell, as [the ladder page](ladder.md) says. To make a trial of a model climb, name an `effort` too.
 
-Only `implement` and a CI fix climb. A trial of effort on any other step stays at the effort of its arm.
+Only `build` and a CI fix climb. A trial of effort on any other step stays at the effort of its arm.
 
 - The rows list each run under the model and effort its arm started on.
 - With `later = true`, the climb starts at the draw. Workshop drops any rung from before it.
@@ -50,7 +50,7 @@ Run one trial at a time on each step.
 Try Opus at `medium` against Sonnet at `high`, and let both climb:
 
 ```toml
-[step.implement]
+[step.build]
 model = "sonnet"
 effort = "high"
 fresh = true
@@ -87,8 +87,8 @@ For the PR text, workshop reads the notes of its own `security` step. It also re
 To turn it on for half the runs, save this as `~/.config/workshop/pipelines/ticket.toml`:
 
 ```toml
-ticket_stage = "Plan and Design"
-steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+work_item_stage = "Plan and Design"
+steps = ["tasks", "build", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
 
 [step.ai-review]
 trial = { prompt = "ai-review-light.md", again = "ai-re-review-light.md", share = 50 }
@@ -98,7 +98,7 @@ If you have that file, add the `trial` line under `[step.ai-review]`. Add that h
 
 The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
 
-After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. The check that workshop starts blocks by [the same rule](blocking_lines.md) on both arms. The independent review does not use that rule, and blocks on any fault it can reproduce. Its count can then run high on the `trial` arm. Neither reads the PR text. Read the `independent-review.md` reports to judge how serious each fault is.
+After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the second AI review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. The check that workshop starts blocks by [the same rule](blocking_lines.md) on both arms. The second AI review does not use that rule, and blocks on any fault it can reproduce. Its count can then run high on the `trial` arm. Neither reads the PR text. Read the `second-ai-review.md` reports to judge how serious each fault is.
 
 ### Read the result
 
@@ -126,7 +126,7 @@ Below the rows, each trial has both arms side by side. Every figure below prints
 
 - `cost` and `minutes`: the whole run, as a weak build costs more in later steps.
 - `rounds` and `stops`: the step on trial.
-- `later_bugs`: bugs for each PR that the second check read. That check is the independent review, or [the one workshop starts](second_check.md). With neither, the figure has no value.
+- `later_bugs`: bugs for each PR that the second check read. That check is the second AI review, or [the one workshop starts](second_check.md). With neither, the figure has no value.
 - `ci_failures`: the times the `ci` step ended `FAILED`, for each run that opened a PR.
 
 `cost` decides unless `decides` names another figure. With no `guards` set, `later_bugs` and `ci_failures` guard it. The deciding figure never guards itself. The newest run of the trial says which figures to use.

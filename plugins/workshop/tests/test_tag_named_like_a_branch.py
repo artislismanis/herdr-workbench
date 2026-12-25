@@ -112,18 +112,18 @@ class Steps(Case):
         self.tools.look_alikes = Tools().look_alikes
         git(self.root, "tag", "origin/main")
         run = self.start()
-        self.assertEqual((run.status, self.tools.prompts), ("parked", []))
+        self.assertEqual((run.stands, self.tools.prompts), ("stop", []))
         self.assertIn("tag named `origin/main`", run.reason)
 
     def test_a_step_starts_where_there_is_none(self):
         self.tools.look_alikes = Tools().look_alikes
-        self.assertEqual(self.start().status, "running")
+        self.assertEqual(self.start().stands, "working")
 
     def test_a_new_run_looks_for_its_branch_before_it_keeps_the_checkout(self):
         self.tools.look_alikes = Tools().look_alikes
         git(self.root, "tag", "origin/workshop/de-1")
         run = self.start()
-        self.assertEqual((run.status, run.worktree, self.tools.prompts), ("parked", "", []))
+        self.assertEqual((run.stands, run.worktree, self.tools.prompts), ("stop", "", []))
         self.assertIn("origin/workshop/de-1", run.reason)
 
     def test_the_notice_at_the_end_says_why_hunk_did_not_open(self):
@@ -138,14 +138,14 @@ class Steps(Case):
         step, prompts = run.step, len(self.tools.prompts)
         self.tools.shadow = WHY
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.step, run.reason), ("parked", step, WHY))
+        self.assertEqual((run.stands, run.step, run.reason), ("stop", step, WHY))
         self.tools.shadow, self.tools.statuses["ws-fd420d-de-1"] = "", "idle"
         run = self.engine.resume(run)
         self.assertEqual((run.step, len(self.tools.prompts)), (step, prompts + 1))
 
     def delivered(self):
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         self.tools.shadow, self.tools.behind = WHY, 1
         self.tools.reviews.clear()
         return run
@@ -175,9 +175,9 @@ class Steps(Case):
     def test_an_answer_at_a_stopped_ci_step_pushes_nothing(self):
         run = self.delivered()
         before = self.sent()
-        run.status, run.phase = "parked", ""
+        run.stands, run.phase = "stop", ""
         run = self.engine._watch_on(run, "go on")
-        self.assertEqual((run.status, run.reason, self.sent()), ("parked", WHY, before))
+        self.assertEqual((run.stands, run.reason, self.sent()), ("stop", WHY, before))
 
     def test_a_ci_fix_with_nothing_counted_as_unpushed_is_not_watched(self):
         run = self.delivered()
@@ -189,10 +189,10 @@ class Steps(Case):
         run = self.delivered()
         self.tools.behind, self.tools.heads = 0, ["mine"]
         self.tools.ci_head = "theirs"
-        run.status, run.phase = "parked", ""
+        run.stands, run.phase = "stop", ""
         with mock.patch.object(self.engine, "_move_to") as moved:
             run = self.engine._watch_on(run, "go on")
-        self.assertEqual((run.status, run.reason, run.phase, moved.call_count), ("parked", WHY, "", 0))
+        self.assertEqual((run.stands, run.reason, run.phase, moved.call_count), ("stop", WHY, "", 0))
 
     def stacked(self):
         run = self.delivered()
@@ -205,18 +205,18 @@ class Steps(Case):
         self.tools.notify = lambda title, body: bodies.append(body)
         for _ in range(2):
             run = self.engine.restack(run)
-        self.assertEqual((run.status, bodies, self.sent()), ("done", [WHY], before))
+        self.assertEqual((run.stands, bodies, self.sent()), ("finished", [WHY], before))
         self.tools.shadow = ""
         self.engine.restack(run)
         self.assertEqual(self.tools.forced, [run.branch])
 
-    def test_a_stacked_branch_mid_run_parks_once(self):
+    def test_a_stacked_branch_mid_run_stops_once(self):
         run = self.stacked()
-        run.status, before = "running", self.sent()
+        run.stands, before = "working", self.sent()
         for _ in range(2):
             run = self.engine.restack(run)
-        parked = [e for e in self.engine.store.events(run) if e["type"] == "parked"]
-        self.assertEqual((run.status, len(parked), self.sent()), ("parked", 1, before))
+        held = [e for e in self.engine.store.events(run) if e.get("held_as") == "stop"]
+        self.assertEqual((run.stands, len(held), self.sent()), ("stop", 1, before))
 
     def test_a_command_under_way_ends_before_the_run_stops(self):
         step = {"id": "qa", "kind": "command"}
@@ -225,10 +225,10 @@ class Steps(Case):
         self.assertEqual(run.command_pid, 4242)
         self.tools.shadow = WHY
         run = self.engine.advance(run)
-        self.assertEqual((run.status, self.tools.stopped), ("running", []))
+        self.assertEqual((run.stands, self.tools.stopped), ("working", []))
         (self.kept() / "qa.exit").write_text("0\n", encoding="utf-8")
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.reason, self.tools.prompts), ("parked", WHY, []))
+        self.assertEqual((run.stands, run.reason, self.tools.prompts), ("stop", WHY, []))
 
     def test_a_stacked_run_looks_for_the_base_at_the_foot_of_the_stack(self):
         foot = self.engine.start("repo", "DE-0", self.root, "trunk", load("gated"), self.source)
@@ -261,7 +261,7 @@ class Merges(test_land.Lands):
         self.untouched()
 
     def test_merge_listed_is_refused_before_the_approval(self):
-        listing = self.other("DE-5", status="waiting")
+        listing = self.other("DE-5", stands="wait")
         folder = self.engine.store.files(listing)
         (folder / MERGES).write_text(f"{test_land.URL}\n", encoding="utf-8")
         (folder / MERGE_HEADS).write_text(json.dumps({test_land.URL: "a1"}), encoding="utf-8")

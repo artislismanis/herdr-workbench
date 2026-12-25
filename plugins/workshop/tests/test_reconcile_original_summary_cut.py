@@ -11,7 +11,7 @@ from test_reconcile import OLD, Reconcile  # noqa: E402
 from workshop import workstreams  # noqa: E402
 from workshop.sources import prepared, summary_of, wiki  # noqa: E402
 
-# A signed-off design opens with `### Summary` (grill-design.md, grill-plan.md), and sign-off puts only that summary on the ticket in full.
+# A signed-off design opens with `### Summary` (grill-design.md, grill-plan.md), and sign-off puts only that summary on the work item in full.
 DESIGN = f"### Summary\n\n{OLD}\n\n### Shape\n\n- More of the design.\n"
 
 

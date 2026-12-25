@@ -52,9 +52,9 @@ class UnreadSources(World):
         with mock.patch.object(focus, "github_repo", backlog.github_repo, create=True):
             self.assertGreater(self.unread(), before)
 
-    def test_a_clash_on_a_parked_run_is_not_repeated(self):
+    def test_a_clash_on_a_held_run_is_not_repeated(self):
         self.health["mergeable"] = "CONFLICTING"
-        self.pr_run(status="parked")
+        self.pr_run(stands="stop")
         self.assertEqual(self.said("clash"), "")
 
     def test_a_clash_on_a_snoozed_pr_is_not_repeated(self):

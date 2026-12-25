@@ -1,5 +1,5 @@
 {
-  "about": "The PR of a lower layer gets new work, and the layer above moves onto it. The pass logs what changed and proposes a note for the layer above, which quotes the old name, and none for the ticket that doesn't. Only an apply writes to its ticket, and its brief.",
+  "about": "The PR of a lower layer gets new work, and the layer above moves onto it. The pass logs what changed and proposes a note for the layer above, which quotes the old name, and none for the work item that doesn't. Only an apply writes to its work item, and its brief.",
   "actions": [
     {
       "seed": {
@@ -12,7 +12,7 @@
         },
         "moved": {"layer": "DE-1", "above": "DE-2"},
         "reports": {
-          "implement.md": "## Others rely on\n\n`Table.read` replaces `Table.load`.\n"
+          "build.md": "## Others rely on\n\n`Table.read` replaces `Table.load`.\n"
         }
       }
     },
@@ -34,7 +34,7 @@
           "cards": ["widgets/DE-2 pending"],
           "notes": []
         },
-        "runs": {"DE-2": {"files": {"brief.md": "## Changes below it"}}}
+        "runs": {"DE-2": {"files": {"work-item.md": "## Changes below it"}}}
       }
     },
     {"reconcile": {"answer": "apply 1"}},
@@ -46,8 +46,8 @@
           "notes": ["DE-2"]
         },
         "runs": {
-          "DE-2": {"files": {"brief.md": "Change: Call `Table.read`."}},
-          "DE-3": {"files": {"brief.md": null}}
+          "DE-2": {"files": {"work-item.md": "Change: Call `Table.read`."}},
+          "DE-3": {"files": {"work-item.md": null}}
         }
       }
     }

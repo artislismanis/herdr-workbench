@@ -12,7 +12,7 @@ from test_week_figures import DAY, MONDAY, ev, rows, spent, weeks  # noqa: E402
 
 
 class PreparedSpend(unittest.TestCase):
-    def test_a_prepared_ticket_brings_the_spend_of_its_talks(self):
+    def test_a_prepared_work_item_brings_the_spend_of_its_talks(self):
         at = MONDAY - DAY
         talks = [e for n, usd in ((0, 2.0), (10, 1.0)) for e in (ev(at + n, "claimed", "prep-50"), spent(at + n + 1, "prep-50", usd), ev(at + n + 2, "prepared", "prep-50", outcome="analysed"))]
         build = [ev(at + 20, "claimed", "50"), spent(at + 21, "50", 1.0)]

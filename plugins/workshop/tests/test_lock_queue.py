@@ -190,22 +190,22 @@ class Several(unittest.TestCase):
 
         def act(item):
             if item == "13":
-                raise ToolError("no such ticket")
+                raise ToolError("no such work item")
             ran.append(item)
 
         with mock.patch("sys.stderr") as err:
             self.assertEqual(cli.each(self.root, "start", ["12", "13", "14"], act), 1)
         self.assertEqual(ran, ["12", "14"])
-        self.assertIn("workshop: 13: no such ticket", "".join(c.args[0] for c in err.write.call_args_list))
+        self.assertIn("workshop: 13: no such work item", "".join(c.args[0] for c in err.write.call_args_list))
 
-    def test_start_takes_several_tickets_and_merge_several_prs(self):
+    def test_start_takes_several_work_items_and_merge_several_prs(self):
         engine, begun, merged = mock.Mock(), [], []
         with mock.patch.object(cli, "state_root", return_value=self.root), mock.patch.object(cli, "Engine", return_value=engine), \
                 mock.patch.object(cli, "config", return_value={"repos": {}}), mock.patch.object(cli.Path, "exists", return_value=True), \
                 mock.patch.object(cli, "begin", side_effect=lambda e, c, repo, key, o, r: begun.append((repo, key, o, r))), \
                 mock.patch.object(cli, "merge", side_effect=lambda e, c, url, sha: merged.append((url, sha)) or "ok"), \
                 mock.patch.object(cli, "Tools"), mock.patch.object(cli, "Store"), mock.patch.object(cli, "Throttle"):
-            self.assertEqual(cli.main(["start", "r", "12", "13", "--override"]), 0)
+            self.assertEqual(cli.main(["start", "r", "12", "13", "--over-cap"]), 0)
             self.assertEqual(cli.main(["merge", "https://x/pull/1", "abc1234", "https://x/pull/2"]), 0)
         self.assertEqual(begun, [("r", "12", True, False), ("r", "13", True, False)])
         self.assertEqual(merged, [("https://x/pull/1", "abc1234"), ("https://x/pull/2", "")])
@@ -222,7 +222,7 @@ class TickWaits(unittest.TestCase):
             engine.tools.reads = Counter()
             engine.store.read.return_value = {}
             engine.store.all.return_value = []
-            with cli_patch("name_check", return_value=False), cli_patch("read_limits"), cli_patch("warm_tickets"), cli_patch("warm_watched", return_value={}), \
+            with cli_patch("name_check", return_value=False), cli_patch("read_limits"), cli_patch("warm_work_items"), cli_patch("warm_watched", return_value={}), \
                     cli_patch("look_outcomes", return_value=[]), cli_patch("consult_lead", return_value=[]), cli_patch("check_chat"), cli_patch("poll"), mock.patch("workshop.tick.score"), \
                     cli_patch("tick") as ticked, mock.patch("workshop.workstream_lead.collect"):
                 cli.timed_tick(engine, {"repos": {}}, root)

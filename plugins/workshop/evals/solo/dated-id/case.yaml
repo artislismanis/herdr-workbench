@@ -3,4 +3,4 @@ name: dated-id
 context:
   scaffold_script: place-files.sh
 expected_outcome: |
-  Planned and built in one session: tests pass, only the cost code and its tests change, and implement.md has Release steps and no After merge.
+  Planned and built in one session: tests pass, only the cost code and its tests change, and build.md has Release steps and no After merge.

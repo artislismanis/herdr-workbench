@@ -39,7 +39,7 @@ class Prompts(unittest.TestCase):
         texts = [contract_text(name) for name in PROMPTS]
         self.assertEqual(len({rule(text) for text in texts}), 1)
         said = rule(texts[0])
-        for words in (*(f"- `{name}:`" for name in LINES), *(f"- `{value}`:" for value in ALWAYS), "a race with no path in normal use", "a file edited by hand or a planted input", "an agent that sets out to get round a guard", "unless the ticket is about that guard"):
+        for words in (*(f"- `{name}:`" for name in LINES), *(f"- `{value}`:" for value in ALWAYS), "a race with no path in normal use", "a file edited by hand or a planted input", "an agent that sets out to get round a guard", "unless the work item is about that guard"):
             self.assertIn(words, said)
         for text in texts:
             self.assertLess(text.index("<!-- workshop -->"), text.index(said))
@@ -50,7 +50,7 @@ class Prompts(unittest.TestCase):
             self.assertNotIn("by the list above", contract_text(name))
 
     def test_the_full_prompts_dont_ask_for_the_lines(self):
-        for name in ("ai-review.md", "ai-re-review.md", "security.md", "security-re-review.md", "independent-review.md"):
+        for name in ("ai-review.md", "ai-re-review.md", "security.md", "security-re-review.md", "second-ai-review.md"):
             self.assertNotIn(ASKED, contract_text(name))
 
     def test_the_pages_and_the_row_name_the_lines(self):
@@ -125,13 +125,13 @@ class Reviews(Case):
         env.start()
         self.addCleanup(env.stop)
 
-    def at_review(self, arm="trial", steps=("implement", "ai-review", "pr-text")):
+    def at_review(self, arm="trial", steps=("build", "ai-review", "pr-text")):
         self.engine.store.note("repo", "prep-DE-1", "rated", risk="low", by="you", suggested="")
         trial = {"prompt": "ai-review-light.md", "again": "ai-re-review-light.md", "share": 50}
         pipeline = validate(expand({"steps": list(steps), "step": {"ai-review": {"model": "opus", "trial": trial}}}, "mine"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         with mock.patch.object(scoring.RNG, "random", return_value={"trial": 0.1, "main": 0.9}[arm]):
-            return self.finish_agent(run, run.step_agent, "implement")
+            return self.finish_agent(run, run.step_agent, "build")
 
     def review(self, run, *blocks, verdict="CHANGES_NEEDED", step="ai-review"):
         return self.finish_agent(run, run.step_agent, step, report(*blocks, verdict=verdict))
@@ -143,7 +143,7 @@ class Reviews(Case):
         return [(e["step"], e["ids"]) for e in self.engine.store.history() if e["type"] == "downgraded"]
 
     def test_a_missing_line_makes_a_note_and_all_three_block(self):
-        for name, body, goes in (("none", WHY, "implement"), *((LINES[n], WHY[:n] + WHY[n + 1 :], "ai-review") for n in range(3))):
+        for name, body, goes in (("none", WHY, "build"), *((LINES[n], WHY[:n] + WHY[n + 1 :], "ai-review") for n in range(3))):
             with self.subTest(missing=name):
                 self.setUp()
                 run = self.review(self.at_review(), finding(*body))
@@ -172,24 +172,24 @@ class Reviews(Case):
 
     def test_only_the_finding_that_blocks_goes_back_and_the_note_stays_listed(self):
         run = self.review(self.at_review(), finding(*WHY), finding(id="F2", summary="a race"))
-        self.assertEqual((run.current["id"], self.turned()), ("implement", [("ai-review", ["F2"])]))
+        self.assertEqual((run.current["id"], self.turned()), ("build", [("ai-review", ["F2"])]))
         self.assertEqual(self.engine._gaps(run), ["- a race"])
 
     def test_a_security_fault_with_words_round_its_value_goes_back_and_stays_out_of_the_pr_text(self):
         run = self.review(self.at_review(), finding("Always blocks: security (path traversal)"))
-        self.assertEqual((run.current["id"], self.turned(), self.engine._gaps(run)), ("implement", [], []))
+        self.assertEqual((run.current["id"], self.turned(), self.engine._gaps(run)), ("build", [], []))
 
     def test_a_round_whose_prompt_didnt_ask_keeps_it_blocking(self):
         run = self.review(self.at_review("main"), finding())
-        self.assertEqual((run.current["id"], self.turned()), ("implement", []))
+        self.assertEqual((run.current["id"], self.turned()), ("build", []))
         self.setUp()  # a review under way as this was installed
         run = self.at_review()
         (self.engine.store.files(run) / "prompt-ai-review-1.md").write_text("Review it.\n", encoding="utf-8")
         run = self.review(run, finding())
-        self.assertEqual((run.current["id"], self.turned()), ("implement", []))
+        self.assertEqual((run.current["id"], self.turned()), ("build", []))
 
     def test_security_keeps_it_blocking_beside_a_light_review(self):
-        run = self.at_review(steps=("implement", "ai-review", "security", "pr-text"))
+        run = self.at_review(steps=("build", "ai-review", "security", "pr-text"))
         run = self.review(run, verdict="PASS")
         self.assertEqual(run.current["id"], "security")
         run = self.review(run, finding(), step="security")

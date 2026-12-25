@@ -4,11 +4,11 @@ Workshop keeps a log of who approved what, and when. It is `audit.jsonl` in `~/.
 
 ## What gets an entry
 
-- The verdict of each step, empty where it gives none. Those of an independent review and a second check too.
+- The verdict of each step, empty where it gives none. Those of a second AI review and a second check too.
 - A match of a [diff rule](diff_rules.md), as `rule_hit`.
 - Your yes or no at a gate, as `approved` or `rejected`. This holds for each proposal of a sweep too. There, a note counts as `rejected`.
 - Your go on a merge, as `approved`.
-- A stopped step you passed by hand, as `passed`. Each step that a `send-to` passed for you has its own entry. A diff you applied to a protected file and hooks you accepted are here too.
+- A stopped step you passed by hand, as `overridden`. Each step that a `send-to` passed for you has its own entry. A diff you applied to a protected file and hooks you accepted are here too.
 - A draft that auto-approve marked ready, as `auto_approved`.
 
 One log covers all your repos. It starts with the first entry, and older events are not copied in. An answer to a question and a merge by the tick have no entry here. A retry has one only where it accepts hooks. The rest is in [`events.jsonl`](../../../../docs/reference/events.md).
@@ -20,7 +20,7 @@ One log covers all your repos. It starts with the first entry, and older events 
 - `board`: a key on your board.
 - `terminal`: a terminal of yours that no Claude session runs in.
 - `session`: a Claude session, or a script with no terminal.
-- `comment`: your comment on the ticket. It can pass a stopped step but never answer a gate.
+- `comment`: your comment on the work item. It can pass a stopped step but never answer a gate.
 - `workshop`: workshop itself, for `auto_approved`.
 
 Workshop writes the entry before your answer acts. Where it can't write, your answer does nothing. The run stays where it was and the command says why.
@@ -40,4 +40,4 @@ Workshop writes the entry before your answer acts. Where it can't write, your an
 - Someone who can write the log can add one sound entry at its end.
 - With both files gone, the check says there are no entries.
 
-Deny rules [refuse writes](../../../../docs/reference/safety.md#what-an-agent-is-kept-from) to both files by run agents and the Lead tab. A script can get past that. Keep a copy elsewhere if you need more proof.
+Deny rules [refuse writes](../../../../docs/reference/safety.md#what-an-agent-is-kept-from) to both files by run agents and the Principal. A script can get past that. Keep a copy elsewhere if you need more proof.

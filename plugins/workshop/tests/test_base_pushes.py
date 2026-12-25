@@ -1,4 +1,4 @@
-"""No agent and no Lead tab pushes straight to a base branch. docs/reference/safety.md"""
+"""No agent and no Principal pushes straight to a base branch. docs/reference/safety.md"""
 
 import isolation  # noqa: F401
 import json
@@ -58,7 +58,7 @@ class BasePushes(unittest.TestCase):
         made = {"result": {"root_pane": {"pane_id": "p1"}}}
         for allow, held in (([], True), (["push *:trunk"], False)):
             with tempfile.TemporaryDirectory() as home, mock.patch("workshop.tools.run"), mock.patch("workshop.tools.run_json", return_value=made), mock.patch.object(tools, "BASES", ["main", "trunk"]):
-                tools.Tools()._lead_tab("w", Path(home) / "lead", "brief", [], allow, "Lead", "Lead", resume=True)
+                tools.Tools()._lead_tab("w", Path(home) / "lead", "brief", [], allow, "Principal", "Principal", resume=True)
                 deny = json.loads((Path(home) / "lead" / ".claude" / "settings.flag.json").read_text())["permissions"]["deny"]
             self.check(deny)
             self.assertEqual(bool(refused(deny, "Bash", "git push origin HEAD:trunk")), held)

@@ -27,13 +27,13 @@ Rules for you alone go in `~/.config/workshop/repos/<repo>/diff-rules.toml`. Bot
 
 ## Gate and refuse
 
-`gate` holds the run before its next step. Your yes sends it on. Your no takes your note back to the step that made the change. Answer on the board or the command line, as a comment on the ticket never counts.
+`gate` holds the run before its next step. Your yes sends it on. Your no takes your note back to the step that made the change. Answer on the board or the command line, as a comment on the work item never counts.
 
 `refuse` stops the run. Undo the change, then retry. The run stops again if the change is still there. A pass takes it as it is.
 
 - Your yes or pass is for the content you saw. A later step that changes the file again asks again.
 - Nothing undoes a command. Workshop stops once for each time it ran.
-- The stop, the ticket and the logs hold the purpose of a command rule. They never hold the command.
+- The stop, the work item and the logs hold the purpose of a command rule. They never hold the command.
 - Each match is a `rule_hit` event, and has an entry in [the decision log](audit.md).
 - In a stack, an agent step holds the branch still. It moves again once these rules and the check for secrets pass, or you say yes or pass.
 

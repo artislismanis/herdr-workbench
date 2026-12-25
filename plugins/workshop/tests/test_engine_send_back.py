@@ -11,7 +11,7 @@ from workshop.pipeline import load  # noqa: E402
 from workshop.stats import stats_data  # noqa: E402
 from fakes import Case, acted  # noqa: E402
 
-LATER = ("implement.md", "implement-1.md", "qa.md", "qa.exit", "proof.md", "evidence.md", "departures.md", "ai-review.md", "ai-review-1.md", "notes.json", "notes-1.json", "checked.json", "pr-text.md", "pr.md", "findings.json")
+LATER = ("build.md", "build-1.md", "qa.md", "qa.exit", "proof.md", "evidence.md", "departures.md", "ai-review.md", "ai-review-1.md", "notes.json", "notes-1.json", "checked.json", "pr-text.md", "pr.md", "findings.json")
 FINDING = "## Findings\n\n### F1 blocking: it breaks\n\napp.py:1\n\n"
 
 
@@ -37,19 +37,19 @@ class SendBack(Case):
         """Through a first review that sent the work back once, so there are earlier rounds, to a draft."""
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", f"{FINDING}VERDICT: CHANGES_NEEDED\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         return run
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def test_from_the_approve_gate_to_tasks_sets_later_reports_aside(self):
         run = self.at_gate()
         self.seed()
         run = self.engine.reject(run, "The plan is wrong", to="tasks")
-        self.assertEqual((run.current["id"], run.status), ("tasks", "running"))
+        self.assertEqual((run.current["id"], run.stands), ("tasks", "working"))
         self.assertIn("The plan is wrong", (self.kept() / "feedback.md").read_text())
         self.assert_set_aside()
         self.assertIn("A person rejected your task list", (self.kept() / "prompt-tasks-2.md").read_text())
@@ -63,10 +63,10 @@ class SendBack(Case):
         self.seed()
         run = self.engine.reject(run, "One", to="tasks")
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        (self.kept() / "implement.md").write_text("second\n")
+        (self.kept() / "build.md").write_text("second\n")
         self.engine.reject(run, "Two", to="tasks")
-        self.assertEqual((self.kept() / "stale-1.implement.md").read_text(), "old implement.md\n")
-        self.assertEqual((self.kept() / "stale-2.implement.md").read_text(), "second\n")
+        self.assertEqual((self.kept() / "stale-1.build.md").read_text(), "old build.md\n")
+        self.assertEqual((self.kept() / "stale-2.build.md").read_text(), "second\n")
 
     def test_a_reject_without_a_step_sets_nothing_aside(self):
         run = self.at_gate()
@@ -76,21 +76,21 @@ class SendBack(Case):
         self.assertEqual([name for name in LATER if not (self.kept() / name).exists()], [])
         self.assertEqual(list(self.kept().glob("stale-*")), [])
 
-    def test_from_self_review_the_run_goes_on_from_tasks(self):
+    def test_from_your_review_the_run_goes_on_from_tasks(self):
         run = self.delivered()
         run.opened = True
         (self.kept() / "rework.md").write_text("an agreed plan nobody built\n")
         for name in ("notes.json", "notes-1.json"):
             (self.kept() / name).write_text('[{"file": "a.py", "line": 2, "note": "Old"}]')
         run = self.engine.reject(run, "Wrong approach", to="tasks")
-        self.assertEqual((run.current["id"], run.status, run.opened), ("tasks", "running", False))
+        self.assertEqual((run.current["id"], run.stands, run.opened), ("tasks", "working", False))
         self.assertEqual(self.tools.drafted, run.pr)
         self.assertEqual(self.source.moves[-1], "working")
         self.assertEqual([p.name for p in self.kept().glob("ai-review*")], [])
         self.assertFalse((self.kept() / "rework.md").exists())
         self.assertEqual(run.passed, {})
         self.assertEqual(run.reviewed, "")
-        self.assertEqual(acted(self.engine)[-1][0], "self-review")
+        self.assertEqual(acted(self.engine)[-1][0], "your-review")
         self.assertEqual(len(self.events("rework")), 1)
         self.assertEqual(self.events("rejected"), [])
         self.assertEqual(stats_data(self.engine.store.history(), {})["sent_back"], {"ai-review": 1, "you": 1})
@@ -98,29 +98,29 @@ class SendBack(Case):
         self.assertIn("A person rejected your task list", (self.kept() / "prompt-tasks-2.md").read_text())
         self.assertIn("Loaded 0 note(s)", self.engine.review(run))
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        implement = sorted(self.kept().glob("prompt-implement-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
-        self.assertNotIn("This step ran before", implement)
-        self.assertNotIn("feedback.md", implement)  # the new plan holds what your note asked
-        run = self.finish_agent(run, run.step_agent, "implement")
+        build = sorted(self.kept().glob("prompt-build-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
+        self.assertNotIn("This step ran before", build)
+        self.assertNotIn("feedback.md", build)  # the new plan holds what your note asked
+        run = self.finish_agent(run, run.step_agent, "build")
         self.assertEqual(run.current["id"], "ai-review")
         review = (self.kept() / "prompt-ai-review-3.md").read_text()
-        self.assertIn("independent reviewer", review)
+        self.assertIn("second AI reviewer", review)
         self.assertNotIn("stale-", review)
         self.assertEqual(list(self.kept().glob("ai-review-*.md")), [])
         self.assertEqual(run.reviewed, "")
         run = self.finish_agent(run, run.step_agent, "ai-review", f"{FINDING}VERDICT: CHANGES_NEEDED\n")
-        self.assertEqual(run.current["id"], "implement")  # F1 of a new plan isn't the old F1, and goes back
-        fix = sorted(self.kept().glob("prompt-implement-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
+        self.assertEqual(run.current["id"], "build")  # F1 of a new plan isn't the old F1, and goes back
+        fix = sorted(self.kept().glob("prompt-build-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
         self.assertIn(str(self.kept() / "ai-review.md"), fix)
 
     def test_a_step_other_than_tasks_is_pointed_at_the_note_until_it_passes(self):
-        run = self.engine.reject(self.delivered(), "Do it the other way", to="implement")
-        self.assertEqual(run.current["id"], "implement")
-        prompt = sorted(self.kept().glob("prompt-implement-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
+        run = self.engine.reject(self.delivered(), "Do it the other way", to="build")
+        self.assertEqual(run.current["id"], "build")
+        prompt = sorted(self.kept().glob("prompt-build-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
         self.assertIn("feedback.md", prompt)
         self.assertIn("This step ran before", prompt)  # its own report stays for it to start from
         self.assertTrue(run.heed_note)
-        self.assertFalse(self.finish_agent(run, run.step_agent, "implement").heed_note)
+        self.assertFalse(self.finish_agent(run, run.step_agent, "build").heed_note)
 
     def test_a_reviewer_chosen_as_the_step_starts_over(self):
         run = self.delivered()
@@ -133,7 +133,7 @@ class SendBack(Case):
             self.assertTrue((self.kept() / f"stale-1.{name}").exists(), name)
         self.assertEqual(list(self.kept().glob("ai-review*.md")), [])
         prompt = sorted(self.kept().glob("prompt-ai-review-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
-        self.assertIn("independent reviewer", prompt)
+        self.assertIn("second AI reviewer", prompt)
         self.assertNotIn("stale-", prompt)
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
         self.assertIn("Loaded 0 note(s)", self.engine.review(run))
@@ -154,14 +154,14 @@ class SendBack(Case):
         run = self.at_gate()
         self.seed()
         before, seen = (self.engine.store.load(run.repo, run.key), len(self.engine.store.history()))
-        for to in ("nope", "approve", "implement"):
+        for to in ("nope", "approve", "build"):
             with self.subTest(to), self.assertRaisesRegex(KeyError, "Choose from: tasks"):
                 self.engine.reject(run, "No", to=to)
         self.assertEqual((self.engine.store.load(run.repo, run.key), len(self.engine.store.history())), (before, seen))
         self.assertFalse((self.kept() / "feedback.md").exists())
         self.assertEqual(list(self.kept().glob("stale-*")), [])
 
-    def test_a_run_that_is_neither_at_a_gate_nor_in_self_review_is_refused(self):
+    def test_a_run_that_is_neither_at_a_gate_nor_in_your_review_is_refused(self):
         with self.assertRaisesRegex(KeyError, "isn't at a gate"):
             self.engine.reject(self.start(), "No", to="tasks")
 

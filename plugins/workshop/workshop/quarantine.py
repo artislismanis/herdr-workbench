@@ -1,4 +1,4 @@
-"""Which tickets have failed too often to be run again. Read from the events, as nothing else says where one run of a ticket ended and the next began."""
+"""Which work items have failed too often to be run again. Read from the events, as nothing else says where one run of a work item ended and the next began."""
 
 from typing import Any
 
@@ -12,7 +12,7 @@ def refusal(label: str) -> str:
 
 
 def _runs(events: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """One ticket's events, split where each run claimed it."""
+    """One work item's events, split where each run claimed it."""
     found: list[list[dict[str, Any]]] = []
     for event in events:
         if event["type"] == "claimed":
@@ -28,7 +28,7 @@ def _outcome(run: list[dict[str, Any]]) -> tuple[str, str]:
         return "skip", ""
     if any(e["type"] == "finished" for e in run):
         return "success", ""
-    stops = [e for e in run if e["type"] in ("parked", "dropped")]
+    stops = [e for e in run if e.get("held_as", e["type"]) in ("stop", "dropped")]
     if not stops:
         return "skip", ""
     return ("rejected", "") if stops[-1].get("yours") else ("failed", stops[-1]["reason"])
@@ -40,7 +40,7 @@ def latest(history: list[dict[str, Any]], repo: str, key: str) -> str:
 
 
 def outcomes(history: list[dict[str, Any]], repo: str, key: str) -> list[tuple[str, str]]:
-    """Each run claimed since the ticket's last quarantine, oldest first. A released quarantine never happened, so it starts nothing again."""
+    """Each run claimed since the work item's last quarantine, oldest first. A released quarantine never happened, so it starts nothing again."""
     events = [e for e in history if e["repo"] == repo and e["key"] == key]
     marks = [-1]
     for index, event in enumerate(events):

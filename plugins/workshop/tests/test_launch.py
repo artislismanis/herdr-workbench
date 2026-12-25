@@ -25,7 +25,7 @@ from workshop.engine_base import Outlet  # noqa: E402
 from workshop.launch import adrs_for, budget_for, needs_labels_for, risk_for, running  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
+from workshop.sources import MarkdownSource, PrepareSource, WorkItem  # noqa: E402
 from workshop.store import SIZING, Run, Store, run_from  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
@@ -40,9 +40,9 @@ class StackOn(unittest.TestCase):
         return cli.stack_on(engine, {"stack": True} if repo is None else repo, "r", reason)
 
     def layer(self, key, below="", **fields):
-        return cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, branch=f"workshop/{key.lower()}", status="done", below=below, **{"pr": "u", **fields})
+        return cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, branch=f"workshop/{key.lower()}", stands="finished", below=below, **{"pr": "u", **fields})
 
-    def test_a_ticket_starts_on_its_blockers_open_pr(self):
+    def test_a_work_item_starts_on_its_blockers_open_pr(self):
         below = self.layer("DE-0")
         self.assertIs(self.stack_on([below]), below)
         issue = self.layer("3")
@@ -87,7 +87,7 @@ class RiskFor(unittest.TestCase):
             self.assertEqual(find(a_run("repo", "sweep-docs-20261223", sweeping="docs")), "")
             labels.assert_not_called()
 
-    def test_a_ticket_named_prep_reads_its_own_label(self):
+    def test_a_work_item_named_prep_reads_its_own_label(self):
         rated = {"prep-docs": ["risk-high"], "docs": ["risk-low"]}
         source = PrepareSource(SimpleNamespace(labels=rated.__getitem__), {})
         find = risk_for({"repos": {"repo": {}}})
@@ -106,7 +106,7 @@ class RiskFor(unittest.TestCase):
             self.assertEqual(engine.call_args.kwargs["risk_for"](a_run("repo", "DE-1")), "high")
 
 class NeedsLabelsFor(unittest.TestCase):
-    def test_labels_are_needed_as_the_ticket_of_the_run_needs_them(self):
+    def test_labels_are_needed_as_the_work_item_of_the_run_needs_them(self):
         find = needs_labels_for({"repos": {"r": {"sources": [{"provider": "github"}, {"provider": "jira"}]}}})
         runs = [a_run("r", "prep-gh:7", preparing=True), a_run("r", "prep-jira:DE-1", preparing=True), a_run("gone", "7")]
         self.assertEqual([find(run) for run in runs], [True, False, False])
@@ -119,7 +119,7 @@ class NeedsLabelsFor(unittest.TestCase):
         self.assertTrue(engine.call_args.kwargs["needs_labels_for"](a_run("repo", "7")))
 
 class StartOnAStack(unittest.TestCase):
-    """A start by hand stacks a blocked ticket as the tick does."""
+    """A start by hand stacks a blocked work item as the tick does."""
 
     def begin(self, reason, stack=True, **kwargs):
         engine = mock.Mock()
@@ -128,12 +128,12 @@ class StartOnAStack(unittest.TestCase):
         engine.store.exists.side_effect = lambda name, key: key == "DE-0"
         engine.store.load.return_value = below
         engine.store.stacked_on.return_value = []
-        with cli_patch("make_source") as tickets, cli_patch("load"):
-            tickets.return_value.guard.return_value = reason
+        with cli_patch("make_source") as work_items, cli_patch("load"):
+            work_items.return_value.guard.return_value = reason
             cli.begin(engine, {"repos": {"r": {"path": "/x", "stack": stack}}}, "r", "DE-1", **kwargs)
         return engine.start.call_args
 
-    def test_a_ticket_blocked_by_an_open_pr_starts_on_its_branch(self):
+    def test_a_work_item_blocked_by_an_open_pr_starts_on_its_branch(self):
         call = self.begin("blocked by DE-0.", override=True, restart=True)
         self.assertEqual((call.args[3], call.kwargs["below"]), ("workshop/de-0", "DE-0"))
 
@@ -198,8 +198,8 @@ class SweepByHand(unittest.TestCase):
 class SweepBrief(unittest.TestCase):
     def test_what_you_declined_reaches_the_next_sweeps_brief(self):
         state = tempfile.mkdtemp()
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), cli_patch("make_source") as tickets:
-            tickets.return_value.backlog.return_value = []
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), cli_patch("make_source") as work_items:
+            work_items.return_value.backlog.return_value = []
             store = cli.Store(cli.state_root())
             store.write(cli.SWEEPS, {"r/docs": {"declined": ["Add docs"]}})
             run = mock.Mock(repo="r", sweeping="docs", preparing=False)
@@ -236,7 +236,7 @@ class Sweeping(unittest.TestCase):
         self.assertEqual(self.due(30, "monthly"), 1)
 
     def test_a_sweep_waits_for_a_free_slot(self):
-        self.engine.store.all.return_value = [mock.Mock(status="running", preparing=False, sweeping="", landed="", repo="r", wake_at=0.0, queued_at=0.0, your_turn=False)]
+        self.engine.store.all.return_value = [mock.Mock(stands="working", preparing=False, sweeping="", landed="", repo="r", wake_at=0.0, queued_at=0.0, your_turn=False)]
         self.assertEqual(self.due(max_active=1), 0)
 
     def test_limits_hold_a_sweep_back(self):
@@ -244,7 +244,7 @@ class Sweeping(unittest.TestCase):
         self.assertEqual(self.due(), 0)
 
     def test_an_unanswered_sweep_isnt_joined_by_another(self):
-        self.engine.store.all.return_value = [mock.Mock(status="waiting", preparing=False, sweeping="docs", landed="", repo="r")]
+        self.engine.store.all.return_value = [mock.Mock(stands="wait", preparing=False, sweeping="docs", landed="", repo="r")]
         self.assertEqual(self.due(30), 0)
 
     def test_a_manual_sweep_never_starts_by_itself(self):
@@ -270,49 +270,49 @@ class Preparing(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def begin(self, ticket, repos=("r",)):
-        cli.begin_prepare(self.engine, {"repos": {name: {"path": "/x"} for name in repos}}, ticket)
+    def begin(self, work_item, repos=("r",)):
+        cli.begin_prepare(self.engine, {"repos": {name: {"path": "/x"} for name in repos}}, work_item)
         return self.engine.start.call_args
 
     def stage(self):
         call = self.begin("r/7")
         return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
 
-    def test_it_runs_beside_the_ticket_not_as_it(self):
+    def test_it_runs_beside_the_work_item_not_as_it(self):
         call = self.begin("r/7")
         self.assertEqual(call.args[:2], ("r", "prep-7"))
         self.assertTrue(call.kwargs["preparing"])
 
-    def test_words_are_an_idea_that_becomes_a_ticket_first(self):
+    def test_words_are_an_idea_that_becomes_a_work_item_first(self):
         self.source.create.return_value = "12"
-        with cli_patch("make_source") as tickets:
-            tickets.return_value.create.return_value = "12"
+        with cli_patch("make_source") as work_items:
+            work_items.return_value.create.return_value = "12"
             call = self.begin("Let people greet a team")
-        tickets.return_value.create.assert_called_once_with("Let people greet a team", "Let people greet a team")
+        work_items.return_value.create.assert_called_once_with("Let people greet a team", "Let people greet a team")
         self.assertEqual(call.args[:2], ("r", "prep-12"))
 
     def test_a_long_idea_makes_a_short_title(self):
-        with cli_patch("make_source") as tickets:
-            tickets.return_value.create.return_value = "12"
+        with cli_patch("make_source") as work_items:
+            work_items.return_value.create.return_value = "12"
             self.begin("Greet a team. It should work for any size of team, and read names from a file if asked.")
-        title, body = tickets.return_value.create.call_args.args
+        title, body = work_items.return_value.create.call_args.args
         self.assertEqual(title, "Greet a team")
         self.assertIn("read names from a file", body)
 
     def test_an_idea_can_name_its_repo(self):
-        with cli_patch("make_source") as tickets:
-            tickets.return_value.create.return_value = "12"
+        with cli_patch("make_source") as work_items:
+            work_items.return_value.create.return_value = "12"
             call = self.begin("b/Greet a team", ("a", "b"))
         self.assertEqual(call.args[0], "b")
 
-    def test_a_jira_key_is_a_ticket_not_an_idea(self):
+    def test_a_jira_key_is_a_work_item_not_an_idea(self):
         self.assertEqual(self.begin("AB-12").args[1], "prep-AB-12")
 
     def test_an_idea_with_a_slash_in_it_stays_whole(self):
-        with cli_patch("make_source") as tickets:
-            tickets.return_value.create.return_value = "12"
+        with cli_patch("make_source") as work_items:
+            work_items.return_value.create.return_value = "12"
             self.begin("Support and/or in filters")
-        self.assertEqual(tickets.return_value.create.call_args.args[0], "Support and/or in filters")
+        self.assertEqual(work_items.return_value.create.call_args.args[0], "Support and/or in filters")
 
     def test_a_bare_number_means_your_only_repo(self):
         self.assertEqual(self.begin("7").args[0], "r")
@@ -321,19 +321,19 @@ class Preparing(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "repo/key"):
             self.begin("7", ("a", "b"))
 
-    def test_a_ticket_past_requirements_starts_at_design(self):
+    def test_a_work_item_past_requirements_starts_at_design(self):
         self.source.stages.return_value = ["planned"]
         self.assertEqual(self.stage(), ["interview-work-item-design"])
 
-    def test_a_new_ticket_does_only_the_requirements(self):
+    def test_a_new_work_item_does_only_the_requirements(self):
         self.assertEqual(self.stage(), ["interview-work-item-requirements"])
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "large")
 
-    def test_a_designed_ticket_goes_to_the_queue_talk(self):
+    def test_a_designed_work_item_goes_to_the_queue_talk(self):
         self.source.stages.return_value = ["planned", "designed"]
         self.assertEqual(self.stage(), ["queue"])
 
-    def test_a_ticket_in_delivery_is_refused(self):
+    def test_a_work_item_in_delivery_is_refused(self):
         self.engine.store.exists.side_effect = lambda repo, key: key == "7"
         with self.assertRaisesRegex(KeyError, "already"):
             self.begin("r/7")
@@ -344,10 +344,10 @@ class Preparing(unittest.TestCase):
         self.assertTrue(self.begin("r/7").kwargs["restart"])
 
     def test_preparing_never_takes_a_delivery_slot(self):
-        self.engine.store.all.return_value = [mock.Mock(status="running", preparing=True), mock.Mock(status="running", preparing=False, wake_at=0.0, queued_at=0.0, your_turn=False)]
+        self.engine.store.all.return_value = [mock.Mock(stands="working", preparing=True), mock.Mock(stands="working", preparing=False, wake_at=0.0, queued_at=0.0, your_turn=False)]
         self.assertEqual(len(running(self.engine)), 1)
 
-    def test_a_ticket_being_prepared_isnt_started(self):
+    def test_a_work_item_being_prepared_isnt_started(self):
         self.engine.store.exists.return_value = True
         self.engine.store.load.return_value = mock.Mock(landed="")
         self.assertTrue(cli.being_prepared(self.engine, "r", "7"))
@@ -355,7 +355,7 @@ class Preparing(unittest.TestCase):
         self.assertFalse(cli.being_prepared(self.engine, "r", "7"))
 
 class Sized(unittest.TestCase):
-    """What the size tests share: a real log and state, with the ticket and the engine faked."""
+    """What the size tests share: a real log and state, with the work item and the engine faked."""
 
     CFG = {"repos": {"r": {"path": "/x"}}}
 
@@ -368,7 +368,7 @@ class Sized(unittest.TestCase):
         self.inner = mock.Mock(label="ai")
         self.inner.labels.return_value = []
         self.inner.closed.return_value = False
-        self.inner.get.return_value = Ticket("7", "Fix a typo", "In the README.")
+        self.inner.get.return_value = WorkItem("7", "Fix a typo", "In the README.")
         self.inner.create.return_value = "12"
         patch = cli_patch("make_source", return_value=self.inner)
         patch.start()
@@ -378,18 +378,18 @@ class Sized(unittest.TestCase):
         return [call.args[1] for call in self.inner.tag.call_args_list]
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
 class PreparingBySize(Sized):
-    def begin(self, size="", ticket="r/7", risk=""):
+    def begin(self, size="", work_item="r/7", risk=""):
         with contextlib.redirect_stdout(io.StringIO()):
-            return cli.begin_prepare(self.engine, self.CFG, ticket, size, risk)
+            return cli.begin_prepare(self.engine, self.CFG, work_item, size, risk)
 
     def started(self):
         call = self.engine.start.call_args
         return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
 
-    def test_a_small_ticket_is_queued_as_designed_with_no_run(self):
+    def test_a_small_work_item_is_queued_as_designed_with_no_run(self):
         self.assertIsNone(self.begin("S"))
         self.assertEqual(self.tagged(), ["size-s", "risk-low", "ai", "designed"])
         self.inner.take.assert_called_once_with("7")
@@ -397,34 +397,34 @@ class PreparingBySize(Sized):
         self.engine.start.assert_not_called()
         self.assertEqual(self.engine.store.read("queue.json"), {})
 
-    def test_a_small_tickets_move_to_designed_comes_before_the_queue(self):
+    def test_a_small_work_items_move_to_designed_comes_before_the_queue(self):
         moves = []
         self.inner.forward.side_effect = lambda key, move: moves.append(move)
         self.inner.move.side_effect = lambda key, move: moves.append(move)
         self.begin("S")
         self.assertEqual(moves, ["designed", "queued"])
 
-    def test_a_small_tickets_estimate_is_filled_before_the_move(self):
+    def test_a_small_work_items_estimate_is_filled_before_the_move(self):
         steps = []
         self.inner.forward.side_effect = lambda key, move: steps.append(move)
         with mock.patch.object(PrepareSource, "fill_small_estimate", lambda source, key: steps.append(f"estimate {key}")):
             self.begin("S")
         self.assertEqual(steps, ["estimate prep-7", "designed"])
 
-    def test_a_small_tickets_refused_move_says_how_to_try_again(self):
+    def test_a_small_work_items_refused_move_says_how_to_try_again(self):
         self.inner.forward.side_effect = ToolError("Jira refused it (400): Field T-Shirt Size is required.")
         with self.assertRaises(ToolError) as caught:
             self.begin("S")
         self.assertIn("Field T-Shirt Size is required.", str(caught.exception))
         self.assertIn("workshop prepare r/7", str(caught.exception))
 
-    def test_a_small_tickets_refusal_naming_a_field_by_id_says_how_to_try_again(self):
+    def test_a_small_work_items_refusal_naming_a_field_by_id_says_how_to_try_again(self):
         self.inner.forward.side_effect = ToolError("Jira refused it (400): customfield_10050: T-Shirt Size is required.")
         with self.assertRaises(ToolError) as caught:
             self.begin("S")
         self.assertIn("workshop prepare r/7", str(caught.exception))
 
-    def test_a_small_tickets_refusal_naming_no_field_comes_through_as_it_came(self):
+    def test_a_small_work_items_refusal_naming_no_field_comes_through_as_it_came(self):
         for said in ("Jira refused it (401): Unauthorized", "Jira refused it (400): It can't move from Done.", "Jira down"):
             with self.subTest(said):
                 self.inner.forward.side_effect = ToolError(said)
@@ -432,36 +432,36 @@ class PreparingBySize(Sized):
                     self.begin("S")
                 self.assertEqual(str(caught.exception), said)
 
-    def test_a_small_tickets_dropped_connection_comes_through_as_it_came(self):
+    def test_a_small_work_items_dropped_connection_comes_through_as_it_came(self):
         dropped = urllib.error.URLError("Connection reset by peer")
         self.inner.forward.side_effect = dropped
         with self.assertRaises(urllib.error.URLError) as caught:
             self.begin("S")
         self.assertIs(caught.exception, dropped)
 
-    def test_a_small_ticket_whose_move_fails_isnt_marked_designed(self):
+    def test_a_small_work_item_whose_move_fails_isnt_marked_designed(self):
         self.inner.forward.side_effect = ToolError("Jira down")
         with self.assertRaises(ToolError):
             self.begin("S")
         self.assertEqual(self.tagged(), ["size-s", "risk-low"])
 
-    def test_a_small_ticket_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
+    def test_a_small_work_item_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
         self.inner.move.side_effect = ToolError("Jira down")
         with self.assertRaises(ToolError):
             self.begin("S")
         self.assertEqual(self.tagged(), ["size-s", "risk-low", "ai"])
         self.inner.untag.assert_called_once_with("7", "ai")
 
-    def test_a_medium_ticket_gets_its_one_talk(self):
+    def test_a_medium_work_item_gets_its_one_talk(self):
         self.begin("M")
         self.assertEqual(self.started(), ["interview-work-item"])
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "medium")
 
-    def test_a_repo_opts_a_medium_ticket_into_a_draft(self):
+    def test_a_repo_opts_a_medium_work_item_into_a_draft(self):
         cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "prepare-draft"}}}, "r/7", "M")
         self.assertEqual([s["id"] for s in self.engine.start.call_args.args[4]["steps"]], ["write-work-item", "queue"])
 
-    def test_a_repo_opts_large_and_high_risk_medium_tickets_into_a_staged_prepare(self):
+    def test_a_repo_opts_large_and_high_risk_medium_work_items_into_a_staged_prepare(self):
         staged = {"repos": {"r": {"path": "/x", "prepare_pipeline": "prepare-staged"}}}
         for size, risk, labels, stage in (("L", "", [], ["outline", "join"]), ("M", "high", [], ["outline", "join"]), ("M", "low", [], ["interview-work-item"]), ("", "", ["designed", "size-l"], ["queue"]), ("", "", ["designed", "size-m"], ["queue"])):
             with self.subTest(size=size, risk=risk, labels=labels), contextlib.redirect_stdout(io.StringIO()):
@@ -474,7 +474,7 @@ class PreparingBySize(Sized):
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")
         self.assertEqual(loaded.call_args.args[0], "mine")
 
-    def test_a_large_ticket_starts_at_requirements(self):
+    def test_a_large_work_item_starts_at_requirements(self):
         self.begin("L")
         self.assertEqual(self.started(), ["interview-work-item-requirements"])
 
@@ -502,14 +502,14 @@ class PreparingBySize(Sized):
         self.assertEqual([(e["key"], e["size"], e["by"], e["suggested"]) for e in self.events("sized")], [("prep-7", "M", "you", "S")])
         self.assertEqual(list(self.engine.store.read(SIZING)), ["8"])
 
-    def test_a_size_on_a_ticket_past_new_is_refused_and_starts_no_run(self):
+    def test_a_size_on_a_work_item_past_new_is_refused_and_starts_no_run(self):
         for labels, why in ((["planned"], "already past new"), (["planned", "designed"], "already past new"), (["ai"], "already queued")):
             with self.subTest(labels):
                 self.inner.labels.return_value = labels
                 self.refused(f"7 is {why}, so --small changes nothing")
                 self.engine.start.assert_not_called()
 
-    def test_a_ticket_past_new_with_no_size_goes_on_from_its_stage(self):
+    def test_a_work_item_past_new_with_no_size_goes_on_from_its_stage(self):
         for labels, stage in ((["planned"], ["interview-work-item-design"]), (["planned", "designed"], ["queue"]), (["ai"], ["interview-work-item-requirements"])):
             with self.subTest(labels):
                 self.inner.labels.return_value = labels
@@ -517,7 +517,7 @@ class PreparingBySize(Sized):
                 self.assertEqual(self.started(), stage)
                 self.assertEqual((self.tagged(), self.events("sized")), ([], []))
 
-    def test_a_medium_ticket_not_yet_queued_gets_the_queue_talk(self):
+    def test_a_medium_work_item_not_yet_queued_gets_the_queue_talk(self):
         self.inner.labels.return_value = ["designed", "size-m"]
         self.begin()
         self.assertEqual(self.started(), ["queue"])
@@ -527,19 +527,19 @@ class PreparingBySize(Sized):
             self.begin("S")
         self.assertEqual((self.tagged(), self.events("sized")), ([], []))
 
-    def test_a_closed_ticket_is_refused_before_any_label(self):
+    def test_a_closed_work_item_is_refused_before_any_label(self):
         self.inner.closed.return_value = True
         self.refused("closed")
 
-    def test_a_ticket_in_delivery_is_refused_before_any_label(self):
+    def test_a_work_item_in_delivery_is_refused_before_any_label(self):
         self.engine.store.save(Run("r", "7", "/x", "main", load("ticket")))
         self.refused("already in delivery")
 
-    def test_a_ticket_being_prepared_is_refused_before_any_label(self):
+    def test_a_work_item_being_prepared_is_refused_before_any_label(self):
         self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
         self.refused("already being prepared")
 
-    def test_a_high_risk_ticket_gets_one_talk_more(self):
+    def test_a_high_risk_work_item_gets_one_talk_more(self):
         for size, stage in (("S", ["interview-work-item"]), ("M", ["interview-work-item-requirements"]), ("L", ["interview-work-item-requirements"])):
             with self.subTest(size):
                 self.begin(size, risk="high")
@@ -555,7 +555,7 @@ class PreparingBySize(Sized):
             self.assertIsNone(self.begin("S", risk=risk))
             self.engine.start.assert_not_called()
 
-    def test_a_high_risk_s_ticket_gets_the_repos_medium_pipeline(self):
+    def test_a_high_risk_s_work_item_gets_the_repos_medium_pipeline(self):
         cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "prepare-draft"}}}, "r/7", "S", "high")
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-draft")
 
@@ -563,7 +563,7 @@ class PreparingBySize(Sized):
         self.assertIsNone(cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "pipeline": "ticket"}}}, "r/7", "S", "high"))
         self.engine.start.assert_not_called()
 
-    def test_a_replaced_cell_says_how_its_tickets_are_prepared(self):
+    def test_a_replaced_cell_says_how_its_work_items_are_prepared(self):
         for cell, name in (({"prepare": "prepare-draft"}, "prepare-draft"), ({"rounds": 1}, "medium")):
             with self.subTest(cell), contextlib.redirect_stdout(io.StringIO()):
                 cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"M-low": cell}}}}, "r/7", "M")
@@ -575,7 +575,7 @@ class PreparingBySize(Sized):
                 cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {f"{size}-high": cell}}}}, "r/7", size, "high")
                 self.assertEqual(self.started(), stage)
 
-    def test_a_cell_with_no_talk_queues_an_m_ticket_with_no_small_estimate(self):
+    def test_a_cell_with_no_talk_queues_an_m_work_item_with_no_small_estimate(self):
         with mock.patch.object(PrepareSource, "fill_small_estimate") as estimate, contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"M-low": {"prepare": "none"}}}}}, "r/7", "M"))
         estimate.assert_not_called()
@@ -604,7 +604,7 @@ class PreparingBySize(Sized):
                 rated = self.events("rated")[-1]
                 self.assertEqual((rated["risk"], rated["by"]), ("high" if labels else "low", by))
 
-    def test_a_risk_on_a_ticket_past_new_is_refused(self):
+    def test_a_risk_on_a_work_item_past_new_is_refused(self):
         self.inner.labels.return_value = ["planned"]
         with self.assertRaisesRegex(Park, "already past new, so --high-risk changes nothing"):
             self.begin(risk="high")
@@ -621,13 +621,13 @@ class PreparingBySize(Sized):
         self.assertEqual(begin.call_args.args[2:], ("r/7", "M", "high"))
         go.assert_not_called()
 
-class SizingATicket(Sized):
+class SizingAWorkItem(Sized):
     ANSWER = {"result": "S | One line to change.", "model": "claude-haiku-5-5", "models": [], "turns": 1, "tokens_in": 10, "tokens_out": 5, "minutes": 0.1, "usd": 0.01}
 
     def size(self, asked="r/7", reply=None):
         self.engine.tools.claude.return_value = self.ANSWER if reply is None else self.ANSWER | {"result": reply}
         with contextlib.redirect_stdout(io.StringIO()):
-            cli.size_ticket(self.engine, self.CFG, asked, self.root)
+            cli.size_work_item(self.engine, self.CFG, asked, self.root)
         return self.engine.store.read(SIZING)[asked]
 
     def test_it_suggests_from_a_haiku_read_with_no_tools(self):
@@ -651,7 +651,7 @@ class SizingATicket(Sized):
     def test_a_failed_call_still_saves_what_to_ask(self):
         self.engine.tools.claude.side_effect = ToolError("claude failed")
         with contextlib.redirect_stdout(io.StringIO()):
-            cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
+            cli.size_work_item(self.engine, self.CFG, "r/7", self.root)
         self.assertEqual(self.engine.store.read(SIZING)["r/7"], {"ticket": "r/7", "size": "", "why": "", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": True})
 
     def test_the_size_is_saved_where_the_code_changed_during_the_model_call(self):
@@ -677,14 +677,14 @@ class SizingATicket(Sized):
         self.assertEqual(risk.parse("low | sure | Not sure, could be high."), ("low", "Not sure, could be high."))
         self.assertEqual(len(risk.parse("low | sure | " + "x" * 500)[1]), 200)
 
-    def test_a_ticket_past_new_isnt_asked(self):
+    def test_a_work_item_past_new_isnt_asked(self):
         for labels in (["planned"], ["designed"], ["ai"]):
             with self.subTest(labels):
                 self.inner.labels.return_value = labels
                 self.assertFalse(self.size()["ask"])
         self.engine.tools.claude.assert_not_called()
 
-    def test_an_idea_becomes_a_ticket_saved_under_its_words(self):
+    def test_an_idea_becomes_a_work_item_saved_under_its_words(self):
         self.assertEqual(self.size("Greet a team")["ticket"], "r/12")
         self.inner.create.assert_called_once()
 
@@ -693,17 +693,17 @@ class SizingATicket(Sized):
         folder.mkdir()
         self.engine.tools.claude.return_value = self.ANSWER
         with cli_patch("make_source", return_value=MarkdownSource(folder)), contextlib.redirect_stdout(io.StringIO()):
-            cli.size_ticket(self.engine, self.CFG, "Greet a team. Read names from a file.", self.root)
+            cli.size_work_item(self.engine, self.CFG, "Greet a team. Read names from a file.", self.root)
             [saved] = self.engine.store.read(SIZING).values()
             cli.begin_prepare(self.engine, self.CFG, saved["ticket"], "M")
         [intent] = folder.glob("*.md")
         self.assertIn("Read names from a file.", intent.read_text())
         self.assertEqual(self.engine.start.call_args.args[1], "prep-greet-a-team")
 
-    def test_a_ticket_being_prepared_isnt_read(self):
+    def test_a_work_item_being_prepared_isnt_read(self):
         self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
         with self.assertRaisesRegex(Park, "already being prepared"):
-            cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
+            cli.size_work_item(self.engine, self.CFG, "r/7", self.root)
         self.engine.tools.claude.assert_not_called()
 
 class ReviewRepo(unittest.TestCase):
@@ -795,7 +795,7 @@ class WatchSettings(unittest.TestCase):
 
 class DroppedReply(unittest.TestCase):
     def test_a_dropped_reply_can_start_again(self):
-        for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, status="done", replying=True, landed="dropped"), True), (None, False)):
+        for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, stands="finished", replying=True, landed="dropped"), True), (None, False)):
             engine = mock.Mock()
             engine.store.exists.return_value = run is not None
             engine.store.load.return_value = run
@@ -829,7 +829,7 @@ class Delivering(unittest.TestCase):
         self.assertEqual(self.steps({"review": {"copilot": True}})[-2:], ["ci", "copilot"])
 
 class QueueHeld(unittest.TestCase):
-    def test_a_ticket_labelled_in_jira_leaves_backlog(self):
+    def test_a_work_item_labelled_in_jira_leaves_backlog(self):
         source = mock.Mock()
         source.held.return_value = ["DE-9"]
         with cli_patch("make_source", return_value=source), contextlib.redirect_stdout(io.StringIO()):
@@ -848,7 +848,7 @@ class QueueHeld(unittest.TestCase):
             self.assertEqual(cli.queue_held({"repos": {"r": {}}}), {})
 
 class FollowUp(unittest.TestCase):
-    def test_a_follow_up_is_filed_like_the_runs_ticket_with_the_title_from_the_first_line(self):
+    def test_a_follow_up_is_filed_like_the_runs_work_item_with_the_title_from_the_first_line(self):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "follow-up.md"
             note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
@@ -861,7 +861,7 @@ class FollowUp(unittest.TestCase):
         self.assertEqual((origin, repo, title, body), ("DE-1", "", "Fix the postcode descriptions", "They name the wrong sources."))
         self.assertIn("designed", drop)
         self.assertIn("priority", drop)
-        engine.store.event.assert_called_once_with(run, "follow_up_filed", ticket="DE-9")
+        engine.store.event.assert_called_once_with(run, "follow_up_filed", work_item="DE-9")
 
     def test_the_lines_under_the_title_set_parent_size_and_labels(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -884,17 +884,17 @@ class FollowUp(unittest.TestCase):
         jira.hand_on_new.assert_not_called()
 
 class BeginByProfile(unittest.TestCase):
-    """A ticket delivery gets its steps, models, round cap and budget from the cell its size picks."""
+    """A work item delivery gets its steps, models, round cap and budget from the cell its size picks."""
 
     def begin(self, repo=None, sized="", label="", cfg=None, body="", comments="", engine=None, rated="", risk_label=""):
         engine = engine or mock.Mock()
         engine.store.sized.return_value = sized
         engine.store.rated.return_value = rated
         engine.store.exists.return_value = False
-        with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
-            tickets.return_value.guard.return_value = ""
-            tickets.return_value.body.return_value = body
-            tickets.return_value.get.return_value.body = "\n\n".join([body, comments])
+        with cli_patch("make_source") as work_items, cli_patch("prepare_source") as prepared:
+            work_items.return_value.guard.return_value = ""
+            work_items.return_value.body.return_value = body
+            work_items.return_value.get.return_value.body = "\n\n".join([body, comments])
             prepared.return_value.size.return_value = label
             prepared.return_value.risk.return_value = risk_label
             prepared.return_value.analysis.return_value = False
@@ -904,26 +904,26 @@ class BeginByProfile(unittest.TestCase):
     def steps(self, call):
         return {s["id"]: s for s in call.args[4]["steps"]}
 
-    def test_an_s_ticket_gets_s_low(self):
+    def test_an_s_work_item_gets_s_low(self):
         call, event = self.begin(sized="S")
         by = self.steps(call)
         self.assertNotIn("copilot", by)
-        self.assertEqual((by["tasks"]["model"], by["tasks"]["effort"], by["implement"]["model"], by["implement"].get("advisor"), by["ai-review"]["model"], by["ai-review"]["effort"]), ("sonnet", "medium", "sonnet", None, "sonnet", "high"))
+        self.assertEqual((by["tasks"]["model"], by["tasks"]["effort"], by["build"]["model"], by["build"].get("advisor"), by["ai-review"]["model"], by["ai-review"]["effort"]), ("sonnet", "medium", "sonnet", None, "sonnet", "high"))
         self.assertEqual(by["ai-review"]["then"]["CHANGES_NEEDED"]["max"], 1)
         self.assertEqual(call.kwargs["budget"], 5)
         self.assertEqual(event.args[1:], ("profiled",))
         self.assertEqual(event.kwargs, {"cell": "S-low", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop", "floor": ""})
 
-    def test_no_size_gets_m_low_which_is_todays_ticket_pipeline_with_only_its_budget_new(self):
+    def test_no_size_gets_m_low_which_is_todays_work_item_pipeline_with_only_its_budget_new(self):
         call, event = self.begin()
         self.assertEqual(call.args[4], load("ticket"))
         self.assertEqual(call.kwargs["budget"], 10)
         self.assertEqual((event.kwargs["cell"], event.kwargs["size"], event.kwargs["sized_by"]), ("M-low", "", "default"))
 
-    def test_an_l_ticket_gets_l_low(self):
+    def test_an_l_work_item_gets_l_low(self):
         call, _ = self.begin(sized="L")
-        implement = self.steps(call)["implement"]
-        self.assertEqual((implement["model"], implement["effort"], call.kwargs["budget"]), ("opus", "medium", 20))
+        build = self.steps(call)["build"]
+        self.assertEqual((build["model"], build["effort"], call.kwargs["budget"]), ("opus", "medium", 20))
 
     def test_the_size_label_stands_in_where_prepare_logged_none(self):
         call, event = self.begin(label="S")
@@ -937,14 +937,14 @@ class BeginByProfile(unittest.TestCase):
         _, event = self.begin(sized="L", rated="low", risk_label="high")
         self.assertEqual((event.kwargs["cell"], event.kwargs["rated_by"]), ("L-low", "prepare"))
 
-    def test_a_high_risk_l_ticket_gets_the_approve_gate_and_its_caps(self):
+    def test_a_high_risk_l_work_item_gets_the_approve_gate_and_its_caps(self):
         call, event = self.begin(sized="L", rated="high")
         ids = [s["id"] for s in call.args[4]["steps"]]
         self.assertEqual(ids[ids.index("tasks") + 1], "approve")
         self.assertEqual((self.steps(call)["ai-review"]["then"]["CHANGES_NEEDED"]["max"], call.kwargs["budget"]), (3, 50))
         self.assertEqual((event.kwargs["cell"], event.kwargs["risk"], event.kwargs["rated_by"]), ("L-high", "high", "prepare"))
 
-    def test_a_high_risk_l_ticket_gets_security_and_the_rubric_and_a_low_one_neither(self):
+    def test_a_high_risk_l_work_item_gets_security_and_the_rubric_and_a_low_one_neither(self):
         call, _ = self.begin(sized="L", rated="high")
         self.assertEqual([i for i, s in self.steps(call).items() if s.get("rubric") == "high-risk"], ["ai-review", "security"])
         for size in ("S", "M"):
@@ -952,7 +952,7 @@ class BeginByProfile(unittest.TestCase):
             self.assertNotIn("security", self.steps(call))
             self.assertEqual([i for i, s in self.steps(call).items() if "rubric" in s], [])
 
-    def test_a_medium_risk_m_ticket_gets_m_medium(self):
+    def test_a_medium_risk_m_work_item_gets_m_medium(self):
         call, event = self.begin(sized="M", rated="medium")
         self.assertEqual((event.kwargs["cell"], call.kwargs["budget"]), ("M-medium", 15))
 
@@ -980,16 +980,16 @@ class BeginByProfile(unittest.TestCase):
         call, _ = self.begin(sized="L")
         self.assertIn("copilot", self.steps(call))
 
-    def test_a_bad_cell_stops_a_ticket_that_reaches_it_before_the_claim(self):
+    def test_a_bad_cell_stops_a_work_item_that_reaches_it_before_the_claim(self):
         with self.assertRaises(PipelineError):
             self.begin({"profiles": {"S-low": {"rounds": 0}}}, sized="S")
 
-    def test_a_floor_raises_a_small_ticket_to_its_cell(self):
+    def test_a_floor_raises_a_small_work_item_to_its_cell(self):
         call, event = self.begin(sized="S", body="Do it.\n\nprofile-floor: M-medium\n")
         self.assertEqual((call.kwargs["budget"], self.steps(call)["ai-review"]["then"]["CHANGES_NEEDED"]["max"]), (15, 2))
         self.assertEqual(event.kwargs, {"cell": "M-medium", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop", "floor": "M-medium"})
 
-    def test_a_floor_below_the_tickets_cell_changes_nothing(self):
+    def test_a_floor_below_the_work_items_cell_changes_nothing(self):
         call, event = self.begin(sized="L", body="profile-floor: S-low")
         self.assertEqual((event.kwargs["cell"], event.kwargs["floor"], call.kwargs["budget"]), ("L-low", "S-low", 20))
 
@@ -1031,7 +1031,7 @@ class BeginByProfile(unittest.TestCase):
     def test_a_run_saved_before_profiles_still_loads_with_no_cell_budget(self):
         saved = json.loads(json.dumps(asdict(cli.Run(repo="r", key="1", repo_path="/x", base="main", pipeline={"steps": []}))))
         del saved["cell_usd"]
-        self.assertEqual(run_from(json.dumps(saved), Path("run.json")).cell_usd, 0.0)
+        self.assertEqual(run_from(json.dumps(saved | {"format": 2}), Path("run.json")).cell_usd, 0.0)
 
 
 if __name__ == "__main__":

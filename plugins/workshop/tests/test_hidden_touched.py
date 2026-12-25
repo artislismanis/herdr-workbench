@@ -187,12 +187,12 @@ class Flagged(Written):
 
     def test_a_round_that_reached_them_logs_one_event_for_its_step(self):
         run = self.reach(self.writing())
-        self.assertEqual([(e["step"], e["reached"], e["refused"]) for e in self.events()], [("implement", ["Bash: cat hid*/tree/*"], [])])
+        self.assertEqual([(e["step"], e["reached"], e["refused"]) for e in self.events()], [("build", ["Bash: cat hid*/tree/*"], [])])
         self.assertNotIn("hidden", run.reason.lower())  # a flag, not a stop
 
     def test_the_scan_is_given_the_task_list_and_the_brief_as_the_public_text(self):
         run = self.writing()
-        (self.kept() / "brief.md").write_text("a line only the brief holds\n")
+        (self.kept() / "work-item.md").write_text("a line only the brief holds\n")
         (self.kept() / "tasks.md").write_text("a line only the tasks hold\n")
         self.reach(run)
         self.assertIn("a line only the brief holds", self.tools.hidden_public)
@@ -200,8 +200,8 @@ class Flagged(Written):
 
     def test_a_round_that_ends_in_a_question_is_scanned_too(self):
         run = self.reach(self.writing(), ask=True)
-        self.assertEqual(run.status, "waiting")
-        self.assertEqual([e["step"] for e in self.events()], ["implement"])
+        self.assertEqual(run.stands, "wait")
+        self.assertEqual([e["step"] for e in self.events()], ["build"])
 
     def test_a_round_that_reached_nothing_logs_nothing(self):
         run = self.writing()
@@ -231,7 +231,7 @@ class Flagged(Written):
 
     def test_a_pipeline_without_the_step_is_never_scanned(self):
         self.tools.hidden_calls = ["Bash: x"]
-        run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "implement"]}, "x")), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "build"]}, "x")), self.source)
         self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
         self.assertEqual(self.events(), [])
 
@@ -239,10 +239,10 @@ class Flagged(Written):
         run = self.reach(self.writing())
         self.tools.hidden_calls, self.tools.hidden_refused = [], ["Bash: cat x"]
         self.engine.store.event(run, "hidden_touched", step="fix", reached=[], refused=["Bash: cat x"])
-        self.assertIn("- implement reached the hidden acceptance tests in 1 call.", self.engine.handover(run))
+        self.assertIn("- build reached the hidden acceptance tests in 1 call.", self.engine.handover(run))
         self.assertIn("- fix tried to reach the hidden acceptance tests, and the settings refused 1 call.", self.engine.handover(run))
         card = texts(drill(board_run(), self.engine.store.events(run), "T", "", "/f", 100))
-        self.assertIn("Hidden tests: implement reached the hidden acceptance tests in 1 call.", card)
+        self.assertIn("Hidden tests: build reached the hidden acceptance tests in 1 call.", card)
 
 
 if __name__ == "__main__":

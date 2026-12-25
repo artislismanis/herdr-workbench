@@ -34,10 +34,10 @@ class AnswerWaitsForASlot(Case):
         self.full = True
         return run
 
-    def parked(self):
+    def held(self):
         run = self.asked()
         (self.kept() / "ask.md").unlink()
-        run.status, run.phase, run.reason = "parked", "", "A conflict needs your call."
+        run.stands, run.phase, run.reason = "stop", "", "A conflict needs your call."
         self.engine.save(run)
         self.full = True
         return run
@@ -82,20 +82,20 @@ class AnswerWaitsForASlot(Case):
         before = len(self.tools.prompts)
         self.assert_sent(self.engine.retry(run, "Use v2"), before, "Use v2")
 
-    def test_a_retry_note_on_a_parked_step_of_the_runs_agent_goes_at_once(self):
-        run = self.parked()
+    def test_a_retry_note_on_a_held_step_of_the_runs_agent_goes_at_once(self):
+        run = self.held()
         before = len(self.tools.prompts)
         self.assert_sent(self.engine.retry(run, "Keep both sides"), before, "answers.md")
         self.assertIn("A: Keep both sides", (self.kept() / "answers.md").read_text(encoding="utf-8"))
 
     def test_a_note_for_a_fresh_step_with_no_agent_of_its_own_queues(self):
-        run = self.parked()
+        run = self.held()
         run.current["fresh"] = True
         before = len(self.tools.prompts)
         self.assert_queued(self.engine.retry(run, "Look again"), before)
 
     def test_a_note_for_an_agent_that_will_be_replaced_queues(self):
-        run = self.parked()
+        run = self.held()
         self.tools.read_token = "key"
         run.agent_kind = "stale"
         before = len(self.tools.prompts)
@@ -114,7 +114,7 @@ class AnswerWaitsForASlot(Case):
         run = self.engine.answer(run, "Use v2")
         self.assertEqual(len(self.tools.prompts), before)
         self.assertIn("A: Use v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
-        self.assertEqual((run.status, bool(run.queued_at), running(self.engine), doing(run)), ("running", True, [], "waiting"))
+        self.assertEqual((run.stands, bool(run.queued_at), running(self.engine), doing(run)), ("working", True, [], "waiting"))
         self.assertTrue(any(e["type"] == "answered" for e in self.engine.store.events(run)))
 
     def test_an_answer_with_a_free_slot_is_sent_at_once(self):
@@ -155,12 +155,12 @@ class AnswerWaitsForASlot(Case):
 
     def test_a_queued_run_can_be_dropped(self):
         run = self.engine.drop(self.queued(), "not needed")
-        self.assertEqual((run.status, run.queued_at, run.queued_prompt), ("done", 0.0, ""))
+        self.assertEqual((run.stands, run.queued_at, run.queued_prompt), ("finished", 0.0, ""))
 
     def test_a_queued_run_can_be_retried(self):
         run = self.engine.retry(self.queued())
         self.assertEqual((run.queued_at, run.queued_prompt), (0.0, ""))
-        self.assertNotEqual(run.status, "done")
+        self.assertNotEqual(run.stands, "finished")
 
     def test_a_queued_run_cannot_be_passed(self):
         with self.assertRaises(KeyError):
@@ -168,7 +168,7 @@ class AnswerWaitsForASlot(Case):
 
     def test_a_queued_run_that_stopped_keeps_no_mark(self):
         run = self.queued()
-        run.status = "parked"
+        run.stands = "stop"
         self.engine.save(run)
         self.full = False
         self.engine.resume_answer(run)
@@ -176,7 +176,7 @@ class AnswerWaitsForASlot(Case):
 
 
 class WaitingHoldsNoSlot(Case):
-    """With one slot, a run that waits on you leaves it to the next ready ticket."""
+    """With one slot, a run that waits on you leaves it to the next ready work item."""
 
     CFG = {"max_active": 1, "repos": {"repo": {"path": "/x"}}}
 
@@ -194,7 +194,7 @@ class WaitingHoldsNoSlot(Case):
         self.tools.statuses[run.agent] = "idle"
         self.assertEqual(self.started(), ["DE-2"])
 
-    def test_a_parked_run(self):
+    def test_a_held_run(self):
         self.park_gone(self.start())
         self.assertEqual(self.started(), ["DE-2"])
 
@@ -281,7 +281,7 @@ class StallMark(Case):
         run = self.later(run, 1)
         run = self.later(run, 5 * 60 + 1)
         run = self.later(run, 60)
-        self.assertEqual((run.status, run.stalled, doing(run), len(self.stalls(run))), ("running", True, "stalled", 1))
+        self.assertEqual((run.stands, run.stalled, doing(run), len(self.stalls(run))), ("working", True, "stalled", 1))
 
     def test_time_in_line_for_a_full_test_suite_is_no_stall(self):
         run = self.later(self.build(), 1)

@@ -21,15 +21,15 @@ from test_retry_hooks_person import BOARD, TERMINAL
 
 REPO = Path(__file__).resolve().parents[3]
 STANDS = {
-    stops.GATE: ("approve", "waiting", "gated", {"reason": "Accept the plan?"}),
-    stops.OPEN_GATE: ("approve", "waiting", "gated", {"reason": "Release it?"}),
-    stops.QUESTION: ("tasks", "waiting", "ticket", {"reason": "tasks asks: Which API?"}),
-    stops.REVIEW_QUESTION: ("ai-review", "waiting", "ticket", {"reason": "ai-review asks: Is it right?"}),
-    stops.FAILURE: ("qa", "parked", "ticket", {}),
-    stops.EDIT: ("implement", "waiting", "ticket", {"edit_digest": "abc", "reason": "Apply this diff?"}),
-    stops.PAGE: ("", "waiting", "analysis", {"reason": "The Lead publishes the page."}),
+    stops.GATE: ("approve", "wait", "gated", {"reason": "Accept the plan?"}),
+    stops.OPEN_GATE: ("approve", "wait", "gated", {"reason": "Release it?"}),
+    stops.QUESTION: ("tasks", "wait", "ticket", {"reason": "tasks asks: Which API?"}),
+    stops.REVIEW_QUESTION: ("ai-review", "wait", "ticket", {"reason": "ai-review asks: Is it right?"}),
+    stops.FAILURE: ("qa", "stop", "ticket", {}),
+    stops.EDIT: ("build", "wait", "ticket", {"edit_digest": "abc", "reason": "Apply this diff?"}),
+    stops.PAGE: ("", "wait", "analysis", {"reason": "The Principal publishes the page."}),
 }
-SENT = {"approve": (), "send-to": ("tasks", "No"), "answer": ("Yes",), "retry": ("Go on",), "pass": ("Fine",)}
+SENT = {"approve": (), "send-to": ("tasks", "No"), "answer": ("Yes",), "retry": ("Go on",), "override": ("Fine",)}
 ACTS = ("approve", "send_to", "answer", "retry", "accept", "reject", "wait_on_data", "close_offer")
 TEXTS = ("It failed.", "tasks asks: Which API?", "Accept the plan?", "The budget is spent.", "The AI review needs your call.", "someone else has pushed", "", "Push the fix?")
 
@@ -79,7 +79,7 @@ class Table(test_send_to.Sends):
                 with self.subTest(kind=kind, command=command):
                     self.setUp()
                     run, said = self.stand(kind), len(self.source.reports)
-                    before = {name: getattr(run, name) for name in ("status", "step", "reason", "reason_code")}, len(self.tools.prompts), self.engine.store.events(run)
+                    before = {name: getattr(run, name) for name in ("stands", "step", "reason", "reason_code")}, len(self.tools.prompts), self.engine.store.events(run)
                     self.comment(run, " ".join(["/ai", command, *words]))
                     run = self.engine.store.find("repo/DE-1")
                     after = {name: getattr(run, name) for name in before[0]}, len(self.tools.prompts), self.engine.store.events(run)
@@ -93,7 +93,7 @@ class Table(test_send_to.Sends):
                     self.assertEqual(len(self.source.reports), said + 1)
 
     def test_a_changed_row_changes_all_four(self):
-        with mock.patch.dict(stops.FITS, {stops.FAILURE: ("answer",), stops.QUESTION: ("retry", "pass")}):
+        with mock.patch.dict(stops.FITS, {stops.FAILURE: ("answer",), stops.QUESTION: ("retry", "override")}):
             for kind, takes, refuses in ((stops.FAILURE, "answer", "retry"), (stops.QUESTION, "retry", "answer")):
                 with self.subTest(kind=kind):
                     self.setUp()
@@ -138,7 +138,7 @@ class Table(test_send_to.Sends):
             "edit_digest": dice.choice(("", "", "", "abc")), **dict.fromkeys(("independent", "offered"), dice.random() < 0.1), "over_budget": dice.random() < 0.15, "found_late": dice.random() < 0.1, "merged_by": dice.choice(("", "", "", "them")),
             "deployed": dice.choice(("", "", "", "preprod")), "pr": dice.choice(("", "https://github.com/o/r/pull/9")),
         }
-        run = self.at(step, dice.choice(("parked", "waiting", "waiting")), pipeline, blocked_at=900.0, **fields)
+        run = self.at(step, dice.choice(("stop", "wait", "wait")), pipeline, blocked_at=900.0, **fields)
         for name in ids:
             self.engine._report(run, run.pipeline["steps"][run.index_of(name)]).write_text(f"## Decision\n\n{test_send_to.CARD.format('the total', dice.choice(('', 'Fixes: 1' + chr(10))))}\n{test_send_to.FOUND}", encoding="utf-8")
         if run.current and dice.random() < 0.5:
@@ -190,8 +190,8 @@ class Table(test_send_to.Sends):
         run = self.stand(stops.GATE)
         self.assertEqual(self.run_main("approve", "repo/DE-1", **TERMINAL)[0], 0)
         run = self.engine.store.find("repo/DE-1")
-        self.assertEqual(run.status, "running")
-        run.status, run.reason = "waiting", "implement asks: Which API?"
+        self.assertEqual(run.stands, "working")
+        run.stands, run.reason = "wait", "build asks: Which API?"
         self.engine.save(run)
         before = self.all_of_it()
         code, _, err = self.run_main("approve", "repo/DE-1", **TERMINAL)
@@ -201,13 +201,13 @@ class Table(test_send_to.Sends):
         run, real = self.stand(stops.GATE), cli.take_turn
 
         def turn(*args, **kwargs):
-            run.step, run.status = run.index_of("implement"), "parked"
+            run.step, run.stands = run.index_of("build"), "stop"
             self.engine.save(run)
             return real(*args, **kwargs)
 
         with mock.patch.object(cli, "take_turn", turn):
             code, _, err = self.run_main("approve", "repo/DE-1", **TERMINAL)
-        self.assertEqual((code, "a failure, which takes no `approve`" in err, self.now_at()), (1, True, ("parked", "implement")), err)
+        self.assertEqual((code, "a failure, which takes no `approve`" in err, self.now_at()), (1, True, ("stop", "build")), err)
 
     def test_an_old_card_of_a_question_never_acts_as_another_command(self):
         self.stand(stops.QUESTION)
@@ -218,9 +218,9 @@ class Table(test_send_to.Sends):
     def test_an_answer_comment_gives_the_agent_the_words_alone_and_needs_some(self):
         run = self.stand(stops.QUESTION)
         self.comment(run, "/ai answer")
-        self.assertEqual((self.source.reports[-1].endswith("Nothing was done. Write `/ai answer <text>`."), run.status), (True, "waiting"))
+        self.assertEqual((self.source.reports[-1].endswith("Nothing was done. Write `/ai answer <text>`."), run.stands), (True, "wait"))
         self.source.said = [Comment(902.0, True, "me", "/ai answer Use v2\nand v3")]
-        self.assertEqual(self.engine.unblock(run).status, "running")
+        self.assertEqual(self.engine.unblock(run).stands, "working")
         kept = (self.kept() / "answers.md").read_text(encoding="utf-8")
         self.assertIn("Use v2\nand v3", kept)
         self.assertNotIn("/ai", kept)
@@ -229,14 +229,14 @@ class Table(test_send_to.Sends):
         state_root().mkdir(parents=True, exist_ok=True)
         self.engine._ask_file(self.stand(stops.QUESTION)).write_text("Which API?", encoding="utf-8")  # with none, the tick takes it as answered in the pane
         other = self.engine.start("repo", "DE-2", self.root, "main", test_send_to.load("ticket"), self.source)
-        other.status, other.phase, other.reason, other.blocked_at = "parked", "", "It failed.", 900.0
+        other.stands, other.phase, other.reason, other.blocked_at = "stop", "", "It failed.", 900.0
         self.engine.save(other)
         self.source.said = [Comment(901.0, True, "me", "/ai retry Use v2")]
         said = len(self.source.reports)
         with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(self.root / "none"), "WORKSHOP_PROMPTS": str(self.root / "none")}):
             for _ in range(2):
                 tick(self.engine, {"repos": {}, "max_active": 9})
-        self.assertEqual([self.engine.store.find(f"repo/{key}").status for key in ("DE-1", "DE-2")], ["waiting", "running"])
+        self.assertEqual([self.engine.store.find(f"repo/{key}").stands for key in ("DE-1", "DE-2")], ["wait", "working"])
         self.assertEqual(sum("takes no `retry`" in text for text in self.source.reports[said:]), 1)
 
     def test_the_docs_and_the_skill_have_the_same_table(self):

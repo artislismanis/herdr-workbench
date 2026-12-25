@@ -23,7 +23,7 @@ class Experiments(unittest.TestCase):
         self.says("tasks.md", "the repo of workshop itself", "its prompts, the model a step runs on, its steps or its board", "`## Experiment` section", "`docs/how-to/run-an-experiment.md`", "a bullet each for the story, hypothesis, measure, test and bar", "set before any run")
 
     def test_the_ask_blocks_no_run_and_plans_no_paid_one(self):
-        self.says("tasks.md", "A missing hypothesis alone never blocks a run", "No other ticket gets the section", "Nor does a bug fix that only restores documented behaviour", "no leave to run it or to plan it into the build")
+        self.says("tasks.md", "A missing hypothesis alone never blocks a run", "No other work item gets the section", "Nor does a bug fix that only restores documented behaviour", "no leave to run it or to plan it into the build")
 
     def test_the_template_of_the_page_has_the_parts_the_prompt_asks_for(self):
         template = re.search(r"^```markdown\n## Experiment\n(.*?)^```", PAGE.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)

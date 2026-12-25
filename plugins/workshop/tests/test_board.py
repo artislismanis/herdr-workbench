@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import workshop.engine  # noqa: E402,F401  # first, or the next imports form a cycle when run alone
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, next_move, pull,pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
-from workshop.engine_base import MERGE_HEADS, MERGES, SELF_REVIEW_FILES, SIDE_FILES  # noqa: E402
+from workshop.engine_base import MERGE_HEADS, MERGES, YOUR_REVIEW_FILES, SIDE_FILES  # noqa: E402
 from workshop.store import HERDR, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from board_fakes import PIPELINE, WIDE, event, joined, pr, run, texts  # noqa: E402
@@ -27,7 +27,7 @@ class LeadOnUsage(unittest.TestCase):
 
     def test_the_usage_tab_shows_what_the_lead_agent_did_this_week(self):
         events = [
-            {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "lead", "usd": 0.25, "key": "1"},
+            {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "operator", "usd": 0.25, "key": "1"},
             {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "lead-stops", "usd": 0.5, "key": "1"},
             {"at": "2026-11-23T10:00:01Z", "type": "lead_left", "suggest": "Merge them yourself.", "key": "DE-1"},
             {"at": "2026-11-22T09:00:00Z", "type": "lead_answered", "rule": "Profile: dev", "key": "DE-2"},
@@ -42,7 +42,7 @@ class LeadOnUsage(unittest.TestCase):
 
 class Names(unittest.TestCase):
     def test_a_stop_says_what_you_do_about_it(self):
-        self.assertEqual((run(status="waiting").label, run(status="parked").label), ("decide", "fix"))
+        self.assertEqual((run(stands="wait").label, run(stands="stop").label), ("held", "held"))
 
 class Text(unittest.TestCase):
     def test_controls_never_reach_the_terminal(self):
@@ -58,7 +58,7 @@ class Text(unittest.TestCase):
         self.assertEqual(cell("日本語", 4), "日… ")
 
     def test_a_dropped_run_opens_at_the_step_it_stopped(self):
-        lines = texts(drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 80))
+        lines = texts(drill(run(stands="finished", landed="dropped", step=1), [], "", "", "/f", 80))
         self.assertTrue(any(t.startswith("◐ verify") for t in lines))
 
     def test_a_wait_after_leaving_draft_doesnt_claim_the_branch_was_updated(self):
@@ -72,13 +72,13 @@ class Text(unittest.TestCase):
         self.assertIn("Merge only after: DE-1 has built in both targets.", lines)
 
     def test_a_dropped_run_shows_where_it_stopped(self):
-        found = run(status="done", landed="dropped", step=1)
+        found = run(stands="finished", landed="dropped", step=1)
         self.assertEqual([stage_state(found, g)[0] for g in stage_groups(found.pipeline["steps"])][:2], ["●", "◐"])
 
     def test_the_step_strip_shows_where_a_run_is(self):
         marks = lambda found: [stage_state(found, g)[0] for g in stage_groups(found.pipeline["steps"])]  # noqa: E731
         self.assertEqual(marks(run(step=1))[:3], ["●", "◐", "○"])
-        self.assertEqual(marks(run(status="done", step=3))[:3], ["●", "●", "●"])
+        self.assertEqual(marks(run(stands="finished", step=3))[:3], ["●", "●", "●"])
 
 class PullDetail(unittest.TestCase):
     def test_threads_and_comments_show_with_what_blocks_in_red(self):
@@ -102,7 +102,7 @@ class PullDetail(unittest.TestCase):
 
 class Deliveries(unittest.TestCase):
     def test_what_needs_you_comes_first(self):
-        lines = deliveries([run("1"), run("2", "parked", reason="It broke"), run("3", "waiting", reason="Which API?")], [], lambda r: "Title", WIDE)
+        lines = deliveries([run("1"), run("2", "stop", reason="It broke"), run("3", "wait", reason="Which API?")], [], lambda r: "Title", WIDE)
         self.assertEqual([line.run.key for line in lines if line.run], ["2", "3", "1"])
         self.assertIn("Needs you 2", joined(lines))
 
@@ -175,18 +175,18 @@ class Deliveries(unittest.TestCase):
         self.assertIn("with 9+ agents open, RAM reached 85%. Give WSL more", text)
 
     def test_finished_runs_stay_a_day_newest_first_unless_configured(self):
-        runs = [run(str(n), "done", landed="closed") for n in range(1, 8)]
+        runs = [run(str(n), "finished", landed="closed") for n in range(1, 8)]
         events = [{**event("landed", str(n)), "at": f"2026-10-0{n}T00:00:00Z"} for n in range(1, 8)]
         now = datetime(2026, 10, 7, 12, tzinfo=UTC).timestamp()
         self.assertEqual([line.run.key for line in deliveries(runs, events, lambda r: "", WIDE, now, expanded=True) if line.run], ["7"])
         self.assertEqual([line.run.key for line in deliveries(runs, events, lambda r: "", WIDE, now, keep_hours=72, expanded=True) if line.run], ["7", "6", "5"])
 
     def test_rows_stay_inside_the_width(self):
-        lines = deliveries([run(reason="x" * 300, status="parked")], [], lambda r: "y" * 300, 120)
+        lines = deliveries([run(reason="x" * 300, stands="stop")], [], lambda r: "y" * 300, 120)
         self.assertLessEqual(max(columns(line.text) for line in lines if line.run), 120)
 
     def test_the_log_leaves_out_cost_lines_and_marks_trouble(self):
-        lines = recent([event("spent", step="plan"), event("parked")], 10)
+        lines = recent([event("spent", step="plan"), event("stop")], 10)
         self.assertEqual(lines[-1].style, "red")
         self.assertNotIn("spent", joined(lines))
 
@@ -197,7 +197,7 @@ class Deliveries(unittest.TestCase):
         self.assertIn("claimed", lines[-1])
 
     def test_nothing_yet(self):
-        self.assertIn("No tickets picked up yet.", joined(deliveries([], [], lambda r: "", WIDE)))
+        self.assertIn("No work items picked up yet.", joined(deliveries([], [], lambda r: "", WIDE)))
 
 class Ages(unittest.TestCase):
     friday_five = datetime(2026, 11, 6, 17).timestamp()
@@ -233,22 +233,22 @@ class Ages(unittest.TestCase):
 
     def test_only_what_waits_on_you_is_coloured(self):
         start = datetime(2026, 11, 9, 8).timestamp()
-        events = [{"type": "parked", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
-        lines = [line for line in deliveries([run("1", "parked"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
+        events = [{"type": "held", "held_as": "stop", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
+        lines = [line for line in deliveries([run("1", "stop"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
         ages = {line.run.key: next(span.style for span in line.spans if span.text.strip() == "5h") for line in lines}
         self.assertEqual(ages, {"1": "yellow", "2": "dim"})
 
     def test_a_talk_leaves_the_wait_as_long_as_it_was(self):
         start = datetime(2026, 11, 9, 8).timestamp()
-        events = [{"type": "parked", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
-        stopped = run("1", "parked")
+        events = [{"type": "held", "held_as": "stop", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
+        stopped = run("1", "stop")
         for lines in (deliveries([stopped], events, lambda r: "", WIDE, start + 5 * 3600), now_view([stopped], [], lambda pr: None, lambda r: "", [], events, start + 5 * 3600, WIDE)):
             self.assertIn("5h", next(line for line in lines if line.run).text)
         self.assertEqual(waiting([stopped], [], lambda r: False, events)[0].since, self.stamp(start))
-        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["parked"])
+        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["held"])
 
     def test_a_run_waiting_on_reviewers_names_you_as_its_author(self):
-        line = next(line for line in deliveries([run(status="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
+        line = next(line for line in deliveries([run(stands="finished", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
         self.assertNotIn("reviewers", line.text)
 
     def test_a_run_row_shows_its_prs_ci(self):
@@ -258,19 +258,19 @@ class Ages(unittest.TestCase):
 
 class Drill(unittest.TestCase):
     def test_a_staged_timeline_starts_under_a_heading(self):
-        staged = run(status="done", step=3, reviewing=True, pr="u")
+        staged = run(stands="finished", step=3, reviewing=True, pr="u")
         staged.pipeline = {"name": "x", "steps": [{"id": "qa", "kind": "command", "stage": "Test"}, {"id": "ai-review", "kind": "agent", "stage": "Review"}]}
-        lines = texts(timeline(staged, [], ("/f/brief.md",), 100))
+        lines = texts(timeline(staged, [], ("/f/work-item.md",), 100))
         self.assertTrue(lines[0].startswith(" PR   done"))
 
     def test_a_stage_whose_step_failed_says_so(self):
-        staged = run(status="done", step=2, reviewing=True, pr="u")
+        staged = run(stands="finished", step=2, reviewing=True, pr="u")
         staged.pipeline = {"name": "x", "steps": [{"id": "qa", "kind": "command", "stage": "Test"}, {"id": "ai-review", "kind": "agent", "stage": "Review"}]}
         lines = texts(timeline(staged, [event("step", step="qa", state="done", verdict="FAILED")], (), 100))
         self.assertTrue(any(t.startswith(" Test   done with findings") for t in lines))
 
     def test_a_checked_verdict_is_solid_an_agents_hollow_and_yours_unmarked(self):
-        staged = run(status="done", step=4)
+        staged = run(stands="finished", step=4)
         staged.pipeline = {"name": "x", "steps": [{"id": "qa", "kind": "command"}, {"id": "ai-review", "kind": "agent"}, {"id": "build", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}
         done = [event("step", step=s, state="done", verdict=v) for s, v in (("qa", "PASS"), ("ai-review", "PASS"), ("build", ""), ("approve", "APPROVED"))]
         lines = texts(timeline(staged, done, (), 100))
@@ -281,7 +281,7 @@ class Drill(unittest.TestCase):
 
     def test_a_round_sent_back_shows_who_sent_it_and_why(self):
         started = event("step", step="plan", state="running")
-        events = [started, event("sent_back", step="plan", by="verify", verdict="CHANGES_NEEDED"), started]
+        events = [started, event("sent_to", step="plan", sender="verify", verdict="CHANGES_NEEDED"), started]
         lines = texts(timeline(run(step=0), events, (), 100))
         self.assertTrue(any("round 2" in t and "← verify CHANGES_NEEDED" in t for t in lines))
         self.assertFalse(any("round 1" in t for t in lines))
@@ -296,7 +296,7 @@ class Drill(unittest.TestCase):
         self.assertTrue(any(t.startswith("◐ pr") for t in lines))
 
     def test_a_gate_waiting_on_you_counts_up(self):
-        gated = run(step=1, status="waiting")
+        gated = run(step=1, stands="wait")
         gated.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}
         done = [event("step", step="plan", state="running", at="2026-10-31T12:00:00Z"), event("step", step="plan", state="done", at="2026-10-31T12:05:00Z")]
         now = datetime.fromisoformat("2026-10-31T15:05:00Z").timestamp()
@@ -319,10 +319,10 @@ class Drill(unittest.TestCase):
         self.assertEqual(lines[heads[0] + 3], "")
 
     def test_rows_under_a_step_follow_the_tree(self):
-        steps = [{"id": "a", "kind": "agent", "prompt": "implement.md", "stage": "Build"}, {"id": "b", "kind": "agent", "prompt": "ai-review.md", "stage": "Build"}]
-        staged = run(step=0, status="parked")
+        steps = [{"id": "a", "kind": "agent", "prompt": "build.md", "stage": "Build"}, {"id": "b", "kind": "agent", "prompt": "ai-review.md", "stage": "Build"}]
+        staged = run(step=0, stands="stop")
         staged.pipeline = {"name": "x", "steps": steps}
-        lines = texts(drill(staged, [], "", "", "/f", 90, ("/f/a.md", "/f/notes.json", "/f/brief.md"), ("a.md", "## Findings\n- Broken\n")))
+        lines = texts(drill(staged, [], "", "", "/f", 90, ("/f/a.md", "/f/notes.json", "/f/work-item.md"), ("a.md", "## Findings\n- Broken\n")))
         self.assertTrue(any(t.startswith(" │   ┌ Findings") for t in lines))
         last = next(t for t in lines if "notes.json" in t)
         self.assertTrue(last.startswith("     "))
@@ -334,7 +334,7 @@ class Drill(unittest.TestCase):
 
     def test_a_stage_shows_its_status_and_total(self):
         steps = [{"id": "a", "kind": "agent", "stage": "Build"}, {"id": "b", "kind": "agent", "stage": "Build"}, {"id": "c", "kind": "agent", "stage": "Test"}]
-        staged = run(step=2, status="parked")
+        staged = run(step=2, stands="stop")
         staged.pipeline = {"name": "x", "steps": steps}
         spent = [event("claimed", at="2026-10-31T12:00:00Z"), event("step", step="a", state="done", at="2026-10-31T12:01:00Z"), event("spent", step="a", minutes=1.0, usd=0.1), event("step", step="b", state="done", at="2026-10-31T12:03:00Z"), event("spent", step="b", minutes=2.0, usd=0.2, at="2026-10-31T12:03:00Z")]
         lines = drill(staged, spent, "", "", "/f", 80)
@@ -342,7 +342,7 @@ class Drill(unittest.TestCase):
         test = next(line for line in lines if line.text.startswith(" Test "))
         self.assertEqual(build.text, " Build   done   3m  $0.30")
         self.assertEqual((build.spans[0].style, test.spans[0].style), ("on-green", "on-red"))
-        self.assertIn("fix", test.text)
+        self.assertIn("held", test.text)
 
     def test_a_pipeline_without_stages_shows_plain_steps(self):
         lines = texts(drill(run(), [], "", "", "/f", 80))
@@ -350,7 +350,7 @@ class Drill(unittest.TestCase):
         self.assertTrue(any(t.startswith("○ ") or t.startswith("◐ ") for t in lines))
 
     def test_a_stopped_run_says_why_and_what_next(self):
-        lines = texts(drill(run(status="parked", reason="word " * 40), [], "", "workshop resume 1", "/f", 40))
+        lines = texts(drill(run(stands="stop", reason="word " * 40), [], "", "workshop resume 1", "/f", 40))
         self.assertTrue(all(len(t) <= 40 for t in lines[2:6]))
         self.assertIn("Then: workshop resume 1", lines)
 
@@ -361,13 +361,13 @@ class Drill(unittest.TestCase):
         self.assertEqual(joined(lines[:9]).count("title"), 8)
 
     def test_a_stopped_step_shows_its_report(self):
-        lines = drill(run(status="parked"), [], "", "", "/f", 80, stopped=("verify.md", "## Needs you\nIs this right?"))
+        lines = drill(run(stands="stop"), [], "", "", "/f", 80, stopped=("verify.md", "## Needs you\nIs this right?"))
         self.assertIn("Is this right?", joined(lines[:6]))
 
     report = "# Review\n\n## Findings\n- Nothing was built.\n\n## Needs you\n- Is an empty change right?\n\nVERDICT: CHANGES_NEEDED\n"
 
     def stopped_view(self, **fields):
-        return drill(run(status="parked", step=1, reason="Ran out of rounds", **fields), [], "T", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md", "/f/brief.md"), ("verify.md", self.report))
+        return drill(run(stands="stop", step=1, reason="Ran out of rounds", **fields), [], "T", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md", "/f/work-item.md"), ("verify.md", self.report))
 
     def test_needs_you_comes_before_the_steps(self):
         where = texts(self.stopped_view())
@@ -375,7 +375,7 @@ class Drill(unittest.TestCase):
 
     def test_subheadings_stay_in_their_section(self):
         text = "## Findings\n### Critical\n- Broken\n## Needs you\n- Decide\n"
-        self.assertIn("Broken", joined(drill(run(status="parked", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", text))))
+        self.assertIn("Broken", joined(drill(run(stands="stop", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", text))))
 
     def test_a_narrow_panel_keeps_the_report_in_view(self):
         row = next(line for line in self.stopped_view_at(56) if line.text.startswith("◐ verify"))
@@ -383,15 +383,15 @@ class Drill(unittest.TestCase):
         self.assertIn("+2 older", row.text)
 
     def stopped_view_at(self, width):
-        return drill(run(status="parked", step=1, reason="R"), [], "T", "", "/f", width, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), ("verify.md", self.report))
+        return drill(run(stands="stop", step=1, reason="R"), [], "T", "", "/f", width, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), ("verify.md", self.report))
 
     def test_a_report_without_needs_you_falls_back_to_the_reason(self):
-        lines = drill(run(status="parked", reason="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", "No headings here"))
+        lines = drill(run(stands="stop", reason="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", "No headings here"))
         self.assertIn("  Timed out", texts(lines))
 
     def test_nothing_under_needs_you_counts_as_empty(self):
         text = "## Needs you\nNothing.\n"
-        self.assertIn("  Timed out", texts(drill(run(status="parked", reason="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", text))))
+        self.assertIn("  Timed out", texts(drill(run(stands="stop", reason="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", text))))
 
     def test_the_stopped_step_shows_findings_in_place(self):
         where = texts(self.stopped_view())
@@ -408,48 +408,48 @@ class Drill(unittest.TestCase):
         self.assertIn("▸ verify.md", row.text)
 
     def test_older_rounds_name_their_round(self):
-        lines = drill(run(status="parked", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-2.md"), earlier=True)
+        lines = drill(run(stands="stop", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-2.md"), earlier=True)
         self.assertIn("round 2", next(line.text for line in lines if "verify-2.md" in line.text))
 
-    def test_ticket_files_say_what_they_are(self):
+    def test_work_item_files_say_what_they_are(self):
         self.assertIn("ticket", joined(self.stopped_view()))
 
     def test_a_dropped_run_still_shows_why_it_stopped(self):
-        lines = drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", self.report))
+        lines = drill(run(stands="finished", landed="dropped", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", self.report))
         self.assertIn("Nothing was built", joined(lines))
 
     def test_earlier_rounds_expand_newest_first(self):
-        lines = drill(run(status="parked", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), earlier=True)
+        lines = drill(run(stands="stop", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), earlier=True)
         rows = [line.path for line in lines if line.path]
         self.assertEqual(rows, ["/f/verify.md", "/f/verify-2.md", "/f/verify-1.md"])
 
-    def test_the_ticket_leads_the_steps_and_notes_sit_under_the_last_agent(self):
+    def test_the_work_item_leads_the_steps_and_notes_sit_under_the_last_agent(self):
         where = texts(self.stopped_view_with_notes())
-        ticket = next(i for i, t in enumerate(where) if "brief.md" in t)
+        work_item = next(i for i, t in enumerate(where) if "work-item.md" in t)
         note = next(i for i, t in enumerate(where) if "notes.json" in t)
-        self.assertTrue(where[ticket].lstrip("● ").startswith("ticket"))
-        self.assertLess(ticket, next(i for i, t in enumerate(where) if t.startswith("◐ verify")))
+        self.assertTrue(where[work_item].lstrip("● ").startswith("ticket"))
+        self.assertLess(work_item, next(i for i, t in enumerate(where) if t.startswith("◐ verify")))
         self.assertGreater(note, next(i for i, t in enumerate(where) if t.startswith("◐ verify")))
-        self.assertFalse(any("Ticket and notes" in t for t in where))
+        self.assertFalse(any("Work item and notes" in t for t in where))
 
     def stopped_view_with_notes(self):
-        return drill(run(status="parked", step=1), [], "T", "", "/f", 90, ("/f/verify.md", "/f/notes.json", "/f/brief.md"), ("verify.md", self.report))
+        return drill(run(stands="stop", step=1), [], "T", "", "/f", 90, ("/f/verify.md", "/f/notes.json", "/f/work-item.md"), ("verify.md", self.report))
 
-    def test_a_ticket_stage_heads_the_ticket_and_counts_in_the_strip(self):
-        staged = run(status="done", step=3)
-        staged.pipeline = {**PIPELINE, "ticket_stage": "Intake"}
-        where = texts(drill(staged, [], "T", "", "/f", 90, ("/f/brief.md",)))
+    def test_a_work_item_stage_heads_the_work_item_and_counts_in_the_strip(self):
+        staged = run(stands="finished", step=3)
+        staged.pipeline = {**PIPELINE, "work_item_stage": "Intake"}
+        where = texts(drill(staged, [], "T", "", "/f", 90, ("/f/work-item.md",)))
         self.assertTrue(any(t.startswith(" Intake   done") for t in where))
 
 
     def test_each_file_sits_with_the_step_that_wrote_it(self):
-        done = run(status="done", step=3)
+        done = run(stands="finished", step=3)
         events = [event("step", step="plan", state="running"), event("answered", step="plan"), event("step", step="verify", state="running")]
-        files = ("/f/brief.md", "/f/answers.md", "/f/rework-plan.md")
+        files = ("/f/work-item.md", "/f/answers.md", "/f/rework-plan.md")
         where = texts(drill(done, events, "T", "", "/f", 90, files))
         at = lambda name: next(i for i, t in enumerate(where) if name in t)  # noqa: E731
         plan, verify, pr = (next(i for i, t in enumerate(where) if t.lstrip("●◐○✗ ").startswith(step)) for step in ("plan", "verify", "pr"))
-        self.assertLess(at("brief.md"), plan)
+        self.assertLess(at("work-item.md"), plan)
         self.assertTrue(plan < at("answers.md") < verify)
         self.assertGreater(at("rework-plan.md"), pr)
 
@@ -463,7 +463,7 @@ class PendingMerge(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = Store(Path(tmp.name))
-        store.save(run("7", "done", pr=self.URL))
+        store.save(run("7", "finished", pr=self.URL))
         store.write("merging.json", {self.URL: {"approved": "abc1234def", "branch": "main"}})
         engine = mock.Mock(store=store, **{"handover.return_value": "", "reviewable.return_value": False, "budget.return_value": None, "replies.return_value": []})
         board = Board(engine, {"repos": {}}, lambda: 500.0)
@@ -484,7 +484,7 @@ class WatchNote(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = Store(Path(tmp.name))
-        runs = [run("7", "done", pr=self.URL), run("ci-7", "done", pr=self.URL, fixing=True, landed="green"), run("conflict-7", "done", pr=self.URL, fixing=True, resolving=True, landed="green"), run("ci-8", "done", pr="other", fixing=True, landed="green"), run("reply-7", "done", pr=self.URL, replying=True, replied=True)]
+        runs = [run("7", "finished", pr=self.URL), run("ci-7", "finished", pr=self.URL, fixing=True, landed="green"), run("conflict-7", "finished", pr=self.URL, fixing=True, resolving=True, landed="green"), run("ci-8", "finished", pr="other", fixing=True, landed="green"), run("reply-7", "finished", pr=self.URL, replying=True, replied=True)]
         for found in runs:
             store.save(found)
         for key, fields in events:
@@ -598,7 +598,7 @@ class PRs(unittest.TestCase):
 
     def test_long_names_cut_the_title_and_keep_the_age_and_ci_dot(self):
         url = "https://github.com/o/herdr-workshop/pull/1112"
-        found = run("1099", "done", pr=url)
+        found = run("1099", "finished", pr=url)
         found.repo = "herdr-workshop"
         row = next(line for line in deliveries([found], [], lambda r: "T" * 90, 56) if line.run)
         self.assertIn("herdr-workshop/1099 #1112", row.text)
@@ -631,13 +631,13 @@ class PRs(unittest.TestCase):
         self.assertEqual(pull_status(pr(state="closed", move="done"), None)[0], "closed")
 
     def test_every_run_says_one_of_the_words(self):
-        for found in (run(status="running"), run(status="parked"), run(status="waiting"), run(status="done", pr="u"), run(status="done", pr="u", landed="merged"), run(status="done", pr="u", landed="merged", deployed="prod"), run(status="done", landed="dropped"), run(status="done", pr="u", reviewing=True, reviewed="a", posted="a")):
+        for found in (run(stands="working"), run(stands="stop"), run(stands="wait"), run(stands="finished", pr="u"), run(stands="finished", pr="u", landed="merged"), run(stands="finished", pr="u", landed="merged", deployed="prod"), run(stands="finished", landed="dropped"), run(stands="finished", pr="u", reviewing=True, reviewed="a", posted="a")):
             self.assertIn(doing(found), WORDS)
-        self.assertEqual(doing(run(status="done", pr="u", landed="merged", deployed="prod")), "done")
-        self.assertEqual(doing(run(status="done", pr="u", deployed="preprod")), "preprod")
-        self.assertEqual(doing(run(status="running", pr="u", deployed="preprod")), "working")
-        self.assertEqual(doing(run(status="running", pr="u", deployed="preprod", wake_at=9.0)), "waiting")
-        self.assertEqual(doing(run(status="done", pr="u", opened=True)), "waiting")
+        self.assertEqual(doing(run(stands="finished", pr="u", landed="merged", deployed="prod")), "done")
+        self.assertEqual(doing(run(stands="finished", pr="u", deployed="preprod")), "preprod")
+        self.assertEqual(doing(run(stands="working", pr="u", deployed="preprod")), "working")
+        self.assertEqual(doing(run(stands="working", pr="u", deployed="preprod", wake_at=9.0)), "waiting")
+        self.assertEqual(doing(run(stands="finished", pr="u", opened=True)), "waiting")
 
     def test_waiting_on_you_says_what_you_do_next(self):
         moves = {("needs review", False): "review", ("re-review requested", False): "review", ("changes requested", True): "respond", ("re-review", True): "respond", ("checks failing", True): "fix", ("approved", True): "merge"}
@@ -650,17 +650,17 @@ class PRs(unittest.TestCase):
 
     def test_needs_you_is_in_the_order_to_clear_it(self):
         items = [pr("new"), pr("theirs", state="re-review"), pr("feedback", mine=True, state="changes requested"), pr("ask", mine=True, state="re-review"), pr("merge", mine=True, state="approved"), pr("old", updated="2026-10-01T10:00:00Z"), pr("stopped"), pr("waits"), pr("draft")]
-        runs = {"stopped": run("pr-1", "parked", pr="stopped", reviewing=True), "waits": run("pr-2", "waiting", pr="waits", reviewing=True), "draft": run("pr-3", "done", pr="draft", reviewing=True)}
+        runs = {"stopped": run("pr-1", "stop", pr="stopped", reviewing=True), "waits": run("pr-2", "wait", pr="waits", reviewing=True), "draft": run("pr-3", "finished", pr="draft", reviewing=True)}
         lines = pulls({"prs": {"error": "", "items": items}}, WIDE, lambda p: runs.get(p["url"]))
         self.assertEqual([line.pr["url"] for line in lines if line.pr], ["stopped", "waits", "draft", "merge", "feedback", "ask", "old", "new", "theirs"])
-        self.assertEqual([line.text.split()[1] for line in lines if line.pr], ["fix", "decide", "check", "merge", "respond", "respond", "review", "review", "review"])
+        self.assertEqual([line.text.split()[1] for line in lines if line.pr], ["held", "held", "check", "merge", "respond", "respond", "review", "review", "review"])
 
     def test_delivery_needs_you_goes_the_same_way(self):
-        rows = [line.run.key for line in deliveries([run("1", "done", pr="u"), run("2", "waiting"), run("3", "parked")], [], lambda r: "", WIDE) if line.run]
+        rows = [line.run.key for line in deliveries([run("1", "finished", pr="u"), run("2", "wait"), run("3", "stop")], [], lambda r: "", WIDE) if line.run]
         self.assertEqual(rows, ["3", "2", "1"])
 
     def test_the_pile_counts_what_needs_you_once(self):
-        runs = [run("pr-7", "done", pr="u", reviewing=True), run("9", "parked"), run("8")]
+        runs = [run("pr-7", "finished", pr="u", reviewing=True), run("9", "stop"), run("8")]
         items = [pr("u"), pr("v"), pr("w", "others"), pr("x", state="draft")]
         self.assertEqual(full_pile(runs, items, 3), "3 waiting on you")
         self.assertEqual(full_pile(runs, items, 4), "")
@@ -709,12 +709,12 @@ class PRs(unittest.TestCase):
         self.assertIn("working", next(line for line in lines if line.pr).text)
 
     def test_a_finished_review_needs_you(self):
-        lines = pulls({"prs": {"error": "", "items": [pr(move="others")]}}, WIDE, lambda p: run("pr-7", "done", pr="u", reviewing=True))
+        lines = pulls({"prs": {"error": "", "items": [pr(move="others")]}}, WIDE, lambda p: run("pr-7", "finished", pr="u", reviewing=True))
         self.assertIn("Needs you 1", joined(lines))
         self.assertIn("check", next(line for line in lines if line.pr).text)
 
     def test_a_posted_review_goes_by_whose_move_it_is(self):
-        posted = run("pr-7", "done", pr="u", reviewing=True, reviewed="abc", posted="abc")
+        posted = run("pr-7", "finished", pr="u", reviewing=True, reviewed="abc", posted="abc")
         self.assertIn("With people 1", joined(pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted)))
         self.assertIn("waiting", next(line for line in pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted) if line.pr).text)
 
@@ -723,16 +723,16 @@ class PRs(unittest.TestCase):
         self.assertEqual(said, "Nobody has to review it, so it's ready to merge.")
 
     def test_the_detail_leads_with_the_next_move_then_the_briefing(self):
-        done = run("pr-7", "done", pr="u", reviewing=True)
+        done = run("pr-7", "finished", pr="u", reviewing=True)
         text = joined(pull(pr(), WIDE, pull_story(pr(), done, "AI: approve, 1 note(s)", "Intent: tidy up", "", [], WIDE)))
         self.assertLess(text.index("AI: approve, 1 note(s). g opens it in hunk"), text.index("Intent: tidy up"))
         self.assertLess(text.index("Intent: tidy up"), text.index("Reviews"))
 
     def test_a_run_of_one_stage_shows_the_whole_journey(self):
         steps = [{"id": name, "stage": name.title(), "kind": "agent"} for name in ("requirements", "design", "queue")]
-        talk = run("prep-7", "done", landed="designed", step=2, until=2)
+        talk = run("prep-7", "finished", landed="designed", step=2, until=2)
         talk.pipeline = {"name": "prepare", "steps": steps}
-        files = ("/x/brief.md", "/x/requirements.md", "/x/design.md")
+        files = ("/x/work-item.md", "/x/requirements.md", "/x/design.md")
         lines = [line.text for line in timeline(talk, [], files, WIDE)]
         text = "\n".join(lines)
         self.assertLess(text.index("Requirements"), text.index("requirements.md"))
@@ -742,14 +742,14 @@ class PRs(unittest.TestCase):
         self.assertIn("○", next(line for line in lines if "queue" in line and "Queue" not in line))
 
     def test_a_sweep_says_what_it_left_alone_on_its_row_and_detail(self):
-        left = "Close 116, Say goodbye: it has a run, waiting."
-        found = run("sweep-docs-1", "done", sweeping="docs", landed="swept", left_alone=[left])
+        left = "Close 116, Say goodbye: it has a run, held."
+        found = run("sweep-docs-1", "finished", sweeping="docs", landed="swept", left_alone=[left])
         row = run_item(found, "docs sweep", "")
         self.assertEqual((row.title, row.tone), ("docs sweep, left 1 alone", "yellow"))
         self.assertIn(f"Left alone: {left}", joined(drill(found, [], "docs sweep", "", "", WIDE)))
 
     def test_a_sweep_that_left_nothing_alone_looks_as_before(self):
-        found = run("sweep-docs-1", "done", sweeping="docs", landed="swept")
+        found = run("sweep-docs-1", "finished", sweeping="docs", landed="swept")
         row = run_item(found, "docs sweep", "")
         self.assertEqual((row.title, row.tone), ("docs sweep", ""))
         self.assertNotIn("Left alone", joined(drill(found, [], "docs sweep", "", "", WIDE)))
@@ -757,18 +757,18 @@ class PRs(unittest.TestCase):
     def test_a_review_starts_from_its_pr_and_a_sweep_from_its_brief(self):
         steps = [{"id": "look", "kind": "agent"}]
         for fields, word in (({"reviewing": True}, "PR"), ({"sweeping": "docs"}, "brief")):
-            found = run("x", "done", **fields)
+            found = run("x", "finished", **fields)
             found.pipeline = {"name": "x", "steps": steps}
-            self.assertIn(word, joined(timeline(found, [], ("/x/brief.md",), WIDE)))
+            self.assertIn(word, joined(timeline(found, [], ("/x/work-item.md",), WIDE)))
 
-    def test_every_file_with_the_ticket_says_what_it_is(self):
-        draft = run("7", "done")
+    def test_every_file_with_the_work_item_says_what_it_is(self):
+        draft = run("7", "finished")
         draft.pipeline = {"name": "x", "steps": [{"id": "look", "kind": "agent"}]}
-        rows = [line.text for line in timeline(draft, [], ("/x/brief.md", "/x/answers.md"), WIDE) if ".md" in line.text]
+        rows = [line.text for line in timeline(draft, [], ("/x/work-item.md", "/x/answers.md"), WIDE) if ".md" in line.text]
         self.assertIn("ticket", rows[0])
         self.assertIn("your answers", rows[1])
 
-    def test_queued_tickets_show_first_to_go_at_the_top(self):
+    def test_queued_work_items_show_first_to_go_at_the_top(self):
         items = [{"key": key, "title": key, "column": "queued"} for key in ("1", "2")]
         lines = backlog({"repos": {"r": {"error": "", "items": items}}}, {}, lambda repo, key: False, 60, lambda repo, key: -int(key))
         rows = [line.text for line in lines if "r/" in line.text]
@@ -782,30 +782,30 @@ class PRs(unittest.TestCase):
 
     def test_draft_replies_sit_under_the_step_that_wrote_them(self):
         steps = [{"id": "reply", "stage": "Review", "kind": "agent", "prompt": "reply-pr.md", "output": "reply.md"}]
-        draft = run("reply-7", "done")
+        draft = run("reply-7", "finished")
         draft.pipeline = {"name": "reply", "steps": steps}
-        lines = [line.text for line in timeline(draft, [], ("/x/reply.md", "/x/replies.json", "/x/brief.md"), WIDE)]
+        lines = [line.text for line in timeline(draft, [], ("/x/reply.md", "/x/replies.json", "/x/work-item.md"), WIDE)]
         self.assertLess(next(i for i, text in enumerate(lines) if "reply.md" in text), next(i for i, text in enumerate(lines) if "replies.json" in text))
         self.assertIn("draft replies", next(text for text in lines if "replies.json" in text))
 
     def test_a_rounds_files_stay_together_under_its_step(self):
-        draft = run("reply-7", "done")
+        draft = run("reply-7", "finished")
         draft.pipeline = {"name": "reply", "steps": [{"id": "reply", "stage": "Review", "kind": "agent", "prompt": "reply-pr.md", "output": "reply.md"}]}
-        files = ("/x/brief.md", "/x/reply.md", "/x/replies.json", "/x/reply-1.md", "/x/replies-1.json")
+        files = ("/x/work-item.md", "/x/reply.md", "/x/replies.json", "/x/reply-1.md", "/x/replies-1.json")
         shut = [line.text for line in timeline(draft, [], files, WIDE)]
         self.assertIn("+1 older", joined(timeline(draft, [], files, WIDE)))
         self.assertFalse([text for text in shut if "-1." in text])
         lines = [line.text for line in timeline(draft, [], files, WIDE, earlier=True)]
-        order = [next(i for i, text in enumerate(lines) if name in text) for name in ("brief.md", "reply.md", "replies.json", "reply-1.md", "replies-1.json")]
+        order = [next(i for i, text in enumerate(lines) if name in text) for name in ("work-item.md", "reply.md", "replies.json", "reply-1.md", "replies-1.json")]
         self.assertEqual(order, sorted(order))
         self.assertIn("round 1", next(text for text in lines if "reply-1.md" in text))
         self.assertIn("draft replies", next(text for text in lines if "replies-1.json" in text))
 
     def test_set_aside_files_stay_with_their_step_as_older_rounds(self):
-        draft = run("7", "done")
+        draft = run("7", "finished")
         draft.pipeline = {"name": "x", "steps": [{"id": "pr-text", "kind": "agent"}, {"id": "open-pr", "kind": "command"}]}
         self.assertEqual(home_step("/x/stale-1.pr.md", draft, []), 0)
-        files = ("/x/brief.md", "/x/stale-1.pr.md", "/x/stale-1.rework-plan.md")
+        files = ("/x/work-item.md", "/x/stale-1.pr.md", "/x/stale-1.rework-plan.md")
         shut = [line.text for line in timeline(draft, [], files, WIDE)]
         self.assertFalse([text for text in shut if "stale-" in text])
         opened = [line.text for line in timeline(draft, [], files, WIDE, earlier=True)]
@@ -814,30 +814,30 @@ class PRs(unittest.TestCase):
         self.assertGreater(opened.index(row), next(i for i, text in enumerate(opened) if "open-pr" in text))
 
     def test_a_step_of_your_own_after_the_review_leaves_its_notes_with_it(self):
-        done = run("7", "done")
+        done = run("7", "finished")
         done.pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md"}, {"id": "security", "kind": "agent", "prompt": "security.md"}]}
         lines = [line.text for line in timeline(done, [], ("/x/ai-review.md", "/x/notes.json", "/x/security.md"), WIDE)]
         self.assertLess(next(i for i, text in enumerate(lines) if "notes.json" in text), next(i for i, text in enumerate(lines) if "security.md" in text))
 
     def delivered(self, *names, staged=True):
-        done = run("7", "done")
-        steps = [{"id": step, "kind": "agent"} for step in ("tasks", "implement", "proof", "pr-text", "open-pr", "ci", "security", "restack", "copilot")]
-        done.pipeline = {"name": "ticket", "steps": steps, **({"ticket_stage": "Plan and Design"} if staged else {})}
+        done = run("7", "finished")
+        steps = [{"id": step, "kind": "agent"} for step in ("tasks", "build", "proof", "pr-text", "open-pr", "ci", "security", "restack", "copilot")]
+        done.pipeline = {"name": "ticket", "steps": steps, **({"work_item_stage": "Plan and Design"} if staged else {})}
         done.step = len(steps)
-        return [line.text for line in timeline(done, [], tuple(f"/x/{name}" for name in ("brief.md", *names)), WIDE, earlier=True)]
+        return [line.text for line in timeline(done, [], tuple(f"/x/{name}" for name in ("work-item.md", *names)), WIDE, earlier=True)]
 
-    def test_files_written_while_delivering_stay_out_of_the_ticket_group(self):
+    def test_files_written_while_delivering_stay_out_of_the_work_item_group(self):
         for staged in (True, False):
-            lines = self.delivered("feedback.md", "stale-1.review.md", "lead.json", "evidence.md", "tasks.md", "implement.md", staged=staged)
-            ticket = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
-            self.assertEqual([text for text in ticket if ".md" in text or ".json" in text and "brief" not in text], [text for text in ticket if "brief.md" in text])
+            lines = self.delivered("feedback.md", "stale-1.review.md", "lead.json", "evidence.md", "tasks.md", "build.md", staged=staged)
+            work_item = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
+            self.assertEqual([text for text in work_item if ".md" in text or ".json" in text and "brief" not in text], [text for text in work_item if "work-item.md" in text])
             self.assertTrue(any("evidence.md" in text for text in lines))
 
     def test_the_write_time_picks_the_step(self):
-        ran = run("7", "done")
-        ran.pipeline = {"name": "ticket", "steps": [{"id": step, "kind": "agent"} for step in ("tasks", "implement", "ci")]}
+        ran = run("7", "finished")
+        ran.pipeline = {"name": "ticket", "steps": [{"id": step, "kind": "agent"} for step in ("tasks", "build", "ci")]}
         ran.step = 2
-        events = [event("step", step=step, state="running", at=f"2026-10-31T12:3{n}:00Z") for n, step in enumerate(("tasks", "implement", "ci"))]
+        events = [event("step", step=step, state="running", at=f"2026-10-31T12:3{n}:00Z") for n, step in enumerate(("tasks", "build", "ci"))]
         start = datetime(2026, 10, 31, 12, 30, tzinfo=UTC).timestamp()
         with tempfile.TemporaryDirectory() as folder:
             for name, after, step in (("findings.json", 30, 0), ("findings.json", 90, 1), ("departures.md", 30, 1), ("disputed.md", 90, 2), ("standards.md", 30, 1), ("rubric.md", 60.5, 1), ("rounds.json", 30, 1), ("held-ci.md", 500, 2)):
@@ -853,14 +853,14 @@ class PRs(unittest.TestCase):
         self.assertNotIn("Other", " ".join(lines[:-2]))
 
     def test_every_known_run_file_has_a_home(self):
-        known = {*FILE_NOTES, MERGES, MERGE_HEADS, *SELF_REVIEW_FILES, *(name for names in SIDE_FILES.values() for name in names)} - {"brief.md", "answers.md", "context.md"}
+        known = {*FILE_NOTES, MERGES, MERGE_HEADS, *YOUR_REVIEW_FILES, *(name for names in SIDE_FILES.values() for name in names)} - {"work-item.md", "answers.md", "context.md"}
         lines = self.delivered(*sorted(known))
         self.assertNotIn("Other", " ".join(lines))
-        ticket = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
-        self.assertFalse([name for name in known if any(name in text for text in ticket)])
+        work_item = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
+        self.assertFalse([name for name in known if any(name in text for text in work_item)])
 
     def test_replies_show_before_they_go(self):
-        draft = run("reply-7", "done", pr="u", replying=True)
+        draft = run("reply-7", "finished", pr="u", replying=True)
         story = joined(pull_story(pr(mine=True, state="changes requested"), draft, "", "", "", [], WIDE, [{"comment": 3, "about": "total.py:3", "reply": "Now adds b.", "fixed": True}, {"comment": None, "reply": "> Why?\nBecause."}]))
         self.assertIn("Replies to post", story)
         self.assertIn("On total.py:3, with the commit", story)
@@ -868,7 +868,7 @@ class PRs(unittest.TestCase):
         self.assertIn("tell it what to change", story)
 
     def test_fixed_says_who_is_holding_it_and_what_a_does(self):
-        sent = run("reply-7", "done", pr="u", replying=True, replied=True)
+        sent = run("reply-7", "finished", pr="u", replying=True, replied=True)
         text = joined(pull_story(pr(mine=True, state="re-review", reviews={"sam": "CHANGES_REQUESTED"}), sent, "", "", "", [], WIDE))
         self.assertIn("a asks for another look", text)
 
@@ -901,27 +901,27 @@ class Strip(unittest.TestCase):
         self.assertEqual(self.marks(step=1), [("◐", "green"), ("○", "dim"), ("○", "dim")])
 
     def test_finished_stages_are_green(self):
-        self.assertEqual(self.marks(status="done", step=4), [("●", "green")] * 3)
+        self.assertEqual(self.marks(stands="finished", step=4), [("●", "green")] * 3)
 
     def test_a_stopped_stage_is_red(self):
-        self.assertEqual(self.marks(status="parked", step=2), [("●", "green"), ("◐", "red"), ("○", "dim")])
+        self.assertEqual(self.marks(stands="stop", step=2), [("●", "green"), ("◐", "red"), ("○", "dim")])
 
     def test_waiting_on_a_person_is_amber(self):
-        self.assertEqual(self.marks(status="waiting", step=0)[0], ("◐", "yellow"))
+        self.assertEqual(self.marks(stands="wait", step=0)[0], ("◐", "yellow"))
 
     def test_a_stage_that_went_round_again_stays_amber(self):
-        self.assertEqual(self.marks(status="done", step=4, loops={"c": 1}), [("●", "green"), ("●", "yellow"), ("●", "green")])
+        self.assertEqual(self.marks(stands="finished", step=4, loops={"c": 1}), [("●", "green"), ("●", "yellow"), ("●", "green")])
 
     def test_each_stage_has_a_word(self):
-        staged = run(status="done", step=4, loops={"c": 1})
+        staged = run(stands="finished", step=4, loops={"c": 1})
         staged.pipeline = {"name": "x", "steps": self.STEPS}
         self.assertEqual([stage_state(staged, g)[2] for g in stage_groups(self.STEPS)], ["done", "done after rework", "done"])
 
     def test_attempt_counters_arent_rework(self):
-        self.assertEqual(self.marks(status="done", step=4, loops={"c#": 2})[1], ("●", "green"))
+        self.assertEqual(self.marks(stands="finished", step=4, loops={"c#": 2})[1], ("●", "green"))
 
     def test_a_dropped_stage_is_red(self):
-        self.assertEqual(self.marks(status="done", landed="dropped", step=2)[1], ("◐", "red"))
+        self.assertEqual(self.marks(stands="finished", landed="dropped", step=2)[1], ("◐", "red"))
 
 class Errors(unittest.TestCase):
     def test_only_the_first_line_of_a_tools_error_shows(self):
@@ -929,8 +929,8 @@ class Errors(unittest.TestCase):
 
 class Statuses(unittest.TestCase):
     def test_waiting_on_people_and_finished_work_dont_look_like_buttons(self):
-        self.assertEqual(run_style(run(status="done")), "on-others")
-        self.assertEqual(run_style(run(status="done", landed="dropped")), "dim")
+        self.assertEqual(run_style(run(stands="finished")), "on-others")
+        self.assertEqual(run_style(run(stands="finished", landed="dropped")), "dim")
         self.assertEqual(block("dim"), "dim")
 
 class Colours(unittest.TestCase):
@@ -960,7 +960,7 @@ class OpenLead(unittest.TestCase):
     SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 
     def test_goes_back_to_an_open_lead_tab(self):
-        tabs = {"result": {"tabs": [{"tab_id": "w2:t1", "label": "Dashboard"}, {"tab_id": "w2:t2", "label": "Lead"}]}}
+        tabs = {"result": {"tabs": [{"tab_id": "w2:t1", "label": "Dashboard"}, {"tab_id": "w2:t2", "label": "Principal"}]}}
         with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs]), mock.patch("workshop.tools.run") as called:
             Tools().open_lead(Path("/nowhere"))
         called.assert_called_once_with("herdr", "tab", "focus", "w2:t2")
@@ -983,9 +983,9 @@ class OpenLead(unittest.TestCase):
         self.assertIn("mcp__*", kept["permissions"]["deny"])
         self.assertIn(f"Edit(/{lead}/.claude/settings*.json)", kept["permissions"]["deny"])
         self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees", f"{home}/.local/state/lead-handover"])
-        asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
+        asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Principal", "--focus")
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
-        self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--name", "Lead", "--continue"]))
+        self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--name", "Principal", "--continue"]))
         self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
     def test_the_tab_tags_its_telemetry_as_lead_after_your_own_tags(self):
@@ -996,7 +996,7 @@ class OpenLead(unittest.TestCase):
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run"), mock.patch("workshop.tools.Path.home", return_value=Path(folder)), mock.patch("workshop.tools.claude_settings", return_value={"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}):
                 Tools().open_lead(lead)
             kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
-        self.assertEqual(kept["env"]["OTEL_RESOURCE_ATTRIBUTES"], "host=dev,role=lead")
+        self.assertEqual(kept["env"]["OTEL_RESOURCE_ATTRIBUTES"], "host=dev,role=principal")
         self.assertEqual(kept["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "workshop hide-tokens")
 
     def test_the_tab_takes_the_connectors_named_for_it(self):
@@ -1047,7 +1047,7 @@ class OpenLead(unittest.TestCase):
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
                 Tools().open_lead(Path(folder) / "lead")
         self.assertNotIn("--continue", called.call_args.args[4])
-        self.assertEqual(shlex.split(called.call_args.args[4])[3:], ["--name", "Lead"])
+        self.assertEqual(shlex.split(called.call_args.args[4])[3:], ["--name", "Principal"])
 
     def test_the_session_takes_the_name_you_give_and_the_tab_stays_lead(self):
         tabs = {"result": {"tabs": []}}
@@ -1057,7 +1057,7 @@ class OpenLead(unittest.TestCase):
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]) as asked, mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
                 Tools().open_lead(lead, name="Team lead; it's me")
         self.assertEqual(shlex.split(called.call_args.args[4])[3:], ["--name", "Team lead; it's me"])
-        asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
+        asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Principal", "--focus")
 
 class OpenBoard(unittest.TestCase):
     def test_asks_herdr_to_move_it_first_and_a_failure_is_harmless(self):
@@ -1069,7 +1069,7 @@ class OpenBoard(unittest.TestCase):
             Tools()._to_top("w3")
 
     BOARD_SPACES = {"result": {"workspaces": [{"workspace_id": "w1", "label": "repo"}, {"workspace_id": "w2", "label": "workshop"}]}}
-    BOARD_TABS = {"result": {"tabs": [{"tab_id": "w2:t1", "label": "Dashboard"}, {"tab_id": "w2:t2", "label": "Lead"}]}}
+    BOARD_TABS = {"result": {"tabs": [{"tab_id": "w2:t1", "label": "Dashboard"}, {"tab_id": "w2:t2", "label": "Principal"}]}}
     BOARD_PANES = {"result": {"panes": [{"pane_id": "w2:p1", "tab_id": "w2:t1"}, {"pane_id": "w2:p2", "tab_id": "w2:t2"}]}}
 
     @staticmethod
@@ -1093,7 +1093,7 @@ class OpenBoard(unittest.TestCase):
         self.assertEqual(called.call_args.args, ("herdr", "workspace", "focus", "w2"))
 
     def test_makes_a_dashboard_tab_when_it_is_gone(self):
-        tabs = {"result": {"tabs": [{"tab_id": "w2:t2", "label": "Lead"}]}}
+        tabs = {"result": {"tabs": [{"tab_id": "w2:t2", "label": "Principal"}]}}
         made = {"result": {"root_pane": {"pane_id": "w2:p3"}}}
         with mock.patch("workshop.tools.run_json", side_effect=[self.BOARD_SPACES, tabs, made]) as asked, mock.patch("workshop.tools.run") as called:
             Tools().open_board()

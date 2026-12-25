@@ -4,7 +4,7 @@
     {
       "start": "DE-1",
       "steps": [
-        "implement",
+        "build",
         "qa"
       ],
       "commands": {
@@ -15,12 +15,12 @@
         0
       ],
       "agent": {
-        "implement": [
+        "build": [
           {
-            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
+            "build.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
           },
           {
-            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
+            "build.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
             "premise.md": "PREMISE: the list is missing\n",
             "checkout/widgets.py": "widgets = []\n"
           }
@@ -31,16 +31,16 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "stands": "finished",
             "steps": [
-              "implement",
+              "build",
               "qa FAILED",
-              "implement",
+              "build",
               "qa PASS"
             ],
             "files": {
-              "prompt-implement-1.md": "Don't skip a test, a check or a doc on one of these excuses:\n\n- \"The change is too small for a test.\" Small changes break too. Write the test.\n- \"I'll add the tests later.\" Nobody comes back. Write them in this change.\n- \"I ran it by hand.\" That run is gone tomorrow. Leave a test that repeats it.\n- \"The checks take too long.\" A break found later costs more. Run the ones for your change.\n- \"That failure isn't mine.\" Show it fails on the base too. Then say so in your report.\n- \"The code explains itself.\" A user doesn't read the code. Update the docs they read.",
-              "prompt-implement-2.md": "Don't skip a test, a check or a doc on one of these excuses:\n\n- \"The change is too small for a test.\" Small changes break too. Write the test.\n- \"I'll add the tests later.\" Nobody comes back. Write them in this change.\n- \"I ran it by hand.\" That run is gone tomorrow. Leave a test that repeats it.\n- \"The checks take too long.\" A break found later costs more. Run the ones for your change.\n- \"That failure isn't mine.\" Show it fails on the base too. Then say so in your report.\n- \"The code explains itself.\" A user doesn't read the code. Update the docs they read."
+              "prompt-build-1.md": "Don't skip a test, a check or a doc on one of these excuses:\n\n- \"The change is too small for a test.\" Small changes break too. Write the test.\n- \"I'll add the tests later.\" Nobody comes back. Write them in this change.\n- \"I ran it by hand.\" That run is gone tomorrow. Leave a test that repeats it.\n- \"The checks take too long.\" A break found later costs more. Run the ones for your change.\n- \"That failure isn't mine.\" Show it fails on the base too. Then say so in your report.\n- \"The code explains itself.\" A user doesn't read the code. Update the docs they read.",
+              "prompt-build-2.md": "Don't skip a test, a check or a doc on one of these excuses:\n\n- \"The change is too small for a test.\" Small changes break too. Write the test.\n- \"I'll add the tests later.\" Nobody comes back. Write them in this change.\n- \"I ran it by hand.\" That run is gone tomorrow. Leave a test that repeats it.\n- \"The checks take too long.\" A break found later costs more. Run the ones for your change.\n- \"That failure isn't mine.\" Show it fails on the base too. Then say so in your report.\n- \"The code explains itself.\" A user doesn't read the code. Update the docs they read."
             }
           }
         }

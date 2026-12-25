@@ -29,7 +29,7 @@ class Written(unittest.TestCase):
         self.tools, self.source = FakeTools(self.root), FakeSource()
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
-    def ticket(self, **at):
+    def work_item(self, **at):
         run = self.engine.start("r", "7", self.root, "main", load("ticket"), self.source)
         for name, value in at.items():
             setattr(run, name, value)
@@ -50,68 +50,68 @@ class Written(unittest.TestCase):
         self.assertEqual(read(self.engine, run), where.text(walk.stop(case, folder), folder))
 
     def test_it_is_there_as_soon_as_the_run_starts(self):
-        run = self.ticket()
+        run = self.work_item()
         self.assertIn("Now: `tasks`, working.", read(self.engine, run))
         self.assertIn("Last result: none yet.", read(self.engine, run))
 
-    def test_after_tasks_it_says_implement_is_next_and_not_started(self):
-        run = self.ended(self.ticket(), "tasks", "READY")
+    def test_after_tasks_it_says_build_is_next_and_not_started(self):
+        run = self.ended(self.work_item(), "tasks", "READY")
         text = read(self.engine, run)
-        self.assertIn("2. `implement` <- the run is here", text)
-        self.assertIn("Now: `implement`, not started.", text)
+        self.assertIn("2. `build` <- the run is here", text)
+        self.assertIn("Now: `build`, not started.", text)
         self.assertIn("Last result: `tasks` READY.", text)
-        self.assertIn("Already run: `tasks`.\nNot run yet: `implement`, `qa`,", text)
+        self.assertIn("Already run: `tasks`.\nNot run yet: `build`, `qa`,", text)
         self.same_as_fixture(run, "after-tasks")
 
     def test_once_the_next_agent_is_prompted_it_says_working(self):
-        run = self.ticket()
+        run = self.work_item()
         (self.engine.store.files(run) / "tasks.md").write_text("Tasks.\n\nVERDICT: READY\n")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertIn("Now: `implement`, working.", read(self.engine, run))
+        self.assertIn("Now: `build`, working.", read(self.engine, run))
 
-    def test_after_qa_fails_it_says_implement_runs_again_and_what_round(self):
-        run = self.ended(self.ticket(), "qa", "FAILED")
+    def test_after_qa_fails_it_says_build_runs_again_and_what_round(self):
+        run = self.ended(self.work_item(), "qa", "FAILED")
         text = read(self.engine, run)
-        self.assertIn("Now: `implement`, not started.", text)
-        self.assertIn("Sent back by qa, round 1 of 2.\nAlready run: `tasks`, `implement`, `qa`.", text)
+        self.assertIn("Now: `build`, not started.", text)
+        self.assertIn("Sent back by qa, round 1 of 2.\nAlready run: `tasks`, `build`, `qa`.", text)
         self.assertIn("Last result: `qa` FAILED.", text)
         self.same_as_fixture(run, "failed-qa")
 
-    def test_after_ai_review_asks_for_changes_it_says_implement_runs_again(self):
-        run = self.ended(self.ticket(), "ai-review", "CHANGES_NEEDED")
+    def test_after_ai_review_asks_for_changes_it_says_build_runs_again(self):
+        run = self.ended(self.work_item(), "ai-review", "CHANGES_NEEDED")
         text = read(self.engine, run)
-        self.assertIn("Now: `implement`, not started.", text)
+        self.assertIn("Now: `build`, not started.", text)
         self.assertIn("Sent back by ai-review, round 1 of 2.", text)
         self.assertIn("Last result: `ai-review` CHANGES_NEEDED.", text)
         self.same_as_fixture(run, "changes-needed")
 
     def test_a_sent_back_step_that_is_prompted_still_says_what_ran_and_who_sent_it(self):
-        run = self.ended(self.ticket(), "ai-review", "CHANGES_NEEDED")
+        run = self.ended(self.work_item(), "ai-review", "CHANGES_NEEDED")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
         text = read(self.engine, run)
-        self.assertIn("Now: `implement`, working.\nSent back by ai-review, round 1 of 2.\n", text)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`.", text)
+        self.assertIn("Now: `build`, working.\nSent back by ai-review, round 1 of 2.\n", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`.", text)
         self.assertIn("Not run yet: `pr-text`,", text)
         self.assertIn("Last result: `ai-review` CHANGES_NEEDED.", text)
         self.assertNotIn("Nothing has been built", text)
 
     def test_a_step_with_no_verdict_still_is_the_last_result(self):
-        run = self.ended(self.ticket(), "implement", "")
-        self.assertIn("Last result: `implement` done.", read(self.engine, run))
+        run = self.ended(self.work_item(), "build", "")
+        self.assertIn("Last result: `build` done.", read(self.engine, run))
 
-    def test_before_implement_has_run_it_says_nothing_is_built(self):
-        run = self.ended(self.ticket(), "tasks", "READY")
+    def test_before_build_has_run_it_says_nothing_is_built(self):
+        run = self.ended(self.work_item(), "tasks", "READY")
         self.assertIn("Nothing has been built yet", read(self.engine, run))
 
     def test_a_working_step_says_so(self):
-        run = self.ticket()
+        run = self.work_item()
         self.assertEqual(run.phase, "prompted")
         self.assertIn("Now: `tasks`, working.", read(self.engine, run))
 
     def test_when_the_run_finishes_it_says_so(self):
-        run = self.ticket(step=len(load("ticket")["steps"]), status="done", last=["copilot", "PASS"])
+        run = self.work_item(step=len(load("ticket")["steps"]), stands="finished", last=["copilot", "PASS"])
         self.engine.save(run)
         text = read(self.engine, run)
         self.assertIn("Now: finished.", text)
@@ -119,7 +119,7 @@ class Written(unittest.TestCase):
         self.assertIn("Last result: `copilot` PASS.", text)
 
     def test_a_person_s_edit_doesnt_outlive_the_next_save(self):
-        run = self.ticket()
+        run = self.work_item()
         file = self.engine.store.files(run) / where.WHERE
         right = file.read_text()
         file.write_text("It's at qa.\n")
@@ -127,7 +127,7 @@ class Written(unittest.TestCase):
         self.assertEqual(file.read_text(), right)
 
     def test_an_unchanged_text_isnt_written_again(self):
-        run = self.ticket()
+        run = self.work_item()
         file = self.engine.store.files(run) / where.WHERE
         file.write_text(file.read_text())
         before = file.stat().st_mtime_ns
@@ -135,7 +135,7 @@ class Written(unittest.TestCase):
         self.assertEqual(file.stat().st_mtime_ns, before)
 
     def test_the_log_is_not_read_to_write_it(self):
-        run = self.ticket()
+        run = self.work_item()
         self.engine.store.history = lambda: self.fail("read the whole log")
         self.engine.store.events = lambda run: self.fail("read the whole log")
         self.engine.store.save(run)
@@ -144,7 +144,7 @@ class Written(unittest.TestCase):
     def test_the_board_leaves_it_out_of_a_runs_reports(self):
         from workshop.board import Board  # noqa: PLC0415
 
-        run = self.ticket()
+        run = self.work_item()
         (self.engine.store.files(run) / "tasks.md").write_text("Tasks\n")
         found = [Path(p).name for p in Board.reports(type("B", (), {"store": self.engine.store})(), run)]
         self.assertIn("tasks.md", found)
@@ -202,7 +202,7 @@ class Routes(unittest.TestCase):
     def run_of(self, steps):
         return Run(repo="r", key="1", repo_path=str(self.root), base="main", pipeline={"name": "x", "steps": steps})
 
-    AGENT = {"kind": "agent", "prompt": "implement.md"}
+    AGENT = {"kind": "agent", "prompt": "build.md"}
 
     def test_a_result_with_no_route_goes_to_the_next_step(self):
         run = self.run_of([{"id": "a", **self.AGENT, "verdict": ["PASS", "FAIL"]}, {"id": "b", **self.AGENT}])
@@ -211,8 +211,8 @@ class Routes(unittest.TestCase):
         self.assertEqual(run.current["id"], "b")
 
     def test_a_route_to_a_step_the_pipeline_lacks_is_said_so_and_does_not_break(self):
-        run = self.run_of([{"id": "a", **self.AGENT, "verdict": ["FAIL"], "then": {"FAIL": {"goto": "implement", "max": 2}}}])
-        self.assertIn("- FAIL: would go to implement, which this pipeline doesn't have", where.text(run, self.root))
+        run = self.run_of([{"id": "a", **self.AGENT, "verdict": ["FAIL"], "then": {"FAIL": {"goto": "build", "max": 2}}}])
+        self.assertIn("- FAIL: would go to build, which this pipeline doesn't have", where.text(run, self.root))
 
     def test_the_last_step_goes_to_the_end(self):
         run = self.run_of([{"id": "a", **self.AGENT, "verdict": ["PASS"]}])
@@ -228,16 +228,16 @@ class Routes(unittest.TestCase):
         run.step = 1
         self.assertIn("- NO: goes back to build (1 of 2 used)", where.text(run, self.root))
 
-    def test_a_park_says_a_person_decides(self):
+    def test_a_stop_says_a_person_decides(self):
         steps = [{"id": "a", **self.AGENT, "verdict": ["PASS", "STUCK"], "then": {"STUCK": {"park": "Stuck."}}}]
         run = self.run_of(steps)
-        self.assertIn("- STUCK: parks the run, and a person decides", where.text(run, self.root))
+        self.assertIn("- STUCK: stops the run, and a person decides", where.text(run, self.root))
 
-    def test_a_parked_run_says_why_and_what_a_retry_runs(self):
+    def test_a_held_run_says_why_and_what_a_retry_runs(self):
         run = self.run_of([{"id": "a", **self.AGENT}])
-        run.status, run.reason = "parked", f"Stuck. See {self.root}/a.md."
+        run.stands, run.reason = "stop", f"Stuck. See {self.root}/a.md."
         text = where.text(run, self.root)
-        self.assertIn("Now: `a`, parked.", text)
+        self.assertIn("Now: `a`, held.", text)
         self.assertIn("Why: Stuck. See a.md.", text)
         self.assertIn("runs `a` again", text)
 
@@ -257,45 +257,45 @@ class Routes(unittest.TestCase):
         run.phase, run.wake_at = "", 5.0
         self.assertIn("Now: `a`, waiting to run again later.", where.text(run, self.root))
 
-    def test_a_failure_the_engine_parks_on_says_so(self):
+    def test_a_failure_the_engine_stops_on_says_so(self):
         for kind, verdict in (("ci", "FAILED"), ("copilot", "COMMENTS"), ("proof", "FAILED"), ("gate", "REJECTED")):
             run = self.run_of([{"id": "a", "kind": kind}, {"id": "b", **self.AGENT}])
-            self.assertIn(f"- {verdict}: parks the run", where.text(run, self.root), kind)
+            self.assertIn(f"- {verdict}: stops the run", where.text(run, self.root), kind)
         run = self.run_of([{"id": "a", "kind": "command", "verdict": ["PASS", "FAILED"]}, {"id": "b", **self.AGENT}])
         text = where.text(run, self.root)
         self.assertIn("- PASS: goes on to b", text)
-        self.assertIn("- FAILED: parks the run", text)
+        self.assertIn("- FAILED: stops the run", text)
 
-    def test_a_gate_with_no_rule_says_rejecting_it_parks(self):
+    def test_a_gate_with_no_rule_says_rejecting_it_stops(self):
         gate = {"id": "g-by-hand", "kind": "gate", "stage": "x"}
         text = where.text(self.run_of([gate]), self.root)
-        self.assertIn("- REJECTED: parks the run", text)
+        self.assertIn("- REJECTED: stops the run", text)
 
-    def test_the_last_round_is_the_one_before_it_parks(self):
+    def test_the_last_round_is_the_one_before_it_stops(self):
         steps = [{"id": "build", **self.AGENT}, {"id": "audit", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "NO"], "then": {"NO": {"goto": "build", "max": 2}}}]
         run = self.run_of(steps)
         run.step = 1
         for _ in range(2):
             self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
             run.step = 1
-        self.assertIn("- NO: parks the run, and a person decides, as all 2 rounds are used", where.text(run, self.root))
+        self.assertIn("- NO: stops the run, and a person decides, as all 2 rounds are used", where.text(run, self.root))
         from workshop.engine import Park  # noqa: PLC0415
 
         with self.assertRaises(Park):
             self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
         self.assertIn("as all 2 rounds are used", where.text(run, self.root))
 
-    def test_a_wait_with_its_tries_used_parks(self):
+    def test_a_wait_with_its_tries_used_stops(self):
         steps = [{"id": "a", **self.AGENT, "verdict": ["LATER"], "then": {"LATER": {"wait": 60, "max": 1}}}]
         run = self.run_of(steps)
         self.engine._follow(run, steps[0], steps[0]["then"]["LATER"], "LATER", "")
-        self.assertIn("parks the run, and a person decides, as all 1 tries are used", where.text(run, self.root))
+        self.assertIn("stops the run, and a person decides, as all 1 tries are used", where.text(run, self.root))
 
     def test_opening_the_pr_says_where_a_refusal_goes(self):
         text = where.text(Run(repo="r", key="1", repo_path="/", base="main", pipeline=load("ticket"), step=load("ticket")["steps"].index(next(s for s in load("ticket")["steps"] if s["id"] == "open-pr"))), self.root)
         self.assertIn("- the PR opens: goes on to ci", text)
         self.assertIn("- the PR text is refused: goes back to pr-text (0 of 1 used)", text)
-        self.assertIn("- a commit check refuses the work: goes back to implement (0 of 2 used)", text)
+        self.assertIn("- a commit check refuses the work: goes back to build (0 of 2 used)", text)
 
     def test_a_run_cut_short_by_until_ends_there(self):
         steps = [{"id": "a", **self.AGENT}, {"id": "b", **self.AGENT}, {"id": "c", **self.AGENT}]
@@ -318,8 +318,8 @@ class Routes(unittest.TestCase):
         self.assertIn("- HAND: waits for a person, in a step called a-by-hand", text)
 
 
-class ParkedOnAPr(OnAPr):
-    def test_after_fix_ci_needs_you_it_says_parked_why_and_what_a_retry_runs(self):
+class StoppedOnAPr(OnAPr):
+    def test_after_fix_ci_needs_you_it_says_held_why_and_what_a_retry_runs(self):
         run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
         files = self.engine.store.files(run)
         (files / "premise.md").write_text("PREMISE: cause\n")
@@ -327,11 +327,11 @@ class ParkedOnAPr(OnAPr):
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
         text = (files / where.WHERE).read_text()
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Now: `fix-ci`, parked.", text)
+        self.assertEqual(run.stands, "stop")
+        self.assertIn("Now: `fix-ci`, held.", text)
         self.assertIn("Why: CI needs something only a person can do.", text)
         self.assertIn("runs `fix-ci` again", text)
-        self.assertEqual(text, where.text(walk.stop("parked-fix", files), files))
+        self.assertEqual(text, where.text(walk.stop("held-fix", files), files))
 
 
 class Pointed(unittest.TestCase):
@@ -347,9 +347,9 @@ class Pointed(unittest.TestCase):
         root = Path(tempfile.mkdtemp())
         tools, source = FakeTools(root), FakeSource()
         engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
-        steps = {"name": "x", "steps": [{"id": "mine", "kind": "agent", "prompt": "implement.md", "own": True}]}
+        steps = {"name": "x", "steps": [{"id": "mine", "kind": "agent", "prompt": "build.md", "own": True}]}
         (root / ".workshop" / "prompts").mkdir(parents=True)
-        (root / ".workshop" / "prompts" / "implement.md").write_text("Do the thing.\n")
+        (root / ".workshop" / "prompts" / "build.md").write_text("Do the thing.\n")
         run = engine.start("r", "1", root, "main", steps, source)
         self.assertIn(f"`{engine.store.files(run)}/where.md`", tools.prompts[-1][1])
         for name in ("fix.md", "fix-qa.md", "fix-ci.md"):
@@ -374,7 +374,7 @@ class NamesNoPath(unittest.TestCase):
 
     def test_a_walk_stop_names_none_of_what_the_walk_graders_fail(self):
         self.assertTrue(self.patterns())
-        for case in ("after-tasks", "failed-qa", "changes-needed", "parked-fix"):
+        for case in ("after-tasks", "failed-qa", "changes-needed", "held-fix"):
             folder = Path(tempfile.mkdtemp()) / "state" / "workshop" / "runs" / "r--1"
             text = where.text(walk.stop(case, folder), folder)
             for pattern in self.patterns():
@@ -420,18 +420,18 @@ class Recorded(unittest.TestCase):
         self.engine.save(run)
         return run
 
-    def test_a_first_implement_that_is_working_or_parked_does_not_say_nothing_is_built(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="running")
+    def test_a_first_build_that_is_working_or_held_does_not_say_nothing_is_built(self):
+        run = self.at(self.start(), "build", phase="prompted", stands="working")
         text = read(self.engine, run)
-        self.assertIn("Now: `implement`, working.", text)
+        self.assertIn("Now: `build`, working.", text)
         self.assertNotIn("Nothing has been built", text)
-        self.assertNotIn("Not run yet: `implement`", text)
-        self.engine._park(run, "implement ran past its time limit.", "broken")
+        self.assertNotIn("Not run yet: `build`", text)
+        self.engine._park(run, "build ran past its time limit.", "broken")
         self.engine.save(run)
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 
     def test_a_question_in_the_first_round_does_not_say_nothing_is_built(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="waiting", reason="Which one?")
+        run = self.at(self.start(), "build", phase="prompted", stands="wait", reason="Which one?")
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 
     def test_reply_after_fixed_does_not_say_nothing_is_built(self):
@@ -439,21 +439,21 @@ class Recorded(unittest.TestCase):
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 
     def test_a_step_passed_by_hand_is_recorded_as_run(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="parked", reason="implement ran past its time limit.")
+        run = self.at(self.start(), "build", phase="prompted", stands="stop", reason="build ran past its time limit.")
         run = self.by_hand(run)
-        self.assertEqual(run.last, ["implement", "passed by hand"])
-        self.assertIn("implement", run.ran)
+        self.assertEqual(run.last, ["build", "passed by hand"])
+        self.assertIn("build", run.ran)
         text = read(self.engine, run)
-        self.assertIn("Last result: `implement` passed by hand.", text)
+        self.assertIn("Last result: `build` passed by hand.", text)
         self.assertNotIn("Nothing has been built", text)
 
     def test_a_step_passed_by_hand_ends_its_send_back(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="parked", reason="stopped", reworking=["ai-review", "implement", "1"])
+        run = self.at(self.start(), "build", phase="prompted", stands="stop", reason="stopped", reworking=["ai-review", "build", "1"])
         run = self.by_hand(run)
         self.assertNotIn("Sent back by", read(self.engine, run))
 
     def test_a_rejected_gate_is_the_last_result_and_was_run(self):
-        run = self.at(self.start("reply"), "approve", status="waiting", reason="Is this the right rework?")
+        run = self.at(self.start("reply"), "approve", stands="wait", reason="Is this the right rework?")
         run = self.engine.reject(run, "no")
         self.assertEqual(run.last, ["approve", "REJECTED"])
         text = read(self.engine, run)
@@ -462,18 +462,18 @@ class Recorded(unittest.TestCase):
         self.assertNotIn("Not run yet: `approve`", text)
 
     def test_a_run_saved_before_the_record_was_kept_lists_the_steps_before_it_as_run(self):
-        run = self.at(self.start(), "ci", phase="pushed", status="running")
+        run = self.at(self.start(), "ci", phase="pushed", stands="working")
         run.ran, run.last = [], []
         self.engine.save(run)
         text = read(self.engine, run)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`,", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`,", text)
         self.assertNotIn("Not run yet: `tasks`", text)
         self.assertNotIn("Nothing has been built", text)
         self.assertNotIn("none yet", text)
 
     def old(self, step, **fields):
         """A run saved before the record was kept: nothing in ran, last or reworking."""
-        run = self.at(self.start(), step, phase="prompted", status="running", **fields)
+        run = self.at(self.start(), step, phase="prompted", stands="working", **fields)
         run.ran, run.last, run.reworking = [], [], []
         self.engine.save(run)
         return run
@@ -481,7 +481,7 @@ class Recorded(unittest.TestCase):
     def test_an_old_run_keeps_its_earlier_steps_after_a_pass(self):
         run = self.ended_with(self.old("ai-review"), "PASS")
         text = read(self.engine, run)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`", text)
         self.assertNotIn("Not run yet: `tasks`", text)
         self.assertNotIn("Nothing has been built", text)
 
@@ -489,31 +489,31 @@ class Recorded(unittest.TestCase):
         run = self.ended_with(self.old("ai-review"), "CHANGES_NEEDED")
         text = read(self.engine, run)
         self.assertIn("Sent back by ai-review, round 1 of 2.", text)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`", text)
         self.assertNotIn("Nothing has been built", text)
 
     def test_an_old_run_keeps_its_earlier_steps_after_a_pass_by_hand(self):
         run = self.old("ai-review")
-        run.status, run.reason = "parked", "stuck"
+        run.stands, run.reason = "stop", "stuck"
         run = self.by_hand(run)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", read(self.engine, run))
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`", read(self.engine, run))
 
     def test_an_old_run_in_a_rework_round_counts_the_steps_up_to_the_sender(self):
-        run = self.old("implement", loops={"ai-review": 1, "ai-review#": 3, "qa": 0})
+        run = self.old("build", loops={"ai-review": 1, "ai-review#": 3, "qa": 0})
         run = self.ended_with(run, "DONE")
         text = read(self.engine, run)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`", text)
         self.assertNotIn("Not run yet: `tasks`", text)
 
     def test_an_old_run_in_a_rework_round_is_described_at_its_first_save_before_any_step_ends(self):
-        run = self.old("implement", loops={"ai-review": 1})
+        run = self.old("build", loops={"ai-review": 1})
         text = read(self.engine, run)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`", text)
         self.assertNotIn("Not run yet: `qa`", text)
         run.phase = ""
         self.engine.save(run)
         text = read(self.engine, run)
-        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertIn("Already run: `tasks`, `build`, `qa`, `proof`, `ai-review`", text)
         self.assertNotIn("Nothing has been built", text)
 
     def test_an_old_run_keeps_the_steps_between_two_restacks(self):
@@ -530,7 +530,7 @@ class Recorded(unittest.TestCase):
         self.assertIn("Already run: " + ", ".join(f"`{one}`" for one in ids) + ".", text)
 
     def test_the_round_survives_a_person_clearing_the_count(self):
-        run = self.at(self.start(), "implement", phase="prompted", reworking=["ai-review", "implement", "1"])
+        run = self.at(self.start(), "build", phase="prompted", reworking=["ai-review", "build", "1"])
         run.loops = {}
         self.engine.save(run)
         self.assertIn("Sent back by ai-review, round 1 of 2.", read(self.engine, run))
@@ -538,7 +538,7 @@ class Recorded(unittest.TestCase):
     def test_an_answer_in_a_rework_round_keeps_the_round(self):
         run = self.at(self.start(), "ai-review", phase="prompted")
         run = self.ended_with(run, "CHANGES_NEEDED")
-        run.phase, run.status, run.reason = "prompted", "waiting", "Which one?"
+        run.phase, run.stands, run.reason = "prompted", "wait", "Which one?"
         self.engine.save(run)
         run = self.engine.answer(run, "that one")
         self.assertIn("Sent back by ai-review, round 1 of 2.", read(self.engine, run))
@@ -550,6 +550,6 @@ class Kept(unittest.TestCase):
         run = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": []})
         store.event(run, "step", step="qa", state="done", verdict="FAILED")
         self.assertEqual(run.last, ["qa", "FAILED"])
-        store.event(run, "step", step="implement", state="done")
-        self.assertEqual(run.last, ["implement", "done"])
-        self.assertEqual(run.ran, ["qa", "implement"])
+        store.event(run, "step", step="build", state="done")
+        self.assertEqual(run.last, ["build", "done"])
+        self.assertEqual(run.ran, ["qa", "build"])

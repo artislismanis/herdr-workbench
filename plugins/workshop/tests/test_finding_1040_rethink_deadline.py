@@ -18,7 +18,7 @@ class Finding(Case):
         self.tools.resets = 0.0
         self.now += 4 * 3600
         run = self.engine.rethink(run)
-        self.assertEqual((run.status, run.current["id"], run.reason), ("running", "tasks", ""))
+        self.assertEqual((run.stands, run.current["id"], run.reason), ("working", "tasks", ""))
 
 
 if __name__ == "__main__":

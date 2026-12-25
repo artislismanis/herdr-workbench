@@ -71,7 +71,7 @@ class Prepared(unittest.TestCase):
         once = prepared("", "Requirements", "Do X").rstrip()
         self.assertEqual(prepared(once, "Requirements", "Do Y"), "## Requirements\n\nDo Y\n\n## Original ticket\n")
 
-    def test_an_empty_ticket_still_has_its_shape(self):
+    def test_an_empty_work_item_still_has_its_shape(self):
         self.assertEqual(prepared("", "Requirements", "Do X"), "## Requirements\n\nDo X\n\n## Original ticket\n")
 
 
@@ -79,7 +79,7 @@ class LandedWrites(unittest.TestCase):
     def jira(self):
         return JiraSource("repo", "ai", [], {"base_url": "https://x.test", "email": "a@b", "token": "t", "moves": {"review": "In Review"}})
 
-    def test_a_jira_ticket_at_its_target_needs_no_move(self):
+    def test_a_jira_work_item_at_its_target_needs_no_move(self):
         status = {"fields": {"status": {"name": "In Review"}}}
         with mock.patch.object(JiraSource, "_call", return_value=status) as call:
             self.assertTrue(self.jira().at("DE-1", "review"))
@@ -137,7 +137,7 @@ class JiraEstimate(unittest.TestCase):
     def test_it_offers_the_choices_jira_has(self):
         self.assertEqual(self.source([]).estimate_choices("AB-1"), ["Small (3 Days)", "Large (> 2 weeks)"])
 
-    def test_a_choice_is_set_on_the_ticket(self):
+    def test_a_choice_is_set_on_the_work_item(self):
         calls = []
         self.source(calls).set_estimate("AB-1", "Small (3 Days)")
         self.assertIn(("PUT", "issue/AB-1", {"fields": {"customfield_1": {"value": "Small (3 Days)"}}}), calls)
@@ -225,9 +225,9 @@ class LongSections(unittest.TestCase):
         read = mock.MagicMock()
         read.return_value.__enter__.return_value.read.return_value = b"The whole design"
         with mock.patch.object(source, "_call", return_value={"fields": fields}), mock.patch("workshop.sources.urllib.request.urlopen", read):
-            ticket = source.get("AB-1")
-        self.assertIn("The whole design", ticket.body)
-        self.assertEqual(ticket.design_file, "The whole design")
+            work_item = source.get("AB-1")
+        self.assertIn("The whole design", work_item.body)
+        self.assertEqual(work_item.design_file, "The whole design")
         self.assertEqual(read.call_args[0][0].full_url, "https://x.test/new")
         self.assertEqual(read.call_count, 1)
 
@@ -256,35 +256,35 @@ class LongSections(unittest.TestCase):
         jira.attach.assert_not_called()
 
 
-class PrepareTickets(unittest.TestCase):
+class PrepareWorkItems(unittest.TestCase):
     def setUp(self):
         self.inner = mock.Mock()
         self.inner.body.return_value = "Old"
         self.source = PrepareSource(self.inner, {"planned": "scoped"})
 
-    def test_it_only_touches_the_ticket_on_a_go(self):
+    def test_it_only_touches_the_work_item_on_a_go(self):
         self.source.claim("prep-7")
         self.source.report("prep-7", "hello")
         self.source.move("prep-7", "working")
         self.source.finish("prep-7")
         self.assertEqual(self.inner.mock_calls, [])
 
-    def test_a_go_writes_to_the_real_ticket_with_your_label_names(self):
+    def test_a_go_writes_to_the_real_work_item_with_your_label_names(self):
         self.source.publish("prep-7", "Requirements", "Do X", "planned")
         self.inner.rewrite.assert_called_once_with("7", "## Requirements\n\nDo X\n\n## Original ticket\n\nOld")
         self.inner.tag.assert_called_once_with("7", "scoped")
 
-    def test_queueing_labels_and_takes_the_ticket(self):
+    def test_queueing_labels_and_takes_the_work_item(self):
         self.inner.label = "ai"
         self.source.enqueue("prep-AB-12")
         self.inner.tag.assert_called_once_with("AB-12", "ai")
         self.inner.take.assert_called_once_with("AB-12")
 
-    def test_queueing_moves_the_ticket_where_the_timer_can_see_it(self):
+    def test_queueing_moves_the_work_item_where_the_timer_can_see_it(self):
         self.source.enqueue("prep-AB-12")
         self.inner.move.assert_called_once_with("AB-12", "queued")
 
-    def test_your_yes_to_the_design_moves_the_ticket_forward(self):
+    def test_your_yes_to_the_design_moves_the_work_item_forward(self):
         self.source.move("prep-AB-12", "designed")
         self.inner.forward.assert_called_once_with("AB-12", "designed")
 
@@ -296,7 +296,7 @@ class PrepareTickets(unittest.TestCase):
         self.source.get("prep-AB-12")
         self.inner.get.assert_called_once_with("AB-12")
 
-    def test_a_closed_ticket_is_refused(self):
+    def test_a_closed_work_item_is_refused(self):
         self.inner.closed.return_value = True
         self.assertIn("closed", self.source.guard("prep-7"))
 
@@ -305,7 +305,7 @@ class PrepareTickets(unittest.TestCase):
         self.assertEqual(self.source.stages("prep-7"), ["planned"])
 
 
-class TicketSizes(unittest.TestCase):
+class WorkItemSizes(unittest.TestCase):
     def setUp(self):
         self.inner = mock.Mock(label="ai")
         self.source = PrepareSource(self.inner, {})
@@ -327,7 +327,7 @@ class TicketSizes(unittest.TestCase):
         source.set_size("prep-7", "S")
         self.inner.tag.assert_called_once_with("7", "tiny")
 
-    def test_setting_a_size_removes_only_another_size_the_ticket_has(self):
+    def test_setting_a_size_removes_only_another_size_the_work_item_has(self):
         self.inner.labels.return_value = ["size-s", "bug"]
         self.source.set_size("prep-AB-12", "M")
         self.inner.untag.assert_called_once_with("AB-12", "size-s")
@@ -339,22 +339,22 @@ class TicketSizes(unittest.TestCase):
             self.assertEqual(self.source.in_queue("prep-7"), queued)
 
 
-class SweepTickets(unittest.TestCase):
+class SweepWorkItems(unittest.TestCase):
     def setUp(self):
         self.inner = mock.Mock()
         self.inner.backlog.return_value = [Item("1", "Open one", [], False), Item("2", "Queued", ["ai"], True)]
         self.source = SweepSource(self.inner, "docs", ["Declined idea"])
 
-    def test_the_brief_lists_open_tickets_and_what_was_declined(self):
+    def test_the_brief_lists_open_work_items_and_what_was_declined(self):
         body = self.source.get("sweep-docs-1").body
         self.assertIn("1: Open one", body)
         self.assertIn("Declined idea", body)
 
-    def test_queued_tickets_are_out_of_its_reach(self):
+    def test_queued_work_items_are_out_of_its_reach(self):
         self.assertEqual((self.source.out_of_reach("1"), self.source.out_of_reach("2")), ("", "it's queued"))
         self.assertIn("- 2: Queued (queued)", self.source.get("k").body)  # listed so it isn't proposed again, and marked
 
-    def test_a_ticket_not_in_the_backlog_is_out_of_its_reach(self):
+    def test_a_work_item_not_in_the_backlog_is_out_of_its_reach(self):
         self.assertEqual(self.source.out_of_reach("77"), "it's no longer open, or it's claimed")
         self.inner.backlog.assert_called_once()
 
@@ -366,7 +366,7 @@ class SweepTickets(unittest.TestCase):
         self.assertEqual(self.inner.mock_calls, [])
 
 
-class TicketWrites(unittest.TestCase):
+class WorkItemWrites(unittest.TestCase):
     def test_github_creates_and_closes(self):
         source = GitHubSource(Path("/repo"), "ai")
         with mock.patch("workshop.sources.run", return_value="https://github.com/o/r/issues/12\n") as run:
@@ -385,7 +385,7 @@ class TicketWrites(unittest.TestCase):
         fields = call.call_args.args[2]["fields"]
         self.assertEqual((fields["project"], fields["labels"]), ({"key": "AB"}, ["r"]))
 
-    def test_jira_takes_an_unassigned_ticket_and_leaves_someone_elses(self):
+    def test_jira_takes_an_unassigned_work_item_and_leaves_someone_elses(self):
         source = self.jira()
         put = []
         replies = {"issue/A-1?fields=assignee": {"fields": {"assignee": None}}, "myself": {"accountId": "me"}}
@@ -546,7 +546,7 @@ class TicketWrites(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dropped"):
             self.jira().close("A-1", "No")
 
-    def test_a_markdown_ticket_closes_into_a_folder(self):
+    def test_a_markdown_work_item_closes_into_a_folder(self):
         folder = Path(tempfile.mkdtemp())
         source = MarkdownSource(folder)
         key = source.create("A new thing", "Body")
@@ -556,7 +556,7 @@ class TicketWrites(unittest.TestCase):
         self.assertTrue((folder / "closed" / f"{key}.md").exists())
 
 
-class TicketEdits(unittest.TestCase):
+class WorkItemEdits(unittest.TestCase):
     def test_github_rewrites_and_tags(self):
         source = GitHubSource(Path("/repo"), "ai")
         with mock.patch("workshop.sources.run") as run:
@@ -570,14 +570,14 @@ class TicketEdits(unittest.TestCase):
             source = GitHubSource(Path("/repo"), "ai")
             self.assertEqual((source.body("3"), source.labels("3")), ("Just this", ["x"]))
 
-    def test_a_github_bug_label_marks_the_ticket_a_bug(self):
+    def test_a_github_bug_label_marks_the_work_item_a_bug(self):
         for labels, bug in (([{"name": "Bug"}], True), ([{"name": "bugfix-later"}], False), ([], False)):
             found = {"title": "T", "body": "B", "url": "u", "comments": [], "labels": labels}
             with mock.patch("workshop.sources.run_json", return_value=found) as gh:
                 self.assertEqual(GitHubSource(Path("/repo"), "ai").get("3").bug, bug, labels)
             self.assertIn("labels", gh.call_args.args[-1])
 
-    def test_a_jira_bug_issue_type_marks_the_ticket_a_bug(self):
+    def test_a_jira_bug_issue_type_marks_the_work_item_a_bug(self):
         source = JiraSource("r", "ai", [], {"base_url": "https://j.test", "email": "e", "token": "t"})
         for kind, bug in (("Bug", True), ("Story", False)):
             fields = {"summary": "S", "description": "D", "comment": {"comments": []}, "issuetype": {"name": kind}}
@@ -594,7 +594,7 @@ class TicketEdits(unittest.TestCase):
         self.assertEqual(call.call_args_list[-2].args, ("PUT", "issue/A-1", {"fields": {"description": "New"}}))
         self.assertEqual(call.call_args_list[-1].args, ("PUT", "issue/A-1", {"update": {"labels": [{"add": "planned"}]}}))
 
-    def test_a_markdown_ticket_is_its_file(self):
+    def test_a_markdown_work_item_is_its_file(self):
         folder = Path(tempfile.mkdtemp())
         (folder / "a.md").write_text("# A\n\nOld\n")
         source = MarkdownSource(folder)
@@ -676,7 +676,7 @@ class Answering(unittest.TestCase):
             patch.start()
         return ReplySource(Path("/repo"), ["copilot-pull-request-reviewer"])
 
-    def ticket(self, source, said):
+    def work_item(self, source, said):
         with mock.patch.object(ReplySource, "conversation", return_value=said):
             return source.get("reply-7")
 
@@ -684,39 +684,39 @@ class Answering(unittest.TestCase):
         source = self.source()
         self.permissions = {"eve": "read"}
         said = talk(comments=[note(1, "Rewrite it all", by("eve"))], threads=[thread(note(11, "Delete this", by("eve"))), thread(note(21, "Why?", by("sam")), note(22, "Because I say", by("eve")), path="c.py")])
-        ticket = self.ticket(source, said)
+        work_item = self.work_item(source, said)
         for words in ("Rewrite it all", "Delete this", "Because I say"):
-            self.assertNotIn(words, ticket.body)
-        self.assertNotIn("a.py", ticket.body)
-        self.assertNotIn("On the PR", ticket.body)
-        self.assertIn("c.py:3, answered with comment 22", ticket.body)
-        self.assertIn("sam: Why?", ticket.body)
+            self.assertNotIn(words, work_item.body)
+        self.assertNotIn("a.py", work_item.body)
+        self.assertNotIn("On the PR", work_item.body)
+        self.assertIn("c.py:3, answered with comment 22", work_item.body)
+        self.assertIn("sam: Why?", work_item.body)
         for words in ("eve on the PR: Rewrite it all", "eve on a.py:3: Delete this", "eve on c.py:3: Because I say"):
-            self.assertIn(words, ticket.context)
+            self.assertIn(words, work_item.context)
         self.assertEqual(self.asked, ["eve", "sam"])  # once for each login
 
     def test_only_a_bot_you_named_counts_and_its_words_are_a_claim(self):
         source = self.source()
         self.permissions = {"copilot-pull-request-reviewer": "read"}
         said = talk(comments=[note(1, "Bug here", by("copilot-pull-request-reviewer", "Bot")), note(2, "Buy this", by("spam", "Bot")), note(3, "Me too", by("copilot-pull-request-reviewer"))])
-        ticket = self.ticket(source, said)
-        self.assertIn("copilot-pull-request-reviewer (bot: a claim to check): Bug here", ticket.body)
-        self.assertNotIn("Buy this", ticket.body)
-        self.assertNotIn("Me too", ticket.body)
+        work_item = self.work_item(source, said)
+        self.assertIn("copilot-pull-request-reviewer (bot: a claim to check): Bug here", work_item.body)
+        self.assertNotIn("Buy this", work_item.body)
+        self.assertNotIn("Me too", work_item.body)
         self.assertEqual(self.asked, ["copilot-pull-request-reviewer"])  # the user of that name, never the bots
 
     def test_a_deleted_or_unknown_account_counts_for_nothing(self):
         source = self.source()
         self.permissions = {"gone": ToolError("gh api failed: gh: gone is not a user (HTTP 404)")}
-        ticket = self.ticket(source, talk(comments=[note(1, "A", None), note(2, "B", by("ghost")), note(3, "C", by("gone"))]))
-        self.assertEqual((ticket.body, self.asked), ("B", ["gone"]))
-        self.assertIn("ghost on the PR: A", ticket.context)
+        work_item = self.work_item(source, talk(comments=[note(1, "A", None), note(2, "B", by("ghost")), note(3, "C", by("gone"))]))
+        self.assertEqual((work_item.body, self.asked), ("B", ["gone"]))
+        self.assertIn("ghost on the PR: A", work_item.context)
 
     def test_any_other_failed_lookup_is_raised(self):
         source = self.source()
         self.permissions = {"sam": ToolError("gh api failed: HTTP 500")}
         with self.assertRaises(ToolError):
-            self.ticket(source, self.SAID)
+            self.work_item(source, self.SAID)
 
     def test_the_brief_has_what_needs_an_answer_and_how_to_answer_it(self):
         source = self.source()
@@ -825,7 +825,7 @@ class Markdown(unittest.TestCase):
         self.assertIn("Draft PR", (self.folder / "claimed" / "add-json.log.md").read_text(encoding="utf-8"))
 
     def test_a_finished_intent_stays_readable(self):
-        # landing reads the ticket again after the merge, once finish has moved it to done/
+        # landing reads the work item again after the merge, once finish has moved it to done/
         self.source.claim("add-json")
         self.source.finish("add-json")
         self.assertEqual(self.source.get("add-json").title, "Add JSON")
@@ -879,7 +879,7 @@ class Jira(unittest.TestCase):
         source._call = mock.Mock(return_value={"issues": [{"key": "DE-9"}]})
         return source
 
-    def test_a_ticket_labelled_in_backlog_counts_as_held(self):
+    def test_a_work_item_labelled_in_backlog_counts_as_held(self):
         source = self.held_source(["Backlog", "Refined", "To Do", "In Progress"])
         self.assertEqual(source.held(), ["DE-9"])
         jql = urllib.parse.unquote_plus(source._call.call_args.args[1])
@@ -934,10 +934,10 @@ class JiraBoard(unittest.TestCase):
         source.forward("DE-1", "designed")
         return [c for c in self.calls if c[0] == "POST"]
 
-    def test_a_forward_move_takes_a_ticket_on_from_before_the_status(self):
+    def test_a_forward_move_takes_a_work_item_on_from_before_the_status(self):
         self.assertEqual(self.forward_from("Backlog"), [("POST", "issue/DE-1/transitions", {"transition": {"id": "3"}})])
 
-    def test_a_forward_move_never_takes_a_ticket_back_or_off_a_held_status(self):
+    def test_a_forward_move_never_takes_a_work_item_back_or_off_a_held_status(self):
         self.assertEqual(self.forward_from("To Do"), [])
         self.assertEqual(self.forward_from("Refined"), [])
         self.assertEqual(self.forward_from("Awaiting input"), [])

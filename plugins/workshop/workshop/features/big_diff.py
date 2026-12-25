@@ -7,7 +7,7 @@ from ..events import NUMBER, Event, Field
 from ..store import Run
 
 TARGET = 500
-BUILD = "implement"
+BUILD = "build"
 
 
 def flag(run: Run) -> str:

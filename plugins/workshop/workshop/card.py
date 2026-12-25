@@ -12,7 +12,7 @@ MOST_WHY, MOST_OPTIONS = 3, 3
 OPENS = ("Overview", "Ask", "What")
 RECOMMENDED = " (recommended)"
 STARTS, STARTS_IF = "starts the build", "starts the build if the other picks fit too"
-SETTLES, SETTLES_IF = "settles the plan, doesn't queue the ticket", "settles the plan if the other picks fit too, doesn't queue the ticket"
+SETTLES, SETTLES_IF = "settles the plan, doesn't queue the work item", "settles the plan if the other picks fit too, doesn't queue the work item"
 BACK = "sends the plan back"
 EFFECTS = (STARTS, STARTS_IF, SETTLES, SETTLES_IF, BACK)  # what a pick at a gate does, as its label says it: features/gate_pick.md
 

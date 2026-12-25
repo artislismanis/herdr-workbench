@@ -14,7 +14,7 @@ Reply with one of these labels and nothing else:
 
 `{folder}` holds the run's other files, if you need more than what's below.
 
-## The ticket
+## The work item
 
 {ticket}
 

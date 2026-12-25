@@ -40,7 +40,7 @@ class Case(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
         (root / "intents").mkdir()
-        (root / "intents" / "T.md").write_text("# A ticket\n", encoding="utf-8")
+        (root / "intents" / "T.md").write_text("# A work item\n", encoding="utf-8")
         (root / "config.toml").write_text(f'[repos.r]\npath = "{root}"\nsource = "markdown"\nintents = "{root}/intents"\n', encoding="utf-8")
         self.env = {"WORKSHOP_CONFIG": str(root / "config.toml"), "XDG_STATE_HOME": str(root / "state")}
         self.store = Store(root / "state" / "workshop")
@@ -139,7 +139,7 @@ class Always(Case):
     def test_no_save_ever_writes_over_a_higher_number(self):
         rng = random.Random(1196)
         for _ in range(100):
-            run = made(str(rng.randrange(9)), status=rng.choice(("running", "parked", "done")))
+            run = made(str(rng.randrange(9)), stands=rng.choice(("working", "stop", "finished")))
             with contextlib.suppress(UnknownFormat):
                 self.store.save(run)  # loaded or made before the file turns newer
             self.rewrite(run.key, format=FORMAT + rng.randrange(1, 10**rng.randrange(1, 20)), status=rng.choice(("working", "ended")))
@@ -167,7 +167,7 @@ class Commands(Case):
         return said, begin.called, merge.called or finish.called
 
     def test_a_tick_a_start_and_a_merge_act_only_where_every_number_is_known(self):
-        self.rewrite("1", status="done")
+        self.rewrite("1", stands="finished")
         for argv, starts, merges in ((("tick",), True, True), (("start", "r", "T"), True, False), (("merge", URL), False, True)):
             with self.subTest(argv=argv):
                 path = self.rewrite("1", format=FORMAT)

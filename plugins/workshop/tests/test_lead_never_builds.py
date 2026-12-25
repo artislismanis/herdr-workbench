@@ -18,10 +18,10 @@ def section(text: str, heading: str, level: str) -> str:
 
 class LeadTab(unittest.TestCase):
     def test_the_brief_keeps_delivery_out_of_the_chat(self):
-        for tickets in ("", "[ai]"):
-            job = section(lead_brief(tickets), "Never build", "##")
-            for wanted in ("never build", "code or doc change", "quick fix", "a ticket", "`workshop start <repo> <key>`", "main checkout", WT_OPEN, "`herdr agent start", "`herdr agent prompt", "`agent_not_ready`", "`agent_blocked`", "unblock", "in step", "surveys", "slows", "no deny list", "open a draft PR and never merge or post", "ask the person to open the worktree", "`herdr worktree list", "`herdr pane list", "`herdr agent read <name>`", "Ask the person to answer there, then send the task", "Propose each fix as a ticket"):
-                with self.subTest(tickets=tickets, wanted=wanted):
+        for work_items in ("", "[ai]"):
+            job = section(lead_brief(work_items), "Never build", "##")
+            for wanted in ("never build", "code or doc change", "quick fix", "a work item", "`workshop start <repo> <key>`", "main checkout", WT_OPEN, "`herdr agent start", "`herdr agent prompt", "`agent_not_ready`", "`agent_blocked`", "unblock", "in step", "surveys", "slows", "no deny list", "open a draft PR and never merge or post", "ask the person to open the worktree", "`herdr worktree list", "`herdr pane list", "`herdr agent read <name>`", "Ask the person to answer there, then send the task", "Propose each fix as a work item"):
+                with self.subTest(work_items=work_items, wanted=wanted):
                     self.assertIn(wanted, job)
 
 
@@ -30,7 +30,7 @@ class WorkstreamLead(Lead):
         self.on()
         self.open()
         brief = self.opened[-1][1]
-        for wanted in ("never build", "code or doc change", "quick fix", "wait for the person's go", "`workshop start <repo> <key>`", "main checkout", WT_OPEN, "`herdr agent start", "`herdr agent prompt", "`agent_not_ready`", "`agent_blocked`", "unblock", "in step", "surveys", "slows", "no deny list", "open a draft PR and never merge or post", "ask the person to open the worktree", "`herdr worktree list", "`herdr pane list", "`herdr agent read <name>`", "ask the person to answer in its pane. Then send the task", "propose each fix as a ticket", "all within that go"):
+        for wanted in ("never build", "code or doc change", "quick fix", "wait for the person's go", "`workshop start <repo> <key>`", "main checkout", WT_OPEN, "`herdr agent start", "`herdr agent prompt", "`agent_not_ready`", "`agent_blocked`", "unblock", "in step", "surveys", "slows", "no deny list", "open a draft PR and never merge or post", "ask the person to open the worktree", "`herdr worktree list", "`herdr pane list", "`herdr agent read <name>`", "ask the person to answer in its pane. Then send the task", "propose each fix as a work item", "all within that go"):
             with self.subTest(wanted=wanted):
                 self.assertIn(wanted, brief)
 
@@ -38,7 +38,7 @@ class WorkstreamLead(Lead):
 class Docs(unittest.TestCase):
     def test_the_page_says_neither_lead_builds(self):
         page = DOCS.read_text(encoding="utf-8")
-        for heading in ("The workstream lead", "Talk to the lead"):
+        for heading in ("The Lead", "Talk to the Principal"):
             with self.subTest(heading=heading):
                 self.assertIn("never builds", section(page, heading, "###"))
 

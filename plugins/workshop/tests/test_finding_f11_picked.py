@@ -1,4 +1,4 @@
-"""A Lead question saved with no pick never stops `needs-you`."""
+"""A Principal question saved with no pick never stops `needs-you`."""
 
 import isolation  # noqa: F401
 import json

@@ -20,13 +20,13 @@ class StaleLeftOut(Case):
         return run
 
     def test_a_run_that_holds_again_is_no_longer_named_as_holding_nothing(self):
-        first = self.other("DE-0", "src/a.py", 400.0, status="parked", stopped_at=self.now)
+        first = self.other("DE-0", "src/a.py", 400.0, stands="stop", stopped_at=self.now)
         second = self.other("DE-9", "src/b.py", 500.0)
         self.now += STOPPED_HOLDS
-        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "implement"]}, "gated"), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "build"]}, "gated"), self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py src/b.py\nVERDICT: READY\n")
         self.assertEqual(run.waits_on, "DE-9")
-        first.status = "running"
+        first.stands = "working"
         self.engine.store.save(first)
         second.landed = "merged"
         self.engine.store.save(second)

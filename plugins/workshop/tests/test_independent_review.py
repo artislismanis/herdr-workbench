@@ -22,8 +22,8 @@ from workshop.features import hold, note  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.pipeline import prompt_text  # noqa: E402
-from workshop.tick import advance_all, check_tickets  # noqa: E402
-from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
+from workshop.tick import advance_all, check_work_items  # noqa: E402
+from workshop.sources import IndependentSource, ReplySource, WorkItem  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
 from workshop.shell import Limited  # noqa: E402
 from workshop.tools import ToolError, Tools  # noqa: E402
@@ -39,7 +39,7 @@ FULL = "Run the repo's own checks yourself."
 
 
 class ReviewSource(FakeSource):
-    def __init__(self, path, ticket):
+    def __init__(self, path, work_item):
         super().__init__()
 
     def details(self, key):
@@ -69,7 +69,7 @@ class Review(Case):
         return [r for r in self.engine.store.all() if r.independent]
 
     def report(self, run, text):
-        (self.engine.store.files(run) / "independent-review.md").write_text(text, encoding="utf-8")
+        (self.engine.store.files(run) / "second-ai-review.md").write_text(text, encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
 
@@ -86,11 +86,11 @@ class Review(Case):
         (review,) = self.reviews()
         self.assertEqual((review.key, review.pr, self.engine.store.load("repo", "DE-1").reviewed_by), ("rev-9", URL, "rev-9"))
         self.assertEqual(run.key, "DE-1")
-        self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "independent_review"], ["independent_review"])
+        self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "second_ai_review"], ["second_ai_review"])
 
     def test_a_held_run_gets_its_review_after_hold_off(self):
         run = self.draft()
-        run.status, run.hold_reason = "done", "Put aside"
+        run.stands, run.hold_reason = "finished", "Put aside"
         self.engine.save(run)
         self.tick()
         self.assertEqual(self.reviews(), [])
@@ -104,7 +104,7 @@ class Review(Case):
         (review,) = self.reviews()
         note.note(self.engine, ["note", review.key, "Not now.", "--stop"])
         (review,) = self.reviews()
-        self.assertEqual((review.status, review.step_agent, review.landed), ("parked", "", ""))
+        self.assertEqual((review.stands, review.step_agent, review.landed), ("stop", "", ""))
         self.assertIn("starts the review again", review.reason)
         self.engine.drop(review)
         self.tick()
@@ -131,12 +131,12 @@ class Review(Case):
         self.tick()
         self.assertEqual(self.reviews(), [])
 
-    def test_the_reviewer_is_given_the_ticket_and_no_report_of_the_run_that_built_it(self):
+    def test_the_reviewer_is_given_the_work_item_and_no_report_of_the_run_that_built_it(self):
         self.draft()
         self.tick()
         prompt = self.tools.prompts[-1][1]
-        self.assertIn("brief.md", prompt)
-        for name in ("tasks.md", "implement.md", "ai-review.md", "security.md", "qa.md"):
+        self.assertIn("work-item.md", prompt)
+        for name in ("tasks.md", "build.md", "/ai-review.md", "security.md", "qa.md"):
             self.assertNotIn(name, prompt)
 
     def sent(self, checks, head="", changed=()):
@@ -184,12 +184,12 @@ class Review(Case):
         with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
             prompt = self.sent([PASSED])
         self.assertIn(FULL, prompt)
-        self.assertIn("CI before the independent review: gh is down", [e.get("reason") for e in self.engine.store.history() if e["type"] == "check_failed"])
+        self.assertIn("CI before the second AI review: gh is down", [e.get("reason") for e in self.engine.store.history() if e["type"] == "check_failed"])
 
     def test_a_clean_verdict_is_offered_for_merge_at_the_commit_it_read(self):
         run = self.review(CLEAN)
         folder = self.engine.store.files(run)
-        self.assertEqual((run.status, run.offered), ("waiting", True))
+        self.assertEqual((run.stands, run.offered), ("wait", True))
         self.assertEqual(MERGES and (folder / MERGES).read_text(encoding="utf-8").split(), [URL])
         self.assertEqual(json.loads((folder / MERGE_HEADS).read_text(encoding="utf-8")), {URL: run.read_head})
         self.assertIn("a name could be clearer", run.reason)
@@ -206,14 +206,14 @@ class Review(Case):
                 self.draft()
                 self.tick()
                 (run,) = self.reviews()
-                report = self.engine.store.files(run) / "independent-review.md"
+                report = self.engine.store.files(run) / "second-ai-review.md"
                 report.write_text(text, encoding="utf-8")
                 self.tools.turn_over = report.stat().st_ctime
                 self.change_later(report, text + "\n")
                 self.tools.statuses[run.step_agent] = "idle"
                 run = self.engine.advance(run)
                 self.tick()
-                self.assertEqual((run.status, run.offered, self.replies), ("parked", False, []))
+                self.assertEqual((run.stands, run.offered, self.replies), ("stop", False, []))
                 self.assertIn("changed after its agent ended the turn", run.reason)
                 self.assertFalse((self.engine.store.files(run) / MERGES).exists())
                 self.engine.retry(run)
@@ -221,7 +221,7 @@ class Review(Case):
 
     def test_a_report_that_changed_after_its_verdict_was_taken_starts_no_reply(self):
         run = self.review(BLOCKED)
-        self.change_later(self.engine.store.files(run) / "independent-review.md", BLOCKED + "\n")
+        self.change_later(self.engine.store.files(run) / "second-ai-review.md", BLOCKED + "\n")
         self.tick()
         self.tick()
         self.assertEqual(self.replies, [])
@@ -235,7 +235,7 @@ class Review(Case):
         run.folder_ino = 0  # another folder than the one there, as on a run that noted none
         self.engine.save(run)
         run = self.report(run, CLEAN)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("isn't the one the run started with", run.reason)
         self.engine.retry(run)
         run = self.report(self.engine.store.load("repo", run.key), CLEAN)
@@ -245,7 +245,7 @@ class Review(Case):
         run = self.review("VERDICT: PASS\n")
         folder = self.engine.store.files(run)
         planted = shutil.copytree(folder, folder.with_name("planted"), symlinks=True)
-        (planted / "independent-review.md").write_text(CLEAN, encoding="utf-8")
+        (planted / "second-ai-review.md").write_text(CLEAN, encoding="utf-8")
         folder.rename(folder.with_name("read"))
         planted.rename(folder)
         run = self.engine.retry(run)
@@ -260,9 +260,9 @@ class Review(Case):
         (folder / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase), ("waiting", "prompted"))
+        self.assertEqual((run.stands, run.phase), ("wait", "prompted"))
         planted = shutil.copytree(folder, folder.with_name("planted"), symlinks=True)
-        (planted / "independent-review.md").write_text(CLEAN, encoding="utf-8")
+        (planted / "second-ai-review.md").write_text(CLEAN, encoding="utf-8")
         folder.rename(folder.with_name("read"))
         planted.rename(folder)
         run = self.engine.retry(run, "the gross one")
@@ -277,35 +277,35 @@ class Review(Case):
         (run,) = self.reviews()
         (self.engine.store.files(run) / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         run = self.report(run, text)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         return run
 
     def test_a_report_planted_between_two_turns_is_never_taken(self):
         ways = {
             "retry": lambda run: self.engine.retry(run, "the gross one"),
             "answer": lambda run: self.engine.answer(run, "the gross one"),
-            "lead": lambda run: self.engine.answer(run, "the gross one", who="The lead agent", person=False),
+            "lead": lambda run: self.engine.answer(run, "the gross one", who="The Operator", person=False),
         }
         for name, way in ways.items():
             with self.subTest(name):
                 self.setUp()
                 run = self.asked(BLOCKED)
-                report = self.engine.store.files(run) / "independent-review.md"
+                report = self.engine.store.files(run) / "second-ai-review.md"
                 report.write_text(CLEAN, encoding="utf-8")
                 run = way(run)
                 self.assertIn("Workshop set your report aside as", self.tools.prompts[-1][1])
-                for status in ("running", "parked"):  # the first time, a new reviewer starts
+                for status in ("working", "stop"):  # the first time, a new reviewer starts
                     self.tools.statuses[run.step_agent] = "idle"  # it replies and leaves the file alone
                     run = self.engine.advance(run)
-                    self.assertEqual((run.status, run.offered, report.exists()), (status, False, False))
-                self.assertIn("finished without writing independent-review.md", run.reason)
+                    self.assertEqual((run.stands, run.offered, report.exists()), (status, False, False))
+                self.assertIn("finished without writing second-ai-review.md", run.reason)
 
     def test_a_reviewer_sent_back_to_its_report_writes_it_again(self):
         self.draft()
         self.tick()
         (run,) = self.reviews()
         run = self.report(run, CLEAN.replace("VERDICT: PASS", ""))
-        report = self.engine.store.files(run) / "independent-review.md"
+        report = self.engine.store.files(run) / "second-ai-review.md"
         self.assertFalse(report.exists())
         self.assertIn(f"Write `{report}` again in full", self.tools.prompts[-1][1])
         self.assertTrue(self.report(run, CLEAN).offered)
@@ -319,7 +319,7 @@ class Review(Case):
                 nodes = list(ast.walk(function))
                 routed = {id(n) for call in nodes if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_new_turn" for argument in call.args for n in ast.walk(argument)}
                 for node in nodes:
-                    if isinstance(node, ast.Constant) and node.value == "independent-review.md":
+                    if isinstance(node, ast.Constant) and node.value == "second-ai-review.md":
                         named.add(where)
                     if not isinstance(node, ast.Attribute):
                         continue
@@ -329,14 +329,14 @@ class Review(Case):
                         senders.add(where)
         self.assertEqual(readers, {"engine_reviews._finish_independent", "engine_reviews._finish_check", "engine_reviews.end_if_merged", "tick.start_reviews"})
         self.assertEqual(named, set())  # the path comes from the step, so no code builds its own
-        # A new turn sets the report aside, as `_prompt_agent` does itself. A self-review is the builder's.
+        # A new turn sets the report aside, as `_prompt_agent` does itself. A your-review is the builder's.
         self.assertEqual(senders, {"engine_steps._new_turn", "engine_steps._prompt_agent", "engine_steps._brief_lead"})
 
         opened, real = set(), io.open
 
         def spy(file, *args, **kwargs):
             name, mode = os.path.basename(str(file)), args[0] if args else kwargs.get("mode", "r")
-            if name.startswith("independent-review") and name.endswith(".md") and Path(file).parent != package / "prompts" and "r" in mode:
+            if name.startswith("second-ai-review") and name.endswith(".md") and Path(file).parent != package / "prompts" and "r" in mode:
                 frame = sys._getframe(1)
                 while frame and package not in Path(frame.f_code.co_filename).parents:
                     frame = frame.f_back
@@ -358,7 +358,7 @@ class Review(Case):
         ways = (
             lambda run: self.engine.retry(run, "the gross one"),
             lambda run: self.engine.answer(run, "the gross one"),
-            lambda run: self.engine.answer(run, "the gross one", who="The lead agent", person=False),
+            lambda run: self.engine.answer(run, "the gross one", who="The Operator", person=False),
         )
         for way in ways:
             self.setUp()
@@ -390,7 +390,7 @@ class Review(Case):
         run = self.review(CLEAN)
         before = len(self.tools.prompts)
         run = self.engine.answer(run, "Approved and merged.", who="Workshop, on the person's go,")
-        self.assertEqual((run.status, run.landed), ("done", "reviewed"))
+        self.assertEqual((run.stands, run.landed), ("finished", "reviewed"))
         self.assertEqual(len(self.tools.prompts), before)
         self.assertFalse((self.engine.store.files(run) / MERGES).exists())
 
@@ -430,12 +430,12 @@ class Review(Case):
         self.assertTrue(self.reviews()[0].handed)
 
     def test_a_reply_that_fails_for_another_reason_is_said_once_and_not_tried_again(self):
-        self.assertEqual(self.replies_after(ToolError("gh is down")), (1, 1, ["The reply to the independent review didn't start: gh is down"]))
+        self.assertEqual(self.replies_after(ToolError("gh is down")), (1, 1, ["The reply to the second AI review didn't start: gh is down"]))
         self.assertEqual(self.replies, [])
 
     def test_a_report_with_no_findings_section_is_not_acted_on(self):
         run = self.review("VERDICT: PASS\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertFalse(run.offered)
 
     def test_a_pass_with_a_blocking_finding_is_not_offered(self):
@@ -461,22 +461,22 @@ class Review(Case):
 
     def ended(self, run, **how):
         run = self.engine.store.load("repo", run.key)
-        for name, value in ({"status": "done", "landed": "green"} | how).items():
+        for name, value in ({"state": "finished", "landed": "green"} | how).items():
             setattr(run, name, value)
         self.engine.save(run)
 
     def test_a_review_waits_for_a_clash_fix_and_reads_the_head_it_leaves(self):
         self.draft()
         fix = self.writer()
-        for status in ("running", "waiting", "parked"):
-            self.ended(fix, status=status, landed="")
+        for status in ("working", "wait", "stop"):
+            self.ended(fix, stands=status, landed="")
             self.tick()
             self.assertEqual(self.reviews(), [], status)
         self.tools.heads[0] = "merged"
         self.ended(fix)
         self.tick()
         (review,) = self.reviews()
-        self.assertEqual((review.status, review.read_head), ("running", "merged"))
+        self.assertEqual((review.stands, review.read_head), ("working", "merged"))
 
     def test_a_review_waits_until_a_reply_is_sent(self):
         self.draft()
@@ -501,17 +501,17 @@ class Review(Case):
         self.tick()
         fix = self.writer()
         (review,) = self.reviews()
-        self.assertEqual((fix.status, review.status, review.landed, review.worktree), ("running", "done", "dropped", ""))
+        self.assertEqual((fix.stands, review.stands, review.landed, review.worktree), ("working", "finished", "dropped", ""))
         self.tools.heads[0] = "merged"
         advance_all(self.engine)
         self.tick()
-        self.assertEqual([r.status for r in self.reviews()], ["done"])
+        self.assertEqual([r.stands for r in self.reviews()], ["finished"])
         self.ended(fix)
         self.tick()
         (review,) = self.reviews()
-        self.assertEqual((review.status, review.landed, review.read_head), ("running", "", "merged"))
+        self.assertEqual((review.stands, review.landed, review.read_head), ("working", "", "merged"))
         self.assertEqual(self.report(review, CLEAN).offered, True)
-        self.assertNotIn("parked", [e["type"] for e in self.engine.store.events(review)])
+        self.assertNotIn("stop", [e["type"] for e in self.engine.store.events(review)])
 
     def test_a_review_that_changed_a_file_stops_when_a_writer_starts(self):
         self.draft()
@@ -519,7 +519,7 @@ class Review(Case):
         self.tools.changed = [" M a.py"]
         self.writer()
         (review,) = self.reviews()
-        self.assertEqual((review.status, review.reason), ("parked", "independent-review is read-only but changed files."))
+        self.assertEqual((review.stands, review.reason), ("stop", "second-ai-review is read-only but changed files."))
 
     def test_a_review_that_changes_a_file_still_stops(self):
         self.draft()
@@ -527,7 +527,7 @@ class Review(Case):
         (review,) = self.reviews()
         self.tools.changed = [" M a.py"]
         review = self.report(review, CLEAN)
-        self.assertEqual((review.status, review.reason), ("parked", "independent-review is read-only but changed files."))
+        self.assertEqual((review.stands, review.reason), ("stop", "second-ai-review is read-only but changed files."))
 
     def test_a_rework_of_the_delivery_ends_its_review_within_one_tick(self):
         delivery = self.draft()
@@ -536,22 +536,22 @@ class Review(Case):
         advance_all(self.engine)
         (review,) = self.reviews()
         delivery = self.engine.store.load("repo", "DE-1")
-        self.assertEqual((review.status, review.landed, delivery.status, delivery.reviewed_by), ("done", "dropped", "running", ""))
+        self.assertEqual((review.stands, review.landed, delivery.stands, delivery.reviewed_by), ("finished", "dropped", "working", ""))
 
     def test_a_merge_offer_is_kept_when_a_writer_starts(self):
         self.review(CLEAN)
         self.writer()
         (review,) = self.reviews()
-        self.assertEqual((review.status, review.offered), ("waiting", True))
+        self.assertEqual((review.stands, review.offered), ("wait", True))
 
 
 class Real(Case):
-    """The reviewer's source as launch builds it, with the ticket and the PR told apart."""
+    """The reviewer's source as launch builds it, with the work item and the PR told apart."""
 
     def setUp(self):
         super().setUp()
         self.cfg = {"repos": {"repo": {"path": str(self.root)}}, "max_active": 5}
-        self.source.get = lambda key: Ticket(key, "Title", "THE TICKET" if key == "DE-1" else "THE PR BODY")
+        self.source.get = lambda key: WorkItem(key, "Title", "THE WORK ITEM" if key == "DE-1" else "THE PR BODY")
         for patch in (mock.patch("workshop.launch.state_root", return_value=self.engine.store.root), mock.patch("workshop.launch.make_source", return_value=self.source), mock.patch("workshop.launch.repo_of", return_value=("repo", "9")), mock.patch("workshop.launch.PullRequestSource.details", return_value={"baseRefName": "main"}), mock.patch("workshop.launch.PullRequestSource.guard", return_value="")):
             patch.start()
             self.addCleanup(patch.stop)
@@ -563,13 +563,13 @@ class Real(Case):
         self.engine.save(delivery)
         return delivery, launch.begin_independent(self.engine, self.cfg, delivery)
 
-    def test_the_brief_holds_the_ticket_and_not_the_pr_body(self):
+    def test_the_brief_holds_the_work_item_and_not_the_pr_body(self):
         _, run = self.started()
-        brief = (self.engine.store.files(run) / "brief.md").read_text(encoding="utf-8")
-        self.assertIn("THE TICKET", brief)
+        brief = (self.engine.store.files(run) / "work-item.md").read_text(encoding="utf-8")
+        self.assertIn("THE WORK ITEM", brief)
         self.assertNotIn("THE PR BODY", brief)
 
-    def test_a_review_whose_delivery_restarted_reads_no_ticket_and_does_not_crash(self):
+    def test_a_review_whose_delivery_restarted_reads_no_work_item_and_does_not_crash(self):
         delivery, run = self.started()
         delivery.reviewed_by = ""
         self.engine.save(delivery)
@@ -579,21 +579,21 @@ class Real(Case):
 
     def test_a_stopped_review_whose_delivery_restarted_is_closed_by_the_tick(self):
         delivery, run = self.started()
-        run.status = "waiting"
+        run.stands = "wait"
         self.engine.save(run)
         delivery.reviewed_by = ""
         self.engine.save(delivery)
-        check_tickets(self.engine)
-        self.assertEqual((self.engine.store.load("repo", run.key).status, self.engine.store.load("repo", run.key).landed), ("done", "dropped"))
+        check_work_items(self.engine)
+        self.assertEqual((self.engine.store.load("repo", run.key).stands, self.engine.store.load("repo", run.key).landed), ("finished", "dropped"))
 
-    def test_a_reviewer_lets_go_of_its_pane_when_its_step_ends_even_if_the_report_parks(self):
+    def test_a_reviewer_lets_go_of_its_pane_when_its_step_ends_even_if_the_report_stops(self):
         _, run = self.started()
         run.step_pane, run.step_agent = "pane-1", "agent-1"
         self.engine.save(run)
         self.tools.statuses["agent-1"] = "idle"
-        (self.engine.store.files(run) / "independent-review.md").write_text("VERDICT: PASS\n", encoding="utf-8")
+        (self.engine.store.files(run) / "second-ai-review.md").write_text("VERDICT: PASS\n", encoding="utf-8")
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.step_pane), ("parked", ""))
+        self.assertEqual((run.stands, run.step_pane), ("stop", ""))
 
 
 MIXED = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\n### F2 note: a name could be clearer\n\nOn `names.py:3`.\n\nVERDICT: CHANGES_NEEDED\n"
@@ -601,7 +601,7 @@ LATER = "## Findings\n\n### F1 blocking: the date is off\n\nIn `dates.py:7`, the
 
 
 class Findings(Case):
-    """From the tick to the brief of the reply run, with only GitHub and the ticket made up."""
+    """From the tick to the brief of the reply run, with only GitHub and the work item made up."""
 
     def setUp(self):
         super().setUp()
@@ -618,9 +618,9 @@ class Findings(Case):
         self.engine.save(self.delivery)
 
     def reviewed(self, text):
-        """An independent review that ended on this report, and the tick after it."""
+        """A second AI review that ended on this report, and the tick after it."""
         review = launch.begin_independent(self.engine, self.cfg, self.delivery)
-        (self.engine.store.files(review) / "independent-review.md").write_text(text, encoding="utf-8")
+        (self.engine.store.files(review) / "second-ai-review.md").write_text(text, encoding="utf-8")
         self.tools.statuses[review.step_agent] = "idle"
         self.assertEqual(self.engine.advance(review).landed, "reviewed")
         start_reviews(self.engine, self.cfg)
@@ -635,11 +635,11 @@ class Findings(Case):
         return run
 
     def brief(self):
-        return (self.engine.store.files(self.reply()) / "brief.md").read_text(encoding="utf-8")
+        return (self.engine.store.files(self.reply()) / "work-item.md").read_text(encoding="utf-8")
 
     def assert_has_each_finding(self):
         brief = self.brief()
-        for words in ("THE PR BODY", "(independent review: a claim to check)", "### F1 blocking: the total is wrong", "`total.py:12`", "### F2 note: a name could be clearer", "`names.py:3`"):
+        for words in ("THE PR BODY", "(second AI review: a claim to check)", "### F1 blocking: the total is wrong", "`total.py:12`", "### F2 note: a name could be clearer", "`names.py:3`"):
             self.assertEqual(brief.count(words), 1, words)
 
     def test_the_brief_has_each_finding_of_the_review_with_its_id_and_kind(self):
@@ -649,15 +649,15 @@ class Findings(Case):
 
     def test_a_stopped_run_sent_back_to_its_reply_step_keeps_them(self):
         self.reviewed(MIXED)
-        run = self.reply(status="parked", reason="Stopped.", step=2, phase="")
-        (self.engine.store.files(run) / "brief.md").unlink()
+        run = self.reply(stands="stop", reason="Stopped.", step=2, phase="")
+        (self.engine.store.files(run) / "work-item.md").unlink()
         self.engine.retry(run, to="reply")
         self.assert_has_each_finding()
 
     def test_a_restart_of_workshop_before_the_brief_is_written_keeps_them(self):
         self.reviewed(MIXED)
         run = self.reply(worktree="", phase="")
-        (self.engine.store.files(run) / "brief.md").unlink()
+        (self.engine.store.files(run) / "work-item.md").unlink()
         self.engine = self.fresh_engine()
         self.engine.source_for = launch.source_for(self.cfg)
         self.engine.advance(self.reply())
@@ -665,27 +665,27 @@ class Findings(Case):
 
     def test_a_dropped_run_started_again_keeps_them(self):
         self.reviewed(MIXED)
-        self.engine.drop(self.reply(status="parked", reason="Stopped."))
+        self.engine.drop(self.reply(stands="stop", reason="Stopped."))
         launch.begin_reply(self.engine, self.cfg, URL)
         self.assert_has_each_finding()
 
     def test_a_run_that_ended_with_nothing_sent_and_started_again_keeps_them(self):
         self.reviewed(MIXED)
-        self.reply(status="done")
+        self.reply(stands="finished")
         launch.begin_reply(self.engine, self.cfg, URL)
         self.assert_has_each_finding()
 
     def test_a_run_started_after_the_last_was_sent_has_none_of_them(self):
         self.reviewed(MIXED)
-        self.reply(status="done", replied=True)
+        self.reply(stands="finished", replied=True)
         launch.begin_reply(self.engine, self.cfg, URL)
         self.assertIn("THE PR BODY", self.brief())
-        self.assertNotIn("independent review", self.brief())
+        self.assertNotIn("second AI review", self.brief())
         self.assertNotIn("total.py", self.brief())
 
     def test_a_second_review_brings_its_own_and_none_from_the_first(self):
         self.reviewed(MIXED)
-        self.reply(status="done", replied=True)
+        self.reply(stands="finished", replied=True)
         self.reviewed(LATER)
         self.assertIn("`dates.py:7`", self.brief())
         for old in ("total.py", "names.py"):
@@ -750,36 +750,36 @@ class Offer(unittest.TestCase):
 
 class Settings(unittest.TestCase):
     def test_a_cell_takes_a_true_or_false_and_the_error_names_the_cell(self):
-        profiles.check("S-low", {"independent_review": False})
-        with self.assertRaisesRegex(PipelineError, "profiles.M-low: independent_review is true or false"):
-            profiles.check("M-low", {"independent_review": "yes"})
+        profiles.check("S-low", {"second_ai_review": False})
+        with self.assertRaisesRegex(PipelineError, "profiles.M-low: second_ai_review is true or false"):
+            profiles.check("M-low", {"second_ai_review": "yes"})
 
     def test_it_is_on_for_every_cell_but_the_smallest_and_safest(self):
         shipped = profiles.shipped()
-        self.assertEqual(sorted(cell for cell, found in shipped.items() if not found.get("independent_review")), ["S-low"])
+        self.assertEqual(sorted(cell for cell, found in shipped.items() if not found.get("second_ai_review")), ["S-low"])
 
     def test_a_cell_a_repo_replaces_takes_it_too(self):
-        repo = {"profiles": {"M-low": {"independent_review": True}}}
-        self.assertTrue(profiles.cell_of(repo, "M", "low")[1]["independent_review"])
+        repo = {"profiles": {"M-low": {"second_ai_review": True}}}
+        self.assertTrue(profiles.cell_of(repo, "M", "low")[1]["second_ai_review"])
 
     def test_the_review_pipeline_builds_and_its_prompt_is_found(self):
         from workshop.pipeline import load
 
-        self.assertEqual([s["id"] for s in load("independent-review")["steps"]], ["independent-review"])
-        self.assertIn("{run}/brief.md", prompt_text("independent-review.md"))
+        self.assertEqual([s["id"] for s in load("second-ai-review")["steps"]], ["second-ai-review"])
+        self.assertIn("{run}/work-item.md", prompt_text("second-ai-review.md"))
 
 
 class Sources(unittest.TestCase):
-    def test_the_reviewer_reads_the_delivery_ticket(self):
-        ticket = Ticket("DE-1", "Title", "Body")
-        self.assertIs(IndependentSource(Path("."), lambda: ticket).get("rev-9"), ticket)
+    def test_the_reviewer_reads_the_delivery_work_item(self):
+        work_item = WorkItem("DE-1", "Title", "Body")
+        self.assertIs(IndependentSource(Path("."), lambda: work_item).get("rev-9"), work_item)
 
     def test_a_reply_brief_marks_the_finding_as_a_claim_to_check(self):
         source = ReplySource(Path("."), found="### F1 blocking: x")
         with mock.patch.object(ReplySource, "details", return_value={"title": "T", "body": "B", "url": URL}), mock.patch.object(ReplySource, "conversation", return_value={"reviews": {"nodes": []}, "comments": {"nodes": []}, "reviewThreads": {"nodes": []}}):
-            ticket = source.get("reply-9")
-        self.assertIn("(independent review: a claim to check)", ticket.body)
-        self.assertIn("### F1 blocking: x", ticket.body)
+            work_item = source.get("reply-9")
+        self.assertIn("(second AI review: a claim to check)", work_item.body)
+        self.assertIn("### F1 blocking: x", work_item.body)
 
     def test_a_finding_is_never_taken_for_what_people_said(self):
         comment = {"author": {"login": "sam", "__typename": "User"}, "body": "where is the check?"}
@@ -787,7 +787,7 @@ class Sources(unittest.TestCase):
         with mock.patch.object(ReplySource, "details", return_value={"title": "T", "body": "B", "url": URL}), mock.patch.object(ReplySource, "trusted", return_value=True), mock.patch.object(ReplySource, "conversation", return_value={"reviews": {"nodes": []}, "comments": {"nodes": [comment]}, "reviewThreads": {"nodes": []}}):
             body = source.get("reply-9").body
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "brief.md").write_text(f"# reply-9: T\n\n{body}\n", encoding="utf-8")
+            (Path(folder) / "work-item.md").write_text(f"# reply-9: T\n\n{body}\n", encoding="utf-8")
             (heard,) = learn._rounds(Path(folder), mock.Mock(replying=True, reviewing=False), [])
         self.assertIn("where is the check?", heard.text)
         self.assertNotIn("F1", heard.text)

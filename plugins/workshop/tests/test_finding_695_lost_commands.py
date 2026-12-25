@@ -23,8 +23,8 @@ class LostCommands(Case):
                 self.tools.files_at[BASE] = PUSH
                 run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
                 self.tools.ran = {"a": command}
-                run = self.finish_agent(run, run.step_agent or run.agent, "implement")
-                self.assertEqual(run.status, "parked")
+                run = self.finish_agent(run, run.step_agent or run.agent, "build")
+                self.assertEqual(run.stands, "stop")
 
 
 if __name__ == "__main__":

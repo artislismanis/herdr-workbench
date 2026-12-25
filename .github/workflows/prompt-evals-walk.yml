@@ -7,7 +7,7 @@ on:
     types: [ready_for_review, labeled]
     paths:
       - "plugins/workshop/workshop/prompts/tasks.md"
-      - "plugins/workshop/workshop/prompts/implement.md"
+      - "plugins/workshop/workshop/prompts/build.md"
       - "plugins/workshop/workshop/prompts/ai-review.md"
       - "plugins/workshop/workshop/prompts/fix-ci.md"
       - "plugins/workshop/workshop/prompts/contract.md"
@@ -16,7 +16,7 @@ on:
       - "plugins/workshop/workshop/where.py"
       - "plugins/workshop/standards.md"
       - "plugins/workshop/evals/walk/**"
-      - "plugins/workshop/evals/implement/fixture/**"
+      - "plugins/workshop/evals/build/fixture/**"
       - "plugins/workshop/evals/ai-review/fixture/**"
       - "plugins/workshop/evals/run.sh"
       - "plugins/workshop/evals/score.py"
@@ -35,9 +35,9 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: "Model to run it with. Blank for implement's."
+        description: "Model to run it with. Blank for build's."
       effort:
-        description: "Effort level. Blank for implement's."
+        description: "Effort level. Blank for build's."
       runs:
         description: "Runs a case. 3 for a measurement."
         default: "1"

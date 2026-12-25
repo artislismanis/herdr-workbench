@@ -11,9 +11,9 @@ class MergeCardPick(unittest.TestCase):
     opened = stops.Card.opened
 
     def test_a_merge_card_says_which_option_it_recommends(self):
-        found = self.stopped(status="waiting", offered=True)
+        found = self.stopped(stands="wait", offered=True)
         brief = asked_again(found, {"https://github.com/o/r/pull/9": "abcdef123"}, {}, [], [])
-        self.stopped(status="waiting", reason=brief, offered=True)
+        self.stopped(stands="wait", reason=brief, offered=True)
         (self.store.files(found) / "merges.md").write_text("https://github.com/o/r/pull/9\n", encoding="utf-8")
         self.opened()
         said = next(line for line in self.board.asking.context if line.startswith("Recommendation:"))

@@ -20,16 +20,16 @@ def wait_of(run: Run, stops: dict[tuple[str, str, bool], tuple[int, str]]) -> tu
     """What marks this wait on you, and when it began. None where the run waits on no one, or its start was never logged."""
     if heading(run) != "Needs you":
         return None
-    if run.status == "running":
+    if run.stands == "working":
         return ([run.current["id"], run.turn_at], run.turn_at) if run.current and run.turn_at else None
-    found = stops.get((run.repo, run.key, run.status == "done"))
+    found = stops.get((run.repo, run.key, run.stands == "finished"))
     return (list(found), max(stamp(found[1]), run.turn_at)) if found else None
 
 
 def asked(run: Run) -> str:
-    if run.status == "running":
+    if run.stands == "working":
         return f"Your turn on {run.current['id']}: g on the board goes there."
-    if run.status == "done":
+    if run.stands == "finished":
         return f"{run.pr} g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it."
     return run.said_outside or " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one) or run.reason
 
@@ -38,7 +38,7 @@ def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, 
     """One notification for each wait on you that has lasted half an hour, at any hour. Gives the rows that had theirs, as `remind` keys them, each with the day that counts as reminded."""
     stops: dict[tuple[str, str, bool], tuple[int, str]] = {}
     for e in store.history():
-        if e["type"] in ("parked", "waiting", "finished"):
+        if e.get("held_as", e["type"]) in ("stop", "wait", "finished"):
             key = e["repo"], e["key"], e["type"] == "finished"
             stops[key] = (stops.get(key, (0, ""))[0] + 1, e["at"])
     seen = store.read(NOTICED)

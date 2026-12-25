@@ -68,10 +68,10 @@ class Holds(Case):
         return overlap_held(self.engine, cfg, "repo", "DE-1", None, left), left
 
     def planned(self, files):
-        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "implement"]}, "gated"), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "build"]}, "gated"), self.source)
         return self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {files}\nVERDICT: READY\n")
 
-    def test_a_queued_ticket_starts_where_all_it_shares_is_listed(self):
+    def test_a_queued_work_item_starts_where_all_it_shares_is_listed(self):
         self.other("a/store.py#Run", "docs/x.md", "config.example.toml")
         for entry, file in (("store.py#Run", "a/store.py#Run"), ("config.example.toml", "config.example.toml"), ("docs/**", "docs/x.md")):
             self.never = [entry]
@@ -93,14 +93,14 @@ class Holds(Case):
         self.other("src/a.py")
         self.never = ["a.py"]
         run = self.planned("src/a.py")
-        self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
+        self.assertEqual((run.current["id"], run.waits_on), ("build", ""))
         self.assertEqual(self.engine.facts(run)["left_out"], [{"run": "DE-0", "path": "src/a.py", "why": "listed"}])
         self.assertIn("Held nothing: `src/a.py`, shared with DE-0, as it is on `never_holds`.", self.engine.explain(run))
 
     def test_a_new_field_that_held_nothing_is_named_with_its_reason(self):
         self.other("store.py#Run.added+")
         run = self.planned("store.py#Run")
-        self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
+        self.assertEqual((run.current["id"], run.waits_on), ("build", ""))
         self.assertEqual(self.engine.facts(run)["left_out"], [{"run": "DE-0", "path": "store.py#Run.added", "why": "new"}])
         self.assertIn("Held nothing: `store.py#Run.added`, shared with DE-0, as that run only adds it to a class or dict.", self.engine.explain(run))
 
@@ -121,19 +121,19 @@ class Holds(Case):
         run = self.planned("src/a.py src/b.py")
         self.assertEqual(run.waits_on, "DE-0")
         run = self.engine.accept(run)
-        self.assertEqual((run.files_passed, run.current["id"], run.waits_on), (["DE-0"], "implement", ""))
+        self.assertEqual((run.files_passed, run.current["id"], run.waits_on), (["DE-0"], "build", ""))
 
     def test_a_run_stopped_for_an_hour_holds_nobody(self):
-        for status in ("parked", "waiting"):
-            with self.subTest(status=status):
-                self.other("src/a.py", status=status, stopped_at=self.now)
+        for status in ("stop", "wait"):
+            with self.subTest(stands=status):
+                self.other("src/a.py", stands=status, stopped_at=self.now)
                 self.now += STOPPED_HOLDS - 1
                 self.assertIn("Waits for DE-0", self.queued("src/a.py")[0])
                 self.now += 1
                 self.assertEqual(self.queued("src/a.py"), ("", [{"run": "DE-0", "path": "src/a.py", "why": "stopped"}]))
 
     def test_a_run_that_runs_again_or_has_its_answer_queued_holds(self):
-        for fields in ({"status": "running"}, {"status": "waiting", "queued_at": 1.0}):
+        for fields in ({"state": "working"}, {"state": "held", "held_as": "wait", "queued_at": 1.0}):
             with self.subTest(fields):
                 self.other("src/a.py", stopped_at=1.0, **fields)
                 self.now = STOPPED_HOLDS * 2
@@ -147,24 +147,24 @@ class Holds(Case):
         self.engine.store.save(other)
         self.now += STOPPED_HOLDS
         run = self.engine.advance(run)
-        self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
+        self.assertEqual((run.current["id"], run.waits_on), ("build", ""))
         self.assertIn("as that run was stopped for you for an hour.", self.engine.explain(run))
         self.assertEqual(self.engine.facts(run)["left_out"][0]["why"], "stopped")
 
     def test_a_gate_stamps_when_it_stopped(self):
-        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "approve", "implement"]}, "gated"), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "approve", "build"]}, "gated"), self.source)
         self.now += HELD_CHECK
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
-        self.assertEqual((run.status, run.stopped_at), ("waiting", self.now))
+        self.assertEqual((run.stands, run.stopped_at), ("wait", self.now))
 
     def test_a_retry_back_to_a_gate_stamps_when_it_stopped(self):
-        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "approve", "implement"]}, "gated"), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "approve", "build"]}, "gated"), self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         self.engine._park(run, "stuck", "broken")
         self.engine.store.save(run)
         self.now += STOPPED_HOLDS
         run = self.engine.retry(run)
-        self.assertEqual((run.status, run.stopped_at), ("waiting", self.now))
+        self.assertEqual((run.stands, run.stopped_at), ("wait", self.now))
 
     def test_a_pass_leaves_a_priority_run_that_holds_nothing(self):
         self.source.labels = lambda key: ["priority"] if key == "DE-9" else []
@@ -174,8 +174,8 @@ class Holds(Case):
         run = self.engine.accept(self.planned("src/a.py src/b.py"))
         self.assertEqual((run.files_passed, run.waived), (["DE-0"], []))
 
-    def test_a_run_parked_with_no_stopped_at_counts_from_blocked_at(self):
-        self.other("src/a.py", status="parked", blocked_at=self.now)
+    def test_a_run_held_with_no_stopped_at_counts_from_blocked_at(self):
+        self.other("src/a.py", stands="stop", blocked_at=self.now)
         self.now += STOPPED_HOLDS
         self.assertEqual(self.queued("src/a.py"), ("", [{"run": "DE-0", "path": "src/a.py", "why": "stopped"}]))
 

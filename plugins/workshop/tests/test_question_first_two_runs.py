@@ -11,8 +11,8 @@ ASK = "Ask: Which way for CI?\nWhy now: It is due.\nOption 1: Take the first way
 
 class TwoRuns(World):
     def test_a_opens_the_card_of_the_question_on_the_right(self):
-        self.add("ci-7", status="waiting", reason="ci asks: " + ASK, fixing=True, pr=url(7))
-        self.add("reply-7", status="parked", reason="The reply broke.", replying=True, pr=url(7))
+        self.add("ci-7", stands="wait", reason="ci asks: " + ASK, fixing=True, pr=url(7))
+        self.add("reply-7", stands="stop", reason="The reply broke.", replying=True, pr=url(7))
         self.pr(7, mine=True, state="open")
         board = self.board()
         board.picked = ("#pr", url(7))

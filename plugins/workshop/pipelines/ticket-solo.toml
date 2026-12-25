@@ -1,7 +1,7 @@
-# A trial for small tickets: ticket, with one Opus agent that plans and then builds, so nothing is lost between them.
+# A trial for small work items: work item, with one Opus agent that plans and then builds, so nothing is lost between them.
 # The plan is still its own step, which the Bug flag is read from, and fixes go back to the same agent.
-ticket_stage = "Plan and Design"
-steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+work_item_stage = "Plan and Design"
+steps = ["tasks", "build", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
 
 # Steps that share an agent need the same model, effort, tools and read_only.
 [step.tasks]
@@ -10,7 +10,7 @@ model = "opus"
 effort = "medium"
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
 
-[step.implement]
+[step.build]
 fresh = false
 model = "opus"
 effort = "medium"

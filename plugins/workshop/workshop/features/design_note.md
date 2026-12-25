@@ -5,7 +5,7 @@ A step can send the same work back again and again. Each round starts a new agen
 The note is `design-note.md` in the run folder. Its `KIND:` line says if the faults are of `one` kind or `several`. Its `RULE:` line gives the single rule that ends them, which the builder then builds. For `several`, it says why no one rule does.
 
 - Each step that sends work back has its own count.
-- A retry keeps the count. A new claim, `--restart` or a rework after self-review resets it.
+- A retry keeps the count. A new claim, `--restart` or a rework after your-review resets it.
 - One `blocking` finding on its own can skip the note. `ai-review` or `security` marks it `Small fix: yes`.
 - An agent that leaves no note is asked for it once. The run then goes on.
 - After two failed fixes, workshop can ask first for [proof of what is wrong](../../../../docs/reference/workflow.md). The note follows that.

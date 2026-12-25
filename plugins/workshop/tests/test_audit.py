@@ -210,7 +210,7 @@ class Decisions(Case):
 
     def test_each_verdict_is_logged_once_and_the_events_keep_their_form(self):
         self.to_verify()
-        self.assertEqual([(e["type"], e["step"], e["verdict"]) for e in self.entries()], [("step", "tasks", "READY"), ("step", "implement", ""), ("step", "qa", "SKIPPED")])
+        self.assertEqual([(e["type"], e["step"], e["verdict"]) for e in self.entries()], [("step", "tasks", "READY"), ("step", "build", ""), ("step", "qa", "SKIPPED")])
         self.assertFalse(any({"hash", "prev", "n"} & set(e) for e in self.engine.store.history()))
         self.assertEqual(audit.check(self.engine.store.root), (3, []))
 
@@ -226,7 +226,7 @@ class Decisions(Case):
             for act, kind in ((lambda run: self.engine.approve(run), "approved"), (lambda run: self.engine.reject(run, "no"), "rejected"), (lambda run: self.engine.reject(run, "no", to="tasks"), "rejected")):
                 self.setUp()
                 run = self.at_gate()
-                self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
+                self.assertEqual((run.stands, run.current["id"]), ("wait", "approve"))
                 self.engine.person, self.engine.via = person, via
                 act(run)
                 self.assertEqual(self.said(), [(kind, "approve", by)])
@@ -235,8 +235,8 @@ class Decisions(Case):
         for comment, by in ((False, "session"), (True, "comment")):
             self.setUp()
             run = self.park_gone(self.start())
-            self.engine._act(run, "pass", "") if comment else self.engine.accept(run)
-            self.assertEqual(self.said(), [("passed", "tasks", by)])
+            self.engine._act(run, "override", "") if comment else self.engine.accept(run)
+            self.assertEqual(self.said(), [("overridden", "tasks", by)])
             self.assertFalse(self.engine.comment)
 
     def test_a_yes_to_a_proposal_of_a_sweep_is_logged(self):
@@ -255,7 +255,7 @@ class Decisions(Case):
             with self.assertRaisesRegex(ToolError, "audit.jsonl can't be written"):
                 act(self.engine.store.load("repo", "DE-1"))
             kept = Store(self.engine.store.root).load("repo", "DE-1")
-            self.assertEqual((kept.status, kept.current["id"]), ("waiting", "approve"))
+            self.assertEqual((kept.stands, kept.current["id"]), ("wait", "approve"))
         self.assertEqual((self.engine.store.history(), self.source.reports), (events, posts))
 
     def test_a_go_on_a_merge_is_logged_before_it_merges(self):

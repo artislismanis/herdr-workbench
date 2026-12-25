@@ -145,7 +145,7 @@ class Etags(unittest.TestCase):
             without_me.start_check(engine, cfg, "one", "2")
         self.assertEqual(without_me.pr_cell(engine, cfg, "one", "u"), ("2", "S-high"))  # what a merge goes by
 
-    def test_the_tick_starts_no_ticket_that_only_a_saved_answer_calls_ready(self):
+    def test_the_tick_starts_no_work_item_that_only_a_saved_answer_calls_ready(self):
         self.answer(READY, [])
         self.answer("user", {"login": "me"})
         self.assertEqual(self.source.ready(), [])
@@ -160,13 +160,13 @@ class Etags(unittest.TestCase):
             issue["labels"] = {"nodes": [{"name": name} for name in (*queue, "size-s", "risk-low")]}
             self.answer("graphql", {"data": {"repository": {"issue": issue}}})
             for table, key in ((cfg, "2"), (several, "gh:2")):
-                with self.subTest(state=state, queue=queue, key=key), mock.patch.multiple(tick, begin=mock.DEFAULT, save_skipped=mock.DEFAULT, no_room=lambda *_: False, open_prs_held=lambda *_: "", ticket_pipeline=mock.DEFAULT, floor_of=lambda *_: "", overlap_held=lambda *_: "") as patched, mock.patch("builtins.print"):
+                with self.subTest(state=state, queue=queue, key=key), mock.patch.multiple(tick, begin=mock.DEFAULT, save_skipped=mock.DEFAULT, no_room=lambda *_: False, open_prs_held=lambda *_: "", work_item_pipeline=mock.DEFAULT, floor_of=lambda *_: "", overlap_held=lambda *_: "") as patched, mock.patch("builtins.print"):
                     tick.start_ready(engine, table)
                     self.assertEqual([call.args[2:] for call in patched["begin"].call_args_list], [("one", key)] if starts else [])
                     patched["save_skipped"].assert_called_once_with({} if starts else {f"one/{key}": "GitHub says it isn't open with the `ai` label."})
 
-    def test_whatever_acts_on_a_ticket_from_a_saved_list_asks_about_it_in_full(self):
-        """A new name here needs a look first: it only shows the list, or it acts on no ticket that GitHub's full answer doesn't back."""
+    def test_whatever_acts_on_a_work_item_from_a_saved_list_asks_about_it_in_full(self):
+        """A new name here needs a look first: it only shows the list, or it acts on no work item that GitHub's full answer doesn't back."""
         lists, callers = ("ready", "backlog", "_backlog", "in_turn"), {}
         package = Path(etags.__file__).parent
         for path in package.rglob("*.py"):
@@ -179,9 +179,9 @@ class Etags(unittest.TestCase):
         self.assertEqual(picks, {"tick.py:start_ready", "features/rate.py:_next"})
         for name in picks:
             self.assertIn("left_queue", callers[name], name)
-        self.assertEqual(set(callers) - picks, {"tick.py:in_turn", "backlog.py:poll", "followups.py:open_tickets", "doctor.py:source_check", "__main__.py:show_list", "sources.py:backlog", "sources.py:ready", "sources.py:_ready_now", "sources.py:_backlog", "sources.py:_all"})
+        self.assertEqual(set(callers) - picks, {"tick.py:in_turn", "backlog.py:poll", "followups.py:open_work_items", "doctor.py:source_check", "__main__.py:show_list", "sources.py:backlog", "sources.py:ready", "sources.py:_ready_now", "sources.py:_backlog", "sources.py:_all"})
 
-    def test_a_sweep_leaves_a_queued_ticket_alone_whatever_a_saved_answer_says(self):
+    def test_a_sweep_leaves_a_queued_work_item_alone_whatever_a_saved_answer_says(self):
         self.answer(f"{OPEN}1", [issue(2)])
         one = {"path": str(self.source.repo), "source": "github"}
         several = {"path": str(self.source.repo), "sources": [{"provider": "github"}]}
@@ -204,7 +204,7 @@ class Etags(unittest.TestCase):
             self.assertEqual(self.listed(), [str(number)])
         self.assertEqual((self.sent(), self.points()), ([False, True, True, True], 3))
 
-    def test_the_lists_leave_out_prs_and_read_on_to_200_tickets(self):
+    def test_the_lists_leave_out_prs_and_read_on_to_200_work_items(self):
         self.answer(f"{OPEN}1", [issue(n, **({"pull_request": {"url": "x"}} if n % 2 else {})) for n in range(500, 400, -1)])
         self.answer(f"{OPEN}2", [issue(402), issue(400)])  # 402 moved a page on between the reads
         self.assertEqual([i.key for i in self.source.backlog()], [str(n) for n in range(400, 502, 2)])
