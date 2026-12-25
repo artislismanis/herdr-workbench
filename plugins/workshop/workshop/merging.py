@@ -8,7 +8,8 @@ Your go covers the code you saw. A PR turned back into a draft, or with a run at
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -298,10 +299,10 @@ def landing_on(cfg: dict[str, Any]) -> bool:
     return {"land", "merge"} <= acts_of(cfg)
 
 
-def saved_landing(store: Store, cfg: dict[str, Any]) -> Landing:
-    """What the board sorts finished drafts by, from the files alone."""
+def saved_landing(store: Store, cfg: dict[str, Any], read: Callable[[str], dict[str, Any]] | None = None) -> Landing:
+    """What the board sorts finished drafts by, from the files alone. `read` takes the place of a read that counts a broken file as empty."""
     repos = {name for name in cfg.get("repos", {}) if landing_on(cfg) and allowed(cfg, name, "merge")}
-    return Landing(*(read_state(store, file) for file in (MERGING, DROPPED, CANCELLED, LANDING, LANDED, VERDICTS)), repos)
+    return Landing(*((read or partial(read_state, store))(file) for file in (MERGING, DROPPED, CANCELLED, LANDING, LANDED, VERDICTS)), repos)
 
 
 def delivered(runs: list[Run], name: str, url: str) -> Run | None:

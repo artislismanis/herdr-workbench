@@ -41,6 +41,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
 | [Rework that starts with no yes](workshop/features/own_rework.md) | Stops that need your yes · The rounds · Your pick on the card |
+| [A pick at a gate](workshop/features/gate_pick.md) | The line on the card · The build starts, or the plan goes back · Your pick goes to the next agents · A ticket that is being planned · Gates that take no pick as a yes |
 | [A page the Lead publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
 | [Diff rules](workshop/features/diff_rules.md) | Add a rule · Gate and refuse · What counts |
 | [The decision log](workshop/features/audit.md) | What gets an entry · Who gave the answer · `workshop audit verify` |

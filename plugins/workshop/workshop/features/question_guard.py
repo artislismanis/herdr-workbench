@@ -15,7 +15,7 @@ from typing import Any
 from .. import acting
 from .. import without_me as rules
 from ..engine import STOPS, Engine
-from ..card import spell
+from ..card import bare, joined, spell
 from ..engine_base import at_gate, holding, sharing
 from ..launch import never_holds
 from ..pipeline import ID
@@ -57,25 +57,36 @@ def noted(call: object) -> str:
 # What workshop says of a ticket or a gate
 
 
+def unread(failed: Exception) -> str:
+    return f"not known, as it can't be read: {flat(failed).rstrip('.') or type(failed).__name__}"
+
+
+def titled(cfg: dict[str, Any], name: str, key: str) -> str:
+    return f"{name}/{key}: {flat(rules.prepare_source(cfg, name).get(key).title)}"
+
+
+def rated(engine: Engine, cfg: dict[str, Any], name: str, key: str, none: str = "not rated") -> str:
+    size, risk = rules.rating(engine, cfg, name, {key: rules.prepare_source(cfg, name).ticket.labels(key)})
+    return f"Size: {size or none}. Risk: {risk or none}."
+
+
 def ticket_facts(engine: Engine, cfg: dict[str, Any], ref: str) -> dict[str, str]:
     """The title and the rating, which a click is tied to."""
     name, _, key = ref.partition("/")
     if name not in cfg["repos"]:
         raise ToolError(f"No repo is called {name}. Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
-    source = rules.prepare_source(cfg, name)
-    size, risk = rules.rating(engine, cfg, name, {key: source.ticket.labels(key)})
-    return {"title": f"{ref}: {flat(source.get(key).title)}", "rated": f"Size: {size or 'not rated'}. Risk: {risk or 'not rated'}."}
+    return {"title": titled(cfg, name, key), "rated": rated(engine, cfg, name, key)}
 
 
 def waits_on(cfg: dict[str, Any], name: str, key: str) -> str:
-    source = rules.prepare_source(cfg, name).ticket
-    if isinstance(owner(source, key)[0], (CommandSource, MarkdownSource)):
-        return "not known, as its source holds no blockers"
     try:
+        source = rules.prepare_source(cfg, name).ticket
+        if isinstance(owner(source, key)[0], (CommandSource, MarkdownSource)):
+            return "not known, as its source holds no blockers"
         why = source.guard(key)
-    except STOPS as failed:
-        return f"not known, as it can't be read: {flat(failed)}"
-    found = re.fullmatch(r"blocked by (.+)\.", why)
+        found = re.fullmatch(r"blocked by (.+)\.", why)
+    except Exception as failed:  # one fact that can't be read hides no other: gate_pick.md
+        return unread(failed)
     return found[1] if found else f"not known: {flat(why).rstrip('.')}" if why else "nothing"
 
 
@@ -116,14 +127,15 @@ def gate_cards(one: asks.Found) -> list[asks.Found]:
 
 
 def labelled(one: asks.Found) -> list[tuple[str, str, str]]:
-    """Each option as its whole text, a short label and its gain and cost. An agent writes the gain after the first full stop, and workshop writes its own after a colon."""
+    """Each option as its whole text, a short label and its gain and cost. An agent writes the gain after the first full stop, and workshop writes its own after a colon. What a pick at a gate does comes after the gain. A short label that another option can be read as gives way to the whole text."""
     found = []
     for _, text, _, words in one.options:
         whole = flat(text.replace(" (recommended)", ""))
-        label, gain = (whole.split(". " if text == words else ": ", 1) + [""])[:2]
-        found.append((whole, label.rstrip("."), gain))
-    labels = [label for _, label, _ in found]
-    return [row if labels.count(row[1]) == 1 else (row[0], row[0], "") for row in found]
+        does = flat(text.removeprefix(words)) if text != words and bare(text) == words else ""
+        label, gain = (whole.removesuffix(does).strip().split(". " if does or text == words else ": ", 1) + [""])[:2]
+        found.append((whole, label.rstrip("."), f"{gain} {does}".strip()))
+    names = [{asks.plain(unmarked(name)) for name in row[:2]} for row in found]  # as `picked` matches a click
+    return [row if sum(asks.plain(unmarked(row[1])) in both for both in names) == 1 else (row[0], row[0], "") for row in found]
 
 
 # Before the box opens
@@ -284,8 +296,7 @@ def gate_click(engine: Engine, ref: str, boxes: list[dict[str, Any]], given: lis
     if len(chosen) == 1:
         [(shown, command, words)] = chosen
     else:
-        notes = [f"{card.cards[0].asked} {words}" for card, (_, _, words) in zip(cards, chosen) if words]  # as the board joins a series
-        command, words = (cards[0].cards[0].command, "\n".join(notes)) if notes else (chosen[0][1], "")
+        command, words = joined(cards[0].cards[0].command, [(card.cards[0].asked, command, words) for card, (_, command, words) in zip(cards, chosen)])
         shown = "; ".join(label for label, _, _ in chosen)
     return {"command": command, "words": hide(words.strip()), "said": hide(shown)}
 

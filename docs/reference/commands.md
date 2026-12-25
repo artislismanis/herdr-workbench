@@ -106,7 +106,7 @@ Of `approve`, `send-to`, `answer`, `retry` and `pass`, workshop refuses any the 
 - A step over its budget and a run that is `parked` are failures.
 - Every other command keeps its own rules, such as `drop`, `talk`, `hold` and `rethink`.
 
-`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`.
+`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`. At the gate of a plan, you can add the words of [the option the plan is built on](../../plugins/workshop/workshop/features/gate_pick.md#your-pick-goes-to-the-next-agents). Any other words approve nothing.
 
 `workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your self-review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 
@@ -180,7 +180,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 | Command | Top-level keys | Each entry |
 |---|---|---|
 | `needs-you` | `decisions`, `runs`, `dropped_merges`, `red_bases` | `decisions`: `number`, `kind` (`stop`, `gate`, `talk`, `draft`, `merge`, `lead`, `red`, `review`, `fix`, `respond` or `ready`), `ref`, `ask`, `why_now`, `options` (each a `number` and `text`), `recommendation` (`option` and `why`), `holds_up`, `holds` (the tickets [it holds up](../../plugins/workshop/workshop/features/asks.md)), `since`, `choice` and `your_key`. `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
-| `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `own_rework` (why a [rework started with no yes](../../plugins/workshop/workshop/features/own_rework.md), or empty), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
+| `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `own_rework` (why a [rework started with no yes](../../plugins/workshop/workshop/features/own_rework.md), or empty), `second_check_waits` (why the [second check](../../plugins/workshop/workshop/features/second_check.md#the-second-check) waits while the run fixes a conflict, or empty), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
 
 `choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price.

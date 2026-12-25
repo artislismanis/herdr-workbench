@@ -13,6 +13,7 @@ The card says which of these stopped the build:
 | Stop | What workshop reads |
 |---|---|
 | No usable card, or it recommends no build | One card. Its `Fixes:` line lists the option it recommends |
+| The plan is built on an option the card does not recommend, or leaves off its `Fixes:` line | The `Built on:` line, where the card has one |
 | The report lacks its plan or its two last lines | `## Rework plan`, `Changes files:` and `Changes a done line:` |
 | The plan changes a done line | `Changes a done line: yes`, as the agent wrote it |
 | The plan changes a protected file | `.mcp.json`, or anything in a `.claude` folder |
@@ -39,6 +40,6 @@ These clear the count on that run, even from the Lead. A retry, an answer or wor
 
 ## Your pick on the card
 
-A pick of the recommended option starts the build. The `Fixes:` line must list that option. A pick of any other option sends the plan back.
+A card with a `Built on:` line goes by [the option it names](gate_pick.md). A pick of that one starts the build, and any other sends the plan back.
 
-Where the line leaves the recommended option out, the agent plans again. That option can mean "build nothing".
+With no such line, a pick of the recommended option starts the build. The `Fixes:` line must list that option. A pick of any other option sends the plan back. Where the line leaves the recommended option out, the agent plans again. That option can mean "build nothing".

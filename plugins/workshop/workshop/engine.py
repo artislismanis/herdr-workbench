@@ -66,6 +66,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.note_rounds = note_rounds  # the send-backs by one step before the builder writes a design note
         self.stall_minutes = stall_minutes  # how long a working agent may go with no new commit before the board marks the run stalled
         self.full: Callable[[], bool] = lambda: False  # whether max_active is reached, set from the config by the command line and the tick
+        self.check_waits: Callable[[Run], str] = lambda run: ""  # what the run's second check waits for, set where `full` is
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick

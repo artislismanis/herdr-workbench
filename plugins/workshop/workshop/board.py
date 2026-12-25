@@ -23,7 +23,7 @@ from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .card import spell
+from .card import joined, spell
 from .engine_base import BASES, CANCELLED, DROPPED, LANDED, LANDING, MERGING, PR_BODY, VERDICTS, usual
 from .merging import saved_landing
 from .pipeline import RISKS
@@ -175,8 +175,8 @@ class Board:
         self.series = False  # several decisions, answered one card at a time
         self.opener: tuple[Ask, tuple[str, int]] | None = None  # a second card, and the pick that opened it, logged once it sends
         self.queue: list[Ask] = []
-        self.given: list[tuple[str, str]] = []
-        self.paused: dict[str, tuple[Ask, list[Ask], list[tuple[str, str]], tuple[str, ...]]] = {}  # the last is the stop it was asked at
+        self.given: list[tuple[str, str, str]] = []  # the ask, command and words of each answer so far
+        self.paused: dict[str, tuple[Ask, list[Ask], list[tuple[str, str, str]], tuple[str, ...]]] = {}  # the last is the stop it was asked at
         self.failed = False  # a failure stays until a key, so it can be read
         self.unread: list[str] = []  # the messages joined in one that stays
         self.printed: dict[str, tuple[str, ...]] = {}  # typed words a run's card shows until it closes
@@ -1117,13 +1117,13 @@ class Board:
                 if self.series:
                     if command.startswith("send-to "):  # one fix takes every answer to the build
                         asking, self.queue = asking._replace(command=command), [one._replace(command=command) for one in self.queue]
-                    self.given.append((asking.asked, words))
+                    self.given.append((asking.asked, command, words))
                     if self.queue:
                         log()
                         self.begin_note(self.queue.pop(0)._replace(wrote=wrote))
                         return
-                    notes = [(asked, note) for asked, note in self.given if note]
-                    command, words = (asking.command, "\n".join(f"{asked} {note}" for asked, note in notes)) if notes else (command, "")
+                    notes = [(asked, note) for asked, _, note in self.given if note]
+                    command, words = joined(asking.command, self.given)
                 flags = asking.flags
                 if command == CHOOSE_BACK:
                     command, words = f"send-to {words}", ""

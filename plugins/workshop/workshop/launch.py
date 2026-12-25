@@ -679,6 +679,13 @@ def load_held(cfg: dict[str, Any]) -> str:
 def set_room(engine: Engine, cfg: dict[str, Any]) -> None:
     engine.full = lambda: len(running(engine)) >= cfg.get("max_active", 2)
 
+    def check_waits(run: Run) -> str:
+        from .features import second_check  # here, as it imports this file
+
+        return second_check.waits_for(engine, cfg, run)
+
+    engine.check_waits = check_waits
+
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)
     return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg) or load_held(cfg))

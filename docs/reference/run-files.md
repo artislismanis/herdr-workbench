@@ -64,7 +64,7 @@ A new field with a default needs no raise. An older workshop ignores the field, 
 
 `scripts/move_state.py` moves saved runs and events to the names in `scripts/rename/`. With no flag it prints each change and writes nothing. `--apply` makes the move.
 
-Don't use `--apply` on real runs while the script has no `--undo`. An older workshop refuses the moved files too, so the code with the new names has to be there first.
+An older workshop refuses the moved files, so the code with the new names has to be there first. `otel.json` says how far into `events.jsonl` the sends to your telemetry store have got. The move changes the size of lines in that log. It corrects `otel.json` to match, so each event goes out once.
 
 Then do this once on each machine:
 
@@ -75,6 +75,30 @@ Then do this once on each machine:
 5. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
 6. Run it with `--apply`. After a cut-off, run it again.
 7. Change your config by that list. Then run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
+
+## Undoing a move
+
+`scripts/move_state.py --undo <backup>` puts the backup of the last move back. `<backup>` is the path that the move printed. With no `--apply` it prints each file and changes nothing.
+
+1. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`. Close the board, the Lead and each agent, idle ones too.
+2. Run the script with `--undo <backup>`. It lists what it would put back, save and remove.
+3. Run it again with `--apply` added. After a cut-off, run the same command again.
+4. Put the old code and the old config back by hand. Do it before workshop starts.
+5. Run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
+
+Never start workshop on half an undo. The code with the new names doesn't notice one.
+
+## What you lose in an undo
+
+The undo takes out what came after the move. It first saves these in `after-move-<time>` in the state folder:
+
+- Each line that `events.jsonl` gained, in `new-events.jsonl`. If someone edited the lines from before, the undo saves the whole log.
+- Each moved file that has changed since.
+- Each file made since at the old path of a moved file.
+- Each run file made since, apart from those in format 1. The old workshop can read those, so they stay.
+- `otel.json`, where it has changed since. The file stays, corrected to match the old log.
+
+Any other report made since stays. A deleted `otel.json` stays gone, as an old copy sends events twice.
 
 ## Names, paths and events in a move
 
@@ -106,9 +130,11 @@ An `unknown` line is your own no or a note that asked for new hidden tests. The 
 
 ## The backup of the move
 
-The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move.
+The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move. `kept` lists the reports that the move left alone.
 
 `moved.json` in the state folder says when the move ended. With that file there, `--apply` changes nothing.
+
+`undo.json` marks an undo that has begun. The script makes no move until that undo has ended. The backup stays after an undo, with `undone.json` in it. A later move then makes its own backup.
 
 ## The outcome of a run
 

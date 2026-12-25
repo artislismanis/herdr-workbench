@@ -5,7 +5,7 @@ import unittest
 
 import test_engine_dropping as dropping
 from workshop import stopcards
-from workshop.features import asks
+from workshop.features import asks, own_rework
 from workshop.pipeline import load
 
 KEY = "reply-9"
@@ -73,6 +73,26 @@ class Picks(dropping.Case):
                 rows = self.rows(self.waits(fixes=fixes))
                 self.assertEqual(rows["Build it"][0], "send-to reply")
                 self.assertEqual(rows["Start the rework"][0], "approve")
+
+    def test_a_card_with_both_lines_goes_by_the_option_the_plan_is_built_on(self):
+        for fixes in ("Fixes: 1", "Fixes: 2", "Fixes: none", ""):
+            with self.subTest(fixes):
+                self.setUp()
+                run = self.waits(fixes=f"{fixes}\nBuilt on: 1")
+                rows = self.rows(run)
+                self.assertEqual((rows["Build it"], rows["Leave it"][0], rows["Start the rework"]), (("approve", "Build it. Right totals, one more round."), "send-to reply", ("approve", "")))
+                self.assert_built(self.engine.approve(run, rows["Build it"][1]))
+                self.assertEqual((self.engine.store.files(run) / "answers.md").read_text(encoding="utf-8"), "Q: Build the fix?\n\nA: Build it. Right totals, one more round.\n\n")
+
+    def test_no_rework_starts_by_itself_where_the_lines_disagree(self):
+        for lines, why in (("Fixes: 1", ""), ("Fixes: 1\nBuilt on: 1", ""), ("Fixes: 1\nBuilt on: 2", "leaves out the option the plan is built on"), ("Fixes: 1, 2\nBuilt on: 2", "recommends another option than the one the plan is built on")):
+            with self.subTest(lines):
+                self.setUp()
+                run = self.waits(fixes=lines)
+                report = self.engine.store.files(run) / "reply.md"
+                report.write_text(report.read_text(encoding="utf-8") + "\n## Rework plan\nFix the total.\nChanges files: total.py\nChanges a done line: no\n", encoding="utf-8")
+                self.assertIn(why, own_rework._plan_stops(self.engine, run))
+                self.assertEqual(bool(why), bool(own_rework._plan_stops(self.engine, run)))
 
     def test_the_tasks_gate_keeps_what_its_rows_send(self):
         pipeline = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "tasks", "then": {"REJECTED": {"goto": "tasks", "max": 2}}}]}
