@@ -11,7 +11,7 @@ from ..engine import Engine
 from ..launch import TICK_WAIT, acts_of, locked
 from ..shell import ToolError
 from ..store import Store
-from .hide_tokens import hide
+from .hide_tokens import clean, hide
 
 STATE = "workshop-install-failed.json"  # the commit the tick leaves alone, or the one that waits
 REASON_ROOM = 500  # characters of the reason on the line of `workshop focus`
@@ -67,7 +67,7 @@ def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     seen, faults = None, []
     if "waits" in saved(engine.store) and updates.behind(updates.CHECKOUT):
         seen = standing(engine.store)
-        faults = updates.doctor_faults(updates.CHECKOUT)  # before the lock too, as it takes long
+        faults = clean(updates.doctor_faults(updates.CHECKOUT))  # before the lock too, as it takes long
     if not locked(root, partial(install, engine, seen, faults), TICK_WAIT, "install"):
         print("install: didn't get a turn, so the next tick installs")
 
@@ -97,14 +97,14 @@ def install(engine: Engine, seen: tuple[Any, ...] | None = None, faults: list[st
         print(f"install: {waiting}")
     except ToolError as failed:
         # No write until both doctors are compared, so a tick killed here leaves the commit marked: install.md
-        there = updates.doctor_faults(updates.CHECKOUT) if isinstance(failed, updates.DoctorFailed) else []
-        if there and likeness(failed.lines) <= likeness(there):
+        there = clean(updates.doctor_faults(updates.CHECKOUT)) if isinstance(failed, updates.DoctorFailed) else []
+        if there and likeness(clean(failed.lines)) <= likeness(there):
             engine.store.write(STATE, {"waits": new, "faults": kept(before, there)})
             if "waits" in before:
                 return
             why = f"The machine is at fault, as the installed version fails the doctor too: {'; '.join(there)}. The tick will try again once that version passes it."
         else:
-            why = str(failed)
+            why = hide(str(failed))
             engine.store.write(STATE, {"failed": new, "reason": why})
         engine.store.note("workshop", "install", "check_failed", reason=f"installing {new[:7]}: {why}")
         engine.tools.notify(f"Workshop: {new[:7]} wasn't installed", why)

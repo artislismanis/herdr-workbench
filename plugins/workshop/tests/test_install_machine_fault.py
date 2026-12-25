@@ -16,6 +16,7 @@ from test_tick_install import Ticking  # noqa: E402
 from test_updates import GREEN  # noqa: E402
 from workshop import updates  # noqa: E402
 from workshop.features import focus, install  # noqa: E402
+from workshop.features.hide_tokens import HIDDEN  # noqa: E402
 
 DOCTOR = """#!/bin/sh
 sha=$(git rev-parse --short HEAD)
@@ -250,6 +251,48 @@ class Saved(Machine):
         self.assertIn(TOKEN, line)
         self.assertNotIn("\n", line)
         self.assertNotIn(secret, line)
+
+    def test_no_token_in_a_fail_line_reaches_the_state_the_event_or_the_notice(self):
+        made_up = "ghp_" + "a1B2" * 9  # in parts, so no scanner reads it as real
+        leaky = f"FAIL web probe: {made_up}"
+        written, write = [], self.store.write
+        self.enterContext(mock.patch.object(self.store, "write", side_effect=lambda name, value: written.append((name, value)) or write(name, value)))
+
+        def hidden(told):
+            """What the ticks since the last call saved, and the last of `told` notices and events."""
+            saves = [str(value) for name, value in written if name == install.STATE]
+            written.clear()
+            for said in ("".join(saves), self.failures()[-1], self.told()[-1][1]):
+                self.assertIn(HIDDEN, said)
+                self.assertNotIn(made_up, said)
+            self.assertEqual((len(self.told()), len(self.failures())), (told, told))
+
+        self.broken(leaky)
+        self.merge()
+        self.tick()
+        self.assertIn("waits", self.saved())
+        hidden(told=1)
+        self.broken(TOKEN, leaky)
+        self.tick()  # the doctor of a waiting commit finds another fault, and saves it
+        self.assertEqual(len(self.saved()["faults"]), 2)
+        hidden(told=1)
+        self.well()
+        self.own(self.head(self.origin), leaky)
+        self.tick()
+        self.assertIn("failed", self.saved())
+        hidden(told=2)
+
+    def test_lines_that_differ_in_a_hidden_part_alone_are_the_same_fault(self):
+        line = "FAIL web remote: https://bot:{}@example.test/web refused"
+        new = self.merge()
+        self.own(new, line.format("first-made-up"))
+        self.own(self.first, line.format("second-made-up"))
+        self.tick()
+        self.assertEqual(self.saved(), {"waits": new, "faults": [line.format(HIDDEN)]})
+        before = self.left()
+        self.own(self.first, line.format("third-made-up"))
+        self.tick()
+        self.assertEqual(self.left(), before)
 
     def test_what_a_command_moves_during_the_doctor_ends_the_tick(self):
         self.broken(TOKEN)

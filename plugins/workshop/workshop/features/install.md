@@ -54,7 +54,7 @@ A git lock can end here too. That takes an undo that fails, or a `HEAD` that mov
 
 The tick marks a failed commit and leaves it alone, unless that commit waits. A waiting commit is marked once it fails in some other way.
 
-You get one notice with the commit and the reason. The log gets one `check_failed` event.
+You get one notice with the commit and the reason. The log gets one `check_failed` event. The tick [hides tokens](hide_tokens.md) in the saved reason, the event and the notice.
 
 The tick leaves a marked commit alone until `main` has a newer one. You can still try it with `workshop update`. [`workshop focus`](focus.md#the-lines-worst-first) gives the reason [in quotes](lead_wait.md#quotes-mark-text-from-an-agent), cut at 500 characters.
 
