@@ -2880,9 +2880,9 @@ class Tools:
         if not found:
             return []
         who = "%an %ae %at"
-        heads, moves, pushed = (_log_rows(work, f"%H %gs {who}", "--walk-reflogs", at) for at in ("HEAD", ref, tracking_ref(branch)))
+        heads, moves, pushed = (_log_rows(work, f"%H %gs %ct {who}", "--walk-reflogs", at) for at in ("HEAD", ref, tracking_ref(branch)))
         written = {sha for sha, said, *_ in heads + moves if WRITTEN.match(said)}
-        authored = {tuple(author) for _, said, *author in heads + moves if AUTHORED.match(said)}
+        authored = {tuple(author) for _, said, committed, *author in heads + moves if AUTHORED.match(said) and committed == author[-1]}
         # Once the branch has held a commit made elsewhere, a commit written here can hold that work too: docs/reference/safety.md.
         if all(sha in written and tuple(author) in authored for sha, *author in _log_rows(work, f"%H {who}", tip, *dict.fromkeys(row[0] for row in moves + pushed), "--not", *known)):
             return []

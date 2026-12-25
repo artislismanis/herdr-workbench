@@ -27,7 +27,7 @@ status: draft
 
 Right before each force push, workshop compares its local branch with the branch on GitHub. It stops where the push would drop a change that someone else made. It also stops for a change it can't place.
 
-Workshop reads the reflog to tell who made a commit. A commit is the run's own if the worktree wrote both the commit and its author line. That line is the name, email and time of the author. A copy keeps the line of its source. So a copy of a commit that someone else wrote counts as theirs. If either has no reflog entry, workshop takes the commit as someone else's.
+Workshop reads the reflog to tell who made a commit. A commit is the run's own if the worktree wrote both the commit and its author line. That line is the name, email and time of the author. The worktree wrote it if it made a commit with that line at that same time. A copy keeps the line of its source. So a copy of a commit that someone else wrote counts as theirs. If either has no reflog entry, workshop takes the commit as someone else's.
 
 A squash or an amend can put work of someone else in any commit. So once the branch has held a commit of theirs, workshop trusts none. It stops for each dropped commit whose change isn't kept, the run's included.
 
@@ -50,7 +50,7 @@ To leave the listed commits out, push the branch by hand. Where git fails, works
 Known limits:
 
 - Workshop checks its own force pushes. A force push by hand can lose their work, or hide it from a later check.
-- Git drops old reflog entries. For a commit that left the branch, that can be after 30 days. Two kinds of commit can hold their work under an author line of the run. One is a squash of their commit into one of the run. The other is their amend of a commit of the run. Once the entries that tell are gone, workshop can take such a commit, or a copy of it, as the run's own. A later push can then lose their work.
+- Once their commit has left the branch, git drops its reflog entry, by default after 30 days. After that, workshop can't always tell a copy of their work from work of the run. Where it is in doubt, it stops. Where it is wrongly sure, a later push can lose their work. One case is `git cherry-pick -n` of their commit, then a plain `git commit`. Another is a squash of their commit into one of the run. A third is their amend of a commit of the run.
 
 ## What an agent is kept from
 
