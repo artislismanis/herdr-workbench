@@ -215,6 +215,13 @@ class Fetch(unittest.TestCase):
         empty = {"nodes": []}
         return {"data": {"viewer": {"login": ME}, "mine": empty, "requested": empty, "reviewed": empty, "merged_mine": empty, "merged_reviewed": empty, **{k: {"nodes": v} for k, v in lists.items()}}}
 
+    def test_each_query_asks_for_the_review_decision_and_the_base(self):
+        with mock.patch("workshop.prs.run_json", return_value=self.data()) as call:
+            fetch("", 0.0)
+        for sent in call.call_args_list:
+            self.assertRegex(sent.args[-1], r"\breviewDecision\b")
+            self.assertRegex(sent.args[-1], r"\bbaseRefName\b")
+
     def test_each_list_is_its_own_query(self):
         reply = self.data()
         reply["data"]["asked0"] = None

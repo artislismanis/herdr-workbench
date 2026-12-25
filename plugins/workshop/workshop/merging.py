@@ -177,7 +177,7 @@ def attempt(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, t
         if why := not_ready(engine, url, admin):
             raise ToolError(f"{url} isn't merged: {why}. `admin` in repos.{repo}.without_me skips a missing review alone, for the cells it lists.")
     elif not admin and pr["reviewDecision"] != "APPROVED" and (why := not_ready(engine, url, admin)):
-        if pending and not ready:
+        if pending and not ready and why.endswith("isn't approved"):
             raise ToolError(f"{url} isn't approved: bringing it up to date may have dismissed the approval. Approve it again on GitHub, then merge.")
         raise ToolError(f'{why}. merge = "admin" in its repo\'s table merges it without.')
     # Admin override skips GitHub's own rules, so these stand in for them.

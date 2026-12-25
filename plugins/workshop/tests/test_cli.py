@@ -37,6 +37,9 @@ def merging_engine(**more):
     engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
     engine.tools.stale_below.return_value = None
     engine.tools.in_stack.return_value = False
+    engine.tools.open_below.return_value = []
+    engine.tools.blockers.return_value = []
+    engine.tools.review_asked.return_value = True
     engine.clock.return_value = 1000.0
     engine.tools.required_checks.return_value = []
     return engine
