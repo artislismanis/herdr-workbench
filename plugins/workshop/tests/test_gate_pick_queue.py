@@ -159,6 +159,22 @@ class Settles(Planning):
                 self.builds("8", ["src/b.py"])
                 self.assertEqual(self.shares(files), "Shares files with: not known, as the ticket has no list of files.")
 
+    def test_a_files_line_with_nothing_after_it_is_no_list(self):
+        for files in (" ", "\t"):
+            with self.subTest(files):
+                self.setUp()
+                self.builds("8", ["src/b.py"])
+                self.assertEqual(self.shares(files), "Shares files with: not known, as the ticket has no list of files.")
+
+    def test_a_files_line_that_cant_be_used_says_why(self):
+        self.assertEqual(self.shares("src/*.py"), "Shares files with: not known, as it can't be read: has a glob, so name each file, or a folder ending in `/`.")
+
+    def test_the_list_of_the_talk_wins_over_the_line_in_the_report(self):
+        self.builds("8", ["src/b.py"])
+        self.builds("9", ["src/a.py"])
+        workstreams.keep_one(self.engine.store, "r", "7", ["src/b.py"])
+        self.assertEqual(self.shares("src/a.py"), "Shares files with: r/8 over `src/b.py`.")
+
     def test_a_run_with_no_list_is_not_known(self):
         self.builds("8", [])
         self.builds("9", ["src/a.py"])

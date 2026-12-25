@@ -86,7 +86,7 @@ def shares(engine: Engine, run: Run, gate: dict[str, Any]) -> str:
     """Which deliveries that haven't landed share the ticket's files, whether or not the file hold would wait for them. `nothing` is only for a list that matched none."""
     try:
         line = re.findall(r"^FILES:(.*)$", plan_of(engine, run, gate), re.MULTILINE)[-1:]
-        if not (ours := named(run, talked(engine.store, run.repo, run.ticket)) or named(run, listed(line) if line else [])):
+        if not (ours := named(run, talked(engine.store, run.repo, run.ticket)) or named(run, listed(line) if "".join(line).strip() else [])):
             return "not known, as the ticket has no list of files"
         others = [one for one in engine.store.all() if one.repo == run.repo and one.key != run.ticket and delivers(one) and not (one.landed or one.merged_by)]
         hits = {hit.run.key: hit.path for hit in reversed(list(sharing(engine.store, engine.tools, others, ours, set(), engine.clock(), [])))}
