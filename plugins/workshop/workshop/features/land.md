@@ -31,6 +31,8 @@ The [cell](../../../../docs/reference/pipelines.md#pipelines) of the PR needs no
 
 The review starts where the tick could merge the PR after it. It waits for a free slot and while a merge of this PR waits. A hold, a reply or a fix at work delays it too.
 
+This review gives no verdict unless its checkout is at the head the reply pushed. The first review that the cell asks for reads any head. The tick can start a new review over one that stopped. It doesn't where the old review left changes in its checkout.
+
 - A push by a person, a CI fix or a conflict fix gets no review.
 - Such a push during or after the review leaves the PR to the Lead.
 - A reply or fix that ends the review and pushes nothing leaves the head due.

@@ -244,6 +244,54 @@ class ReplyLanding(Replied):
                 review_tick(self)
                 self.assertEqual((self.started(), self.tick(), self.saved()), (1, [], ("leave", NO_VERDICT)))
 
+    def test_a_persons_push_after_a_fix_ends_the_second_review_stays_with_you(self):
+        self.change(wants_review=True)
+        review_tick(self)
+        self.report(CLEAN)
+        self.push_by_reply()
+        review_tick(self)
+        fixer = self.other("ci-9", status="running", fixing=True, wants_review=False)
+        self.engine._end_review("repo", URL)
+        self.push_from_elsewhere("p3")
+        fixer.status, fixer.landed = "done", "green"
+        self.engine.save(fixer)
+        review_tick(self)
+        self.assertEqual((self.started(), self.tick(), self.saved()), (2, [], ("leave", SOMEONE)))
+
+    def test_a_review_whose_checkout_is_at_another_head_gives_no_verdict(self):
+        self.push_by_reply()
+        self.tools.heads = ["p3"]  # a push between the read of the PR by the tick and the checkout
+        prompted = len(self.tools.prompts)
+        review_tick(self)
+        (review,) = independent(self)
+        self.assertEqual((review.status, len(self.tools.prompts)), ("parked", prompted))
+        self.push_from_elsewhere("p3")
+        review_tick(self)
+        self.assertEqual((self.started(), self.tick(), self.saved()), (1, [], ("leave", SOMEONE)))
+        self.push_by_reply("b4")
+        review_tick(self)
+        self.report(CLEAN)
+        self.assertEqual(self.tick(), [(URL, "b4")])
+
+    def test_a_stopped_review_that_left_changes_is_not_replaced(self):
+        self.push_by_reply()
+        review_tick(self)
+        note.note(self.engine, ["note", "rev-9", "Not now.", "--stop"])
+        (review,) = independent(self)
+        kept = review.worktree
+        self.push_by_reply("b3")
+        with mock.patch.object(self.tools, "tracked_changes", return_value=["M a.py"]):
+            review_tick(self)
+        (review,) = independent(self)
+        self.assertEqual((bool(kept), review.worktree, self.started(), self.tick(), self.saved()), (True, kept, 1, [], ("leave", NO_VERDICT)))
+
+    def test_a_review_still_running_at_an_older_head_is_not_replaced(self):
+        self.push_by_reply()
+        review_tick(self)
+        self.push_by_reply("b3")
+        review_tick(self)
+        self.assertEqual((self.started(), self.tick(), self.saved()), (1, [], ("held", "rev-9 isn't finished with it")))
+
     def test_no_review_starts_where_the_tick_could_not_merge_after_it(self):
         def unsent():
             self.other("reply-11", status="done", replying=True)
@@ -279,6 +327,7 @@ class LayeredLanding(test_land_stack.Stack):
         reviewing(self)
         self.engine.store.note("repo", "reply-10", "pushed", commit="b2")
         self.heads[TOP] = self.prs[TOP]["headRefOid"] = "b2"
+        self.tools.heads = ["b2"]  # where a review checks TOP out
 
     def test_a_review_due_on_one_layer_holds_the_whole_stack(self):
         self.assertEqual(self.tick(), [])

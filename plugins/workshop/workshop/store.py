@@ -172,6 +172,7 @@ class Run:
     wants_review: bool = False  # a delivery whose cell asks for an independent review
     reviewed_by: str = ""  # the key of that review run, once it has started
     review_head: str = ""  # the PR's head when that review started, so each head gets one
+    of_reply: bool = False  # that review is for a head a reply run pushed, past the one the cell asks for
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
     risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
     check_of: str = ""  # a second check: the key of the run whose commit it reads

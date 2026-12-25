@@ -419,11 +419,11 @@ class Reviews:
                 run.push_waits = waits
                 return
             self.tools.push(work, run.branch)
-            if (tip := self.tools.remote_tip(work, run.branch)) != (head := self.tools.head(work)):
+            self.store.event(run, "pushed", commit=(head := self.tools.head(work)))  # ahead of the read back, as a retry has nothing left to log
+            if (tip := self.tools.remote_tip(work, run.branch)) != head:
                 raise Park(f"GitHub has {tip[:7] or 'no such branch'}, not {head[:7]}", "changed")
         except (Park, *STOPS) as failed:
             raise Park(f"The fixes in {work} may not be on GitHub: {str(failed).rstrip('.')}. Settle that there, then run workshop retry {run.repo}/{run.key}.", "changed") from failed
-        self.store.event(run, "pushed", commit=head)
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
         protected_edit.list_files(self, run)

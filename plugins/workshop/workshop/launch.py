@@ -436,10 +436,11 @@ def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run, head: 
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     key = f"rev-{number}"
+    delivery.of_reply = bool(delivery.reviewed_by) or not delivery.wants_review
     delivery.reviewed_by, delivery.review_head = key, head  # before the start, so one that fails isn't tried again every tick
     engine.save(delivery)
-    if engine.store.exists(name, key) and (old := engine.store.load(name, key)).offered:
-        engine.forget_offer(old)  # of an older head, in the folder the new review takes
+    if engine.store.exists(name, key):
+        engine.replace_review(engine.store.load(name, key))
     source = IndependentSource(path, lambda: _ticket_of(engine.store, cfg, delivery))
     run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, delivery.pr), independent=True)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)

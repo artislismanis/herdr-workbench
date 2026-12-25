@@ -907,6 +907,8 @@ class Steps:
             self._commit_adrs(run)  # before the step's own commits are told apart
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
+        if run.independent and (due := next((r.review_head for r in self.store.all() if r.repo == run.repo and r.of_reply and r.reviewed_by == run.key), "")) and run.read_head != due:
+            raise Park(f"Its checkout is at {run.read_head[:7]}, not {due[:7]}, the head a reply run pushed, so it gives no verdict.", "changed")
         run.unvetted = run.unvetted or step["id"]  # before the agent can commit, so only a clean end or your answer lets `restack` go on
         if not step.get("read_only") or run.below:
             run.unchecked = run.unchecked or self.tools.head(work)  # a step that stopped partway is checked from where it first began

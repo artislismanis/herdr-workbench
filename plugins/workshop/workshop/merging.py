@@ -314,14 +314,14 @@ def offers(engine: Engine, run: Run, url: str, reviewed: str, pushed: str) -> bo
     return run.independent and run.offered and run.status == "waiting" and (run.read_head == reviewed or reviewed != pushed) and url in listed_prs(engine.store.files(run))
 
 
-def open_decision(engine: Engine, cfg: dict[str, Any], run: Run, url: str, reviewed: str) -> str:
-    """A gate, a stop or a question from the Lead that names the ticket or the PR. A clean review's offer doesn't count."""
+def open_decision(engine: Engine, cfg: dict[str, Any], run: Run, url: str, reviewed: str, past: str = "") -> str:
+    """A gate, a stop or a question from the Lead that names the ticket or the PR. A clean review's offer doesn't count, nor does the stop of the review `past`."""
     from .features import asks  # here, as features load this module
 
     keys = [f"{run.repo}/{run.key}", f"#{run.key}"] if run.key.isdigit() else [run.key]  # a bare number is in any count
     named = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, [*keys, url, '#' + url.rsplit('/', 1)[-1]]))})(?![\w-])")
     for one in asks.listing(engine, cfg):
-        if one.kind not in ("gate", "stop", "lead") or one.run and offers(engine, one.run, url, reviewed, run.pushed):
+        if one.kind not in ("gate", "stop", "lead") or one.run and (offers(engine, one.run, url, reviewed, run.pushed) or one.kind != "lead" and (one.run.repo, one.run.key) == (run.repo, past)):
             continue
         if named.search(" ".join([one.ref, one.url, one.ask, *one.why_now, one.holds_up, *(text for _, text, _, _ in one.options)])):
             return f"an open decision names it: {one.ask}"
@@ -441,6 +441,7 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "leave", "it is no longer open"
     if (stack := engine.tools.open_stack(url)) != layers and (stack or len(layers or []) > 1):
         return "leave", "its stack changed" if layers else "it is in a stack"
+    past = ""  # a stopped review that review_hold() speaks for below
     for other in engine.store.all():
         if other.pr != url:
             continue
@@ -448,12 +449,15 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
             return "held", "a layer below it or an order to merge in holds it"
         unsent = other.left_unpushed or other.on_a_pr and other.with_you
         if not other.landed and (other.status != "done" or unsent) and not offers(engine, other, url, reviewed, run.pushed):
-            if other.key == run.reviewed_by and (why := review_hold(engine, name, url, pr_cell(engine, cfg, name, url)[1], reviewed, head, run.pushed)) in (RUNNING, NO_VERDICT):
+            why = review_hold(engine, name, url, pr_cell(engine, cfg, name, url)[1], reviewed, head, run.pushed) if other.key == run.reviewed_by else ""
+            if why in (RUNNING, NO_VERDICT):
                 return "wait" if why == RUNNING else "leave", why
-            return "held", f"{other.key} isn't finished with it"
+            if other.status == "running" or not (why == DUE or why and run.of_reply):
+                return "held", f"{other.key} isn't finished with it"
+            past = other.key
         if not other.landed and worked_since(engine, other):
             return "held", f"{other.key} has a commit or edit in its checkout that isn't on the PR"
-    if why := open_decision(engine, cfg, run, url, reviewed):
+    if why := open_decision(engine, cfg, run, url, reviewed, past):
         return "held", why
     why, cells = merge_check(engine, cfg, name, url)
     if why:
