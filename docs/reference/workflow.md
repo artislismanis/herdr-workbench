@@ -69,7 +69,7 @@ One key picks, with no enter. Enter on its own cancels. Approve and Request chan
 
 ## When something needs you
 
-Anything that needs you says what you do next.
+Anything that needs you says what you do next. The Principal asks you only for [a decision or a step you can take right then](lead-agent.md#talk-to-the-principal). It also answers you, catches you up and tells you of a mistake that affects you.
 
 | Word | Means | What you do |
 |---|---|---|
