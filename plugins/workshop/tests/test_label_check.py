@@ -17,7 +17,7 @@ from workshop.__main__ import main  # noqa: E402
 from workshop.launch import config  # noqa: E402
 from workshop.tools import LEAD_HOOK, with_session_hook  # noqa: E402
 from workshop.without_me import adds_label, label_guard  # noqa: E402
-from test_lead_tickets import opened  # noqa: E402
+from test_lead_work_items import opened  # noqa: E402
 from test_without_me import LABELLING  # noqa: E402
 
 WORKSHOP = Path(__file__).resolve().parents[1] / "bin" / "workshop"

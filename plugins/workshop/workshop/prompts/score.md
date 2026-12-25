@@ -16,7 +16,7 @@ Reply with one of these labels and nothing else:
 
 ## The work item
 
-{ticket}
+{work_item}
 
 ## The run's reports
 

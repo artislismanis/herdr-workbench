@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 HERE = Path(__file__).resolve().parent
-KEPT = ("test_lead_act_done", "test_lead_ticket_case", "test_live_check", "test_live_check_acceptance", "test_live_check_agent_ends_early", "test_live_check_comment", "test_live_check_config_toml", "test_live_check_del_char", "test_live_check_fresh_folder", "test_live_check_inner_runs_writable")
+KEPT = ("test_lead_act_done", "test_lead_work_item_case", "test_live_check", "test_live_check_acceptance", "test_live_check_agent_ends_early", "test_live_check_comment", "test_live_check_config_toml", "test_live_check_del_char", "test_live_check_fresh_folder", "test_live_check_inner_runs_writable")
 
 
 class MainKept(unittest.TestCase):

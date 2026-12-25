@@ -176,8 +176,8 @@ def _width() -> int:
 
 def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
     """What a person reads before their yes: the work item, the ask, then each line of the diff with its number."""
-    brief = engine.store.files(run) / "work-item.md"
-    title = brief.read_text(encoding="utf-8", errors="replace").partition("\n")[0].removeprefix("# ").removeprefix(f"{run.key}: ") if brief.exists() else ""
+    work_item = engine.store.files(run) / "work-item.md"
+    title = work_item.read_text(encoding="utf-8", errors="replace").partition("\n")[0].removeprefix("# ").removeprefix(f"{run.key}: ") if work_item.exists() else ""
     lines = text.removesuffix("\n").split("\n")
     wide = len(str(len(lines)))
     head = [f"{run.repo}/{run.key}  {title}".rstrip(), *edit_card(run, listed=text != CHANGED)]

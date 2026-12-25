@@ -184,9 +184,9 @@ def moved(folder: Path, tasks: str, again: list[str]) -> list[str]:
     ]
 
 
-def public_text(tasks: str, brief: str = "") -> str:
+def public_text(tasks: str, work_item: str = "") -> str:
     """What the builder reads, so a test may quote it. `done_lines` has each wrapped done line whole."""
-    return "\n".join([tasks, brief, *done_lines(tasks)])
+    return "\n".join([tasks, work_item, *done_lines(tasks)])
 
 
 def code_lines(path: Path, public: str) -> list[str]:
@@ -194,7 +194,7 @@ def code_lines(path: Path, public: str) -> list[str]:
     return [code for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if len(code := line.strip()) >= CODE_LINE and code not in public]
 
 
-def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str]:
+def problems(folder: Path, tasks: str, report: str, work_item: str = "") -> list[str]:
     """What's wrong with what the step left, each as a line for its agent."""
     try:
         manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
@@ -222,7 +222,7 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
             else:
                 found.append(f"Line {number}: {json.dumps(name)} isn't a file under `{tree}`, named by its path from the repo's root.")
     found += [f"Done line {n} has neither tests nor a reason: {text}" for n, text in enumerate(wanted, 1) if n not in seen]
-    public = public_text(tasks, brief)
+    public = public_text(tasks, work_item)
     old = [path for kept in earlier(folder) for path in (kept / TREE).rglob("*") if path.is_file()]
     def quoted(path: Path) -> bool:
         return any(code in report for code in code_lines(path, public))
