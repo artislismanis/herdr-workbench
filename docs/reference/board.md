@@ -64,7 +64,7 @@ Colours are the terminal's own, so the board follows its colour scheme. Use herd
 
 The card comes from `ask.md`, or from `## Decision` in the report of a gate.
 
-Its ask has at most 15 words. It has one to three `Why now` lines of 15 words each. It has one to three options of 20 words each. The recommendation has at most 15 words and names an option. The card of a review can have a `Fixes:` line with the numbers of the options that [ask for a fix](../how-to/send-work-back.md#answering-a-stopped-review). Workshop ignores a `Fixes:` line it can't read.
+Its ask has at most 15 words. It has one to three `Why now` lines of 15 words each. It has one to three options of 20 words each. The recommendation has at most 15 words and names an option. The card of a review can have a `Fixes:` line with the numbers of the options that [ask for a fix](../how-to/send-work-back.md#answering-a-stopped-review). Workshop ignores a `Fixes:` line it can't read. On the card of a rework, [a pick of the recommended option is a yes](../../plugins/workshop/workshop/features/own_rework.md#your-pick-on-the-card). The card must list that option on its `Fixes:` line.
 
 The agent gets a missing or broken card back once, with the limits it broke. If the second card breaks a limit too, you get the report with a note.
 
