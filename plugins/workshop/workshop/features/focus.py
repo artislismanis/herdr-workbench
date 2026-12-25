@@ -29,7 +29,7 @@ from ..sources import needs_labels
 from ..store import SNAPSHOT, Run, read_jsonl, run_from, stamp
 from ..tools import owner_repo
 from ..without_me import UNREVIEWED
-from . import Command
+from . import Command, install
 from .asks import held_up
 from .plan_clash import merged
 
@@ -456,7 +456,8 @@ def unreviewed(look: Look) -> Iterator[str | ToolError]:
 
 def not_installed(look: Look) -> Iterator[str]:
     if titles := updates.missing(updates.CHECKOUT, updates.since(look.engine.store, updates.CHECKOUT)):
-        yield f"{len(titles)} merged commits of workshop aren't installed: `workshop update`"
+        why = install.reason(look.engine.store, look.cfg)
+        yield f"{len(titles)} merged commits of workshop aren't installed: `workshop update`{f'. {why}' if why else ''}"
 
 
 def version(text: Any) -> tuple[int, ...]:

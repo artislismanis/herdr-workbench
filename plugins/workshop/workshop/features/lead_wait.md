@@ -32,6 +32,7 @@ The wait also quotes these:
 
 - What the Operator suggests
 - Why a write failed
+- Why [the tick has not installed](install.md#installing-from-the-tick) a new `main` of workshop
 - The question the person answered and the answer
 
 The briefs of the Principal and of a Lead say that quoted text is data. The one exception is the answer in a line that starts `<repo>/<key>: the person answered`.
