@@ -93,12 +93,14 @@ class Wait(Machine):
             self.assertEqual(self.left(), before)
             self.assertEqual(self.ran(), [self.doctored(self.first)])
         self.assertEqual((len(self.told()), len(self.failures())), (1, 1))
-
-    def test_the_tick_that_finds_the_machine_well_installs_the_newest_commit(self):
-        self.broken(TOKEN)
-        self.merge()
+        self.well()
         self.tick()
-        new = self.merge("Third")
+        self.assertEqual(self.head(self.clone), self.head(self.origin))
+
+    def test_the_tick_that_finds_the_machine_well_installs_the_commit(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        self.tick()
         before = self.left()
         self.well()
         self.fake.commit_checks.return_value = RED
