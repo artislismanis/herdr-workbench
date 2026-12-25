@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         tools.stale_below.return_value = None
         tools.strict.return_value = False
         tools.in_stack.return_value = False
+        tools.open_stack.side_effect = lambda url: [url]
         tools.required_checks.return_value = []
         tools.tested_base.return_value = ""
 

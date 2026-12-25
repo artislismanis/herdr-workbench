@@ -28,7 +28,7 @@ from cli_patch import cli_patch
 from fakes import Case, to_draft
 from test_board_keys import Screen
 
-URL = "https://github.com/o/r/pull/9"
+URL, LOWER = "https://github.com/o/r/pull/9", "https://github.com/o/r/pull/8"
 
 
 def ours(*args, **fields):
@@ -97,12 +97,12 @@ class Waits(Case):
         self.engine.store.save(ours("9", "finished", pr=URL))
         return next(row for rows in Standing.of(self.engine.store, lambda one: False, self.now).on("Delivery").values() for row in rows if row.url == URL)
 
-    def lister(self):
-        """A run that listed the PR, waiting on your go."""
+    def lister(self, head="a1"):
+        """A run that listed the PR at head, waiting on your go."""
         lister = self.engine.start("repo", "DE-0", self.root, "main", to_draft(), self.source)
         folder = self.engine.store.files(lister)
         (folder / "merges.md").write_text(f"{URL}\n", encoding="utf-8")
-        (folder / "merge-heads.json").write_text(json.dumps({URL: "a1"}), encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({URL: head}), encoding="utf-8")
         self.engine.answer, self.tools.approve = mock.Mock(), lambda url, body: None
         self.assertIn("Waiting on checks", merge_listed(self.engine, self.cfg, lister))
         return lister
@@ -115,7 +115,7 @@ class Command(Waits):
         self.assertIn("The merge waits for its checks", said)
         self.engine.wait.assert_not_called()
         self.assertEqual((self.merged, self.tools.pr["isDraft"]), ([], False))
-        self.assertEqual(self.saved(), {"approved": "a1", "from": "a1", "base": "base1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "", "ready": True, "drafted": True, "onto": "main"})
+        self.assertEqual(self.saved(), {"approved": "a1", "from": "a1", "base": "base1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "", "ready": True, "drafted": True, "target": {"base": "main", "onto": "main", "below": []}})
         self.assertEqual(self.started, [("merge-wait", URL, str(self.now))])
 
     def test_few_calls_follow_leaving_draft_also_where_a_review_is_asked_for(self):
@@ -325,6 +325,10 @@ class Ends(Waits):
         self.tools.pr["baseRefName"] = branch
         self.tools.against_base = lambda url, head: {"behind": self.tools.stale, "base": "base1", "branch": self.tools.pr["baseRefName"], "mergeable": "MERGEABLE"}
 
+    def on_a_stack(self):
+        self.tools.stacked, self.tools.below = True, (LOWER,)
+        self.onto("layer1")
+
     def test_a_closed_pr_keeps_its_reason_past_the_next_tick(self):
         self.go()
         self.tools.pr["state"] = "CLOSED"
@@ -350,13 +354,87 @@ class Ends(Waits):
         self.assertIn("someone closed the PR", self.engine.answer.call_args.args[1])
 
     def test_a_layer_whose_lower_pr_merges_keeps_its_go(self):
-        self.tools.stacked = True
-        self.onto("layer1")
+        self.on_a_stack()
         self.go()
-        self.assertEqual((self.saved()["branch"], self.saved()["onto"]), ("layer1", "main"))
+        self.assertEqual(self.saved()["target"], {"base": "layer1", "onto": "main", "below": [LOWER]})
+        self.tools.below = ()
         self.onto("main")
         self.background()
         self.assertEqual((self.merged, self.notice()), (["a1"], ""))
+
+    def test_a_pr_put_anywhere_below_ends_the_go(self):
+        slipped = "https://github.com/o/r/pull/10"
+        for base, layers, open_ones in (("slipped", (LOWER, slipped), (LOWER, slipped)), ("layer1", (slipped, LOWER), (slipped, LOWER)), ("layer1", (slipped, LOWER), (LOWER,))):
+            with self.subTest(base=base, open=open_ones):
+                self.fresh()
+                self.on_a_stack()
+                self.go()
+                self.tools.below = open_ones
+                self.onto(base)
+                with mock.patch.object(self.tools, "open_stack", return_value=[*layers, URL]):  # it lists a closed layer too, as its commits still land
+                    self.background()
+                self.assertIn("#10 would now merge with it", self.notice())
+                self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_a_base_changed_within_its_stack_ends_the_go(self):
+        self.on_a_stack()
+        self.go()
+        self.onto("other")
+        self.background()
+        self.assertIn("changed the base of the PR from layer1 to other", self.notice())
+        self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_a_merge_that_is_no_go_of_yours_never_moves_the_target(self):
+        self.go()
+        self.onto("release")
+        self.tools.pr["isDraft"] = True
+        self.now, self.engine.person = self.now + CI_SETTLE + 1, False
+        with self.assertRaisesRegex(ToolError, "now goes into release"):
+            merge(self.engine, self.cfg, URL)
+        self.assertEqual((self.saved()["target"]["base"], self.tools.pr["isDraft"], self.merged), ("main", True, []))
+
+    def test_your_new_go_waits_for_the_checks_of_the_new_base(self):
+        self.go()
+        self.onto("release")
+        self.tools.required_checks = lambda url, branch: ["ci", "rel"] if branch == "release" else ["ci"]
+        self.go()
+        self.background()
+        self.assertEqual((self.merged, self.notice(), bool(self.saved())), ([], "", True))
+        self.tools.ci = [*self.tools.ci, check("rel", "SUCCESS")]
+        self.tick()
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_your_new_go_holds_for_the_new_base_alone(self):
+        self.go()
+        self.onto("release")
+        self.go()
+        self.onto("main")
+        self.background()
+        self.assertIn("a merge into release and the PR now goes into main", self.notice())
+        self.assertEqual(self.merged, [])
+
+    def test_a_listed_go_after_the_base_changed_is_for_the_new_base(self):
+        self.go()
+        self.onto("release")
+        self.lister()
+        self.background()
+        self.assertEqual((self.merged, self.saved()), (["a1"], None))
+
+    def test_a_listed_go_for_another_commit_leaves_the_target(self):
+        self.go()
+        self.onto("release")
+        self.lister("c3")
+        self.background()
+        self.assertIn("now goes into release", self.notice())
+        self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_an_answer_to_a_listed_run_is_no_new_go_for_the_others(self):
+        lister = self.lister()
+        self.onto("release")
+        merge_listed(self.engine, self.cfg, lister)  # carried on, as cancelling another PR it lists does
+        self.background()
+        self.assertIn("now goes into release", self.notice())
+        self.assertEqual(self.merged, [])
 
     def test_a_stack_moved_to_another_base_ends_the_go_of_a_layer(self):
         self.tools.stacked = True
@@ -377,20 +455,20 @@ class Ends(Waits):
     def test_a_base_changed_while_an_update_waits_ends_the_go(self):
         self.tools.stale = 1
         self.go()
-        self.assertEqual((self.saved()["rounds"], self.saved()["onto"]), (1, "main"))
+        self.assertEqual((self.saved()["rounds"], self.saved()["target"]["onto"]), (1, "main"))
         self.onto("release")
         self.tick()
         self.assertIn("now goes into release", self.notice())
         self.assertEqual((self.merged, self.saved()), ([], None))
 
-    def test_a_merge_saved_with_no_onto_is_held_to_its_base(self):
+    def test_a_merge_saved_with_no_target_is_held_to_its_base(self):
         for branch, merged in (("main", ["a1"]), ("release", [])):
             with self.subTest(branch=branch):
                 self.fresh()
                 self.merged.clear()
                 self.onto("main")
                 self.go()
-                self.engine.store.write(MERGING, {URL: {field: value for field, value in self.saved().items() if field != "onto"}})
+                self.engine.store.write(MERGING, {URL: {field: value for field, value in self.saved().items() if field != "target"}})
                 self.onto(branch)
                 self.background()
                 self.assertEqual((self.merged, self.saved()), (merged, None))

@@ -144,6 +144,7 @@ class Merge(unittest.TestCase):
         engine.tools.stack_base.side_effect = lambda url: self.answer(base)
         every = {self.URL: states} | {f"{self.URL}{n}": found for n, found in enumerate(below)}
         engine.tools.open_below.return_value = [{"html_url": url} for url in every if url != self.URL]
+        engine.tools.open_stack.return_value = [*(url for url in every if url != self.URL), self.URL]
         engine.tools.checks.side_effect = lambda url: ("head", [{"name": name, "state": state, "link": ""} for name, state in every[url].items()])
         engine.tools.open_threads.return_value = 0
         engine.tools.required_checks.side_effect = lambda url, branch: [] if branch == "layer1" else foot() if callable(foot) else foot
