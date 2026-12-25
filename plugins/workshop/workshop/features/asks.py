@@ -390,7 +390,8 @@ def fill(one: Found, asked: list[Ask]) -> None:
 def text_of(one: Found) -> str:
     picked = next((text for n, text, _, _ in one.options if n == one.picked), "")
     advice = f"{one.picked}. {picked}. {one.why}" if one.picked else one.why or "none"
-    lines = [f"  {one.number}. {one.ask}", f"     Holds up: {one.holds_up}", f"     Recommendation: {advice}", f"     Age: {ago(time.time() - stamp(one.since))}"]
+    facts = one.why_now if one.kind == "queue" else []
+    lines = [f"  {one.number}. {one.ask}", *(f"     {fact}" for fact in facts), f"     Holds up: {one.holds_up}", f"     Recommendation: {advice}", f"     Age: {ago(time.time() - stamp(one.since))}"]
     return "\n".join(lines + ([f"     You chose {one.choice}. Press {one.your_key}."] if one.your_key else []))
 
 

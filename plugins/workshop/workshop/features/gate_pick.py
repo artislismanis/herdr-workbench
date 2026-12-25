@@ -1,5 +1,7 @@
 """At a gate, a pick of the option the plan is built on starts the build, and one that settles a design asks about the queue: gate_pick.md."""
 
+import re
+from pathlib import Path
 from typing import Any
 
 from .. import without_me as rules
@@ -7,9 +9,10 @@ from ..backlog import SNAPSHOT
 from ..boardview import name, rank
 from ..card import SETTLES, SETTLES_IF, STARTS, STARTS_IF, Card, joined, parse
 from ..engine import Engine
-from ..engine_base import at_gate
+from ..engine_base import at_gate, counted, delivers, listed, sharing
 from ..pipeline import contract_text
 from ..store import Run, read_state
+from ..workstreams import talked
 from . import asks, question_guard
 
 QUESTION = {"ask": str, "why_now": list, "begun": (int, float), "at": (int, float)}
@@ -67,30 +70,50 @@ def approve(engine: Engine, cfg: dict[str, Any], run: Run, words: str) -> Run:
     asks_next = run.preparing and bool(words.strip()) and steps[at : at + 1] and steps[at].get("label") == "designed" and not any(step.get("queues") for step in steps[at + 1 :])
     done = engine.approve(run, words)
     if asks_next:
-        ask_queue(engine, cfg, done, plan_of(engine, done, steps[at]))
+        ask_queue(engine, cfg, done, steps[at])
     return done
 
 
 # The question on the queue
 
 
-def ask_queue(engine: Engine, cfg: dict[str, Any], run: Run, plan: str) -> None:
+def named(run: Run, paths: list[str]) -> list[str]:
+    """The paths among these, without words such as `none`."""
+    return [path for path in paths if path.strip() and path.lower() != "n/a" and (re.search(r"[./#]", path.rstrip(".")) or (Path(run.repo_path) / path).exists())]
+
+
+def shares(engine: Engine, run: Run, gate: dict[str, Any]) -> str:
+    """Which deliveries that haven't landed share the ticket's files, whether or not the file hold would wait for them. `nothing` is only for a list that matched none."""
+    try:
+        line = re.findall(r"^FILES:(.*)$", plan_of(engine, run, gate), re.MULTILINE)[-1:]
+        if not (ours := named(run, talked(engine.store, run.repo, run.ticket)) or named(run, listed(line) if line else [])):
+            return "not known, as the ticket has no list of files"
+        others = [one for one in engine.store.all() if one.repo == run.repo and one.key != run.ticket and delivers(one) and not (one.landed or one.merged_by)]
+        hits = {hit.run.key: hit.path for hit in reversed(list(sharing(engine.store, engine.tools, others, ours, set(), engine.clock(), [])))}
+        blank = [name(one) for one in others if one.key not in hits and not named(run, counted(engine.store, engine.tools, one)[0])]
+    except Exception as failed:
+        return question_guard.unread(failed)
+    unlisted = [f"not known for {' and '.join(blank)}, as {'it has' if len(blank) == 1 else 'they have'} no list of files"] if blank else []
+    return ", ".join([*(f"{run.repo}/{key} over `{path}`" for key, path in sorted(hits.items())), *unlisted]) or "nothing"
+
+
+def ask_queue(engine: Engine, cfg: dict[str, Any], run: Run, gate: dict[str, Any]) -> None:
     """Saves the question with its facts, as the list reads files alone. It shows once the run has left the ticket designed."""
     ref, lines = f"{run.repo}/{run.ticket}", []
     try:
         title = question_guard.titled(cfg, run.repo, run.ticket)
-    except asks.UNREADABLE as failed:
+    except Exception as failed:
         title = ref
         lines.append(f"Title: {question_guard.unread(failed)}.")
     try:
-        lines.append(question_guard.rated(engine, cfg, run.repo, run.ticket))
-    except asks.UNREADABLE as failed:
+        lines.append(question_guard.rated(engine, cfg, run.repo, run.ticket, "not known, as no label or prepare talk gave one"))
+    except Exception as failed:
         lines.append(f"Size: {question_guard.unread(failed)}. Risk: {question_guard.unread(failed)}.")
-    lines += question_guard.before_queue(engine, cfg, run.repo, run.ticket, plan)
+    lines += [f"Waits on: {question_guard.waits_on(cfg, run.repo, run.ticket)}.", f"Shares files with: {shares(engine, run, gate)}."]
     try:
         if run.ticket in rules.prepare_source(cfg, run.repo).queued():
             return
-    except asks.UNREADABLE as failed:
+    except Exception as failed:
         lines.append(f"In the queue already: {question_guard.unread(failed)}.")
     with asks.locked_state(engine) as state:
         state["queue"] = _kept(state) | {ref: {"ask": f"Queue {title}?", "why_now": lines, "begun": run.begun, "at": engine.clock()}}

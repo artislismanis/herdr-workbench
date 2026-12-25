@@ -34,14 +34,23 @@ Workshop saves each question and the words of your pick in `answers.md`. It does
 
 A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/tickets.md#backlog). There the pick settles the plan and never queues the ticket. A yes to a design is no yes to a build.
 
-Where the gate has the label `designed`, workshop then asks whether to queue the ticket. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. It holds the size and the risk. It also says what the ticket waits on and which runs share its files.
+Where the gate has the label `designed`, workshop then asks whether to queue the ticket. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. Both give the size and the risk. They also say what the ticket waits on and which runs share its files.
 
 - `yes` queues the ticket, under the rules of `workshop queue`.
 - `no` leaves it at `designed`.
 - The question goes once someone queues, starts or closes the ticket some other way.
 - A pipeline that goes on to a `queue` step asks there instead.
 
-To find the runs that share files, workshop takes the list from the design talk. With no such list, it reads the `FILES:` line in the report you approved at the gate. A fact workshop can't read says `not known`, with the reason. The question still opens, with the other facts.
+## The facts in the question on the queue
+
+To find the runs that share files, workshop takes the list from the design talk. With no such list, it reads the `FILES:` line in the report you approved at the gate. It compares that list with each build in the repo that hasn't merged or been dropped.
+
+A fact workshop can't read says `not known`, with the reason. The question still opens, with the other facts.
+
+- `nothing` for shared files means workshop read the list and no run matched it.
+- With no list, or a word such as `none` in its place, shared files are `not known`.
+- For a run with no list, workshop says `not known` and names the run.
+- A size or risk is `not known` where no label or prepare talk gave one.
 
 ## Gates that take no pick as a yes
 

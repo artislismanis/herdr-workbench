@@ -65,6 +65,19 @@ class Planning(Gate):
         self.engine.store.write("board.json", {"repos": {"r": {"polled_at": self.clock, "error": "", "items": [{"key": "7", "title": "Title", "url": "", **column}] if column else []}}})
 
 
+    def builds(self, key, files, **fields):
+        other = self.engine.start("r", key, self.root, "main", {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}]}, self.tickets)
+        for name, value in ({"files_planned": files} | fields).items():
+            setattr(other, name, value)
+        self.engine.store.save(other)
+
+    def shares(self, files="src/a.py"):
+        """What the question says of shared files, after a pick on a design with this `FILES:` line."""
+        self.designs(text=f"\nFILES: {files}\n" if files else "")
+        self.act("approve", "r/prep-7", WORDS)
+        return self.questions()[0].why_now[-1]
+
+
 class Settles(Planning):
     def test_a_pick_settles_the_design_and_never_queues(self):
         for way in (lambda run: self.act(*self.board(run, "Use the old one")), lambda run: self.decide("1")):
@@ -83,7 +96,7 @@ class Settles(Planning):
         [one] = self.questions()
         self.assertNotEqual(one.number, gate)
         self.assertEqual((one.ask, one.ref), ("Queue r/7: Title?", "r/7"))
-        self.assertEqual(one.why_now, ["Size: M. Risk: low.", "Waits on: #5.", "Clashes with: not known, as it has no list of files."])
+        self.assertEqual(one.why_now, ["Size: M. Risk: low.", "Waits on: #5.", "Shares files with: not known, as the ticket has no list of files."])
         self.assertEqual([text for _, text, _, _ in one.options], ["Queue it", "Leave it designed"])
         self.assertIn("Queue r/7: Title?", asks.text_of(one))
 
@@ -94,7 +107,7 @@ class Settles(Planning):
         [one] = self.questions()
         unread = "not known, as it can't be read: GitHub is down."
         self.assertEqual(one.ask, "Queue r/7: Title?")
-        self.assertEqual(one.why_now, [f"Size: {unread} Risk: {unread}", f"Waits on: {unread}", "Clashes with: not known, as it has no list of files."])
+        self.assertEqual(one.why_now, [f"Size: {unread} Risk: {unread}", f"Waits on: {unread}", "Shares files with: not known, as the ticket has no list of files."])
 
     def test_a_title_that_cant_be_read_hides_no_other_fact(self):
         self.designs()
@@ -112,11 +125,9 @@ class Settles(Planning):
                 self.designs(text=text)
                 workstreams.keep_one(self.engine.store, "r", "7", kept)
                 for key, path in (("8", "src/b.py"), ("9", "src/a.py")):
-                    other = self.engine.start("r", key, self.root, "main", {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}]}, self.tickets)
-                    other.files_planned = [path]
-                    self.engine.store.save(other)
+                    self.builds(key, [path])
                 self.act("approve", "r/prep-7", WORDS)
-                self.assertEqual(self.questions()[0].why_now[-1], "Clashes with: r/9 over `src/a.py`.")
+                self.assertEqual(self.questions()[0].why_now[-1], "Shares files with: r/9 over `src/a.py`.")
 
     def test_the_question_opens_whatever_a_read_fails_with(self):
         for file in ("planned.json", "workstreams/r--7/record.json"):
@@ -128,8 +139,8 @@ class Settles(Planning):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(text, encoding="utf-8")
                     self.act("approve", "r/prep-7", WORDS)
-                    self.assertRegex(self.questions()[0].why_now[-1], r"^Clashes with: not known, as it can't be read: .+\.$")
-        for failed in (TypeError("'NoneType' object is not subscriptable"), TimeoutError()):
+                    self.assertRegex(self.questions()[0].why_now[-1], r"^Shares files with: not known, as it can't be read: .+\.$")
+        for failed in (TypeError("'NoneType' object is not subscriptable"), TimeoutError(), RuntimeError("no such thing")):
             with self.subTest(failed=failed):
                 self.setUp()
                 self.designs()
@@ -138,6 +149,52 @@ class Settles(Planning):
                 why = " ".join(self.questions()[0].why_now)
                 for fact in ("Title", "Size", "Risk", "Waits on", "In the queue already"):
                     self.assertIn(f"{fact}: not known, as it can't be read: {str(failed) or 'TimeoutError'}.", why)
+
+    def test_nothing_is_only_for_a_list_that_matched_no_run(self):
+        self.builds("8", ["src/b.py"])
+        self.assertEqual(self.shares(), "Shares files with: nothing.")
+        for files in ("", "none", "None yet.", "n/a", "not known (low confidence)"):
+            with self.subTest(files):
+                self.setUp()
+                self.builds("8", ["src/b.py"])
+                self.assertEqual(self.shares(files), "Shares files with: not known, as the ticket has no list of files.")
+
+    def test_a_run_with_no_list_is_not_known(self):
+        self.builds("8", [])
+        self.builds("9", ["src/a.py"])
+        self.assertEqual(self.shares(), "Shares files with: r/9 over `src/a.py`, not known for r/8, as it has no list of files.")
+
+    def test_a_run_the_file_hold_would_not_wait_for_still_shares(self):
+        gate = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "tasks"}]}
+        ways = {"open PR": {"pr": "https://example.test/o/r/pull/9"}, "at its gate": {"pipeline": gate, "step": 1, "status": "waiting"}, "stopped for long": {"status": "parked", "stopped_at": 1.0}}
+        for what, fields in ways.items():
+            with self.subTest(what):
+                self.setUp()
+                self.clock = 1e7
+                self.builds("9", ["src/a.py"], **fields)
+                self.assertEqual(self.shares(), "Shares files with: r/9 over `src/a.py`.")
+
+    def test_a_run_that_landed_shares_nothing(self):
+        self.builds("9", ["src/a.py"], landed="merged")
+        self.assertEqual(self.shares(), "Shares files with: nothing.")
+
+    def test_a_size_or_risk_no_label_gives_is_not_known(self):
+        self.tickets.labelled = ["size-m"]
+        self.picked()
+        self.assertEqual(self.questions()[0].why_now[0], "Size: M. Risk: not known, as no label or prepare talk gave one.")
+
+    def test_a_guard_with_no_answer_is_not_known(self):
+        self.designs()
+        self.tickets.guard = lambda key: None
+        self.act("approve", "r/prep-7", WORDS)
+        self.assertRegex(self.questions()[0].why_now[1], "^Waits on: not known, as it can't be read: .+")
+
+    def test_the_plain_list_holds_each_fact(self):
+        self.picked()
+        [one] = self.questions()
+        said = asks.text_of(one)
+        for fact in one.why_now:
+            self.assertIn(fact, said)
 
     def test_a_run_that_asks_later_or_took_no_pick_gets_no_question(self):
         self.designs({"id": "queue", "kind": "agent", "prompt": "queue.md", "queues": True})

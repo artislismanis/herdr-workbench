@@ -16,7 +16,7 @@ from .. import acting
 from .. import without_me as rules
 from ..engine import STOPS, Engine
 from ..card import bare, joined, spell
-from ..engine_base import at_gate, holding, listed, sharing
+from ..engine_base import at_gate, holding, sharing
 from ..launch import never_holds
 from ..pipeline import ID
 from ..shell import ToolError
@@ -65,9 +65,9 @@ def titled(cfg: dict[str, Any], name: str, key: str) -> str:
     return f"{name}/{key}: {flat(rules.prepare_source(cfg, name).get(key).title)}"
 
 
-def rated(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+def rated(engine: Engine, cfg: dict[str, Any], name: str, key: str, none: str = "not rated") -> str:
     size, risk = rules.rating(engine, cfg, name, {key: rules.prepare_source(cfg, name).ticket.labels(key)})
-    return f"Size: {size or 'not rated'}. Risk: {risk or 'not rated'}."
+    return f"Size: {size or none}. Risk: {risk or none}."
 
 
 def ticket_facts(engine: Engine, cfg: dict[str, Any], ref: str) -> dict[str, str]:
@@ -84,26 +84,21 @@ def waits_on(cfg: dict[str, Any], name: str, key: str) -> str:
         if isinstance(owner(source, key)[0], (CommandSource, MarkdownSource)):
             return "not known, as its source holds no blockers"
         why = source.guard(key)
-    except asks.UNREADABLE as failed:
+        found = re.fullmatch(r"blocked by (.+)\.", why)
+    except Exception as failed:  # one fact that can't be read hides no other: gate_pick.md
         return unread(failed)
-    found = re.fullmatch(r"blocked by (.+)\.", why)
     return found[1] if found else f"not known: {flat(why).rstrip('.')}" if why else "nothing"
 
 
-def clashes(engine: Engine, cfg: dict[str, Any], name: str, key: str, plan: str = "") -> str:
+def clashes(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+    if not (ours := talked(engine.store, name, key)):
+        return "not known, as it has no list of files"
     try:
-        if not (ours := talked(engine.store, name, key) or [path for line in re.findall(r"^FILES:(.*)$", plan, re.MULTILINE)[-1:] for path in listed([line])]):
-            return "not known, as it has no list of files"
         runs = holding(engine.store, name, cfg["repos"][name].get("overlap_waits_for", "pr"), engine.tools)
         hits = [hit for hit in sharing(engine.store, engine.tools, runs, ours, {key}, engine.clock(), never_holds(cfg, name)) if not hit.left_out]
-    except asks.UNREADABLE as failed:
-        return unread(failed)
+    except STOPS as failed:
+        return f"not known, as it can't be read: {flat(failed)}"
     return ", ".join(f"{name}/{hit.run.key} over `{hit.path}`" for hit in hits) or "nothing"
-
-
-def before_queue(engine: Engine, cfg: dict[str, Any], name: str, key: str, plan: str = "") -> list[str]:
-    """What a person needs to know before they queue a ticket, besides its title and rating. The `FILES:` line of `plan` stands in where no design talk kept a list."""
-    return [f"Waits on: {waits_on(cfg, name, key)}.", f"Clashes with: {clashes(engine, cfg, name, key, plan)}."]
 
 
 def gate_facts(engine: Engine, cfg: dict[str, Any], run: Run, one: asks.Found) -> dict[str, str]:
@@ -180,7 +175,7 @@ def check_ticket(engine: Engine, cfg: dict[str, Any], ref: str, questions: list[
     """What the box should say where it doesn't, or nothing, and what to note of each question."""
     name, _, key = ref.partition("/")
     facts = ticket_facts(engine, cfg, ref)
-    lines = [facts["title"], facts["rated"], *before_queue(engine, cfg, name, key)]
+    lines = [facts["title"], facts["rated"], f"Waits on: {waits_on(cfg, name, key)}.", f"Clashes with: {clashes(engine, cfg, name, key)}."]
     options = [(f"Queue {ref}",) * 2 + ("",), (NOT_NOW, NOT_NOW, "")]
     if len(questions) > 1 or lacks(questions[0], lines, options):
         return should_say(lines, options, "Then a line that starts `Changes:`, on what the ticket changes."), []
