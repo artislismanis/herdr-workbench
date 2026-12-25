@@ -76,7 +76,9 @@ def _plan_stops(engine: Engine, run: Run) -> str:
 
 
 def _ticket_stops(engine: Engine, delivery: Run) -> str:
-    known = [risk for risk in (*ratings(engine, delivery), engine.risk_for(delivery)) if risk in RISKS]
+    if delivery.hold_reason:
+        return "the delivery run is on hold"
+    known =[risk for risk in (*ratings(engine, delivery), engine.risk_for(delivery)) if risk in RISKS]
     if not known:
         return "the ticket has no known risk"
     if (worst := max(known, key=RISKS.index)) != "low":

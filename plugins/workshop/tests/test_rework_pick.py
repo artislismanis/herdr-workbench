@@ -65,11 +65,14 @@ class Picks(dropping.Case):
         asks.decide(self.engine, cfg, str(found.number), "Keep the old name.")
         self.assertEqual(sent, [("send-to", run.repo + "/" + run.key, "reply", "Keep the old name.")])
 
-    def test_a_card_with_no_fixes_line_starts_on_the_pick(self):
-        self.assertEqual(self.rows(self.waits(fixes=""))["Build it"], ("approve", ""))
-
-    def test_a_pick_left_out_of_fixes_is_planned_again(self):
-        self.assertEqual(self.rows(self.waits(fixes="Fixes: 2"))["Build it"][0], "send-to reply")
+    def test_a_pick_that_fixes_does_not_list_is_planned_again(self):
+        """The recommended option can be "do not build", so only a `Fixes:` line makes the pick a yes."""
+        for fixes in ("", "Fixes: none", "Fixes: 2"):
+            with self.subTest(fixes):
+                self.setUp()
+                rows = self.rows(self.waits(fixes=fixes))
+                self.assertEqual(rows["Build it"][0], "send-to reply")
+                self.assertEqual(rows["Start the rework"][0], "approve")
 
     def test_the_tasks_gate_keeps_what_its_rows_send(self):
         pipeline = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "tasks", "then": {"REJECTED": {"goto": "tasks", "max": 2}}}]}

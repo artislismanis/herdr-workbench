@@ -195,6 +195,12 @@ class Unasked(Reply):
                     self.change(**({"pr": PR + "0"} if gone == "the PR" else {"landed": "merged"}))
                 self.assert_waits(self.planned(), "no one delivery run")
 
+    def test_a_hold_on_the_delivery_run_stops_it(self):
+        run = self.start()
+        self.change(hold_reason="deciding on the rename")  # held while the agent planned
+        self.assert_waits(self.report(run), "the delivery run is on hold")
+        self.assertEqual(self.used(), 0)
+
     def test_no_done_lines_stops_it(self):
         (self.engine.store.files(self.delivery) / "tasks.md").unlink()
         self.assert_waits(self.planned(), "no done lines")
@@ -375,6 +381,7 @@ class Mixes(Reply):
             "tasks": lambda: (self.engine.store.files(self.delivery) / "tasks.md").unlink(),
             "rounds": lambda: self.change(loops={second_check.SENDER: LIMIT}),
             "person": lambda: setattr(self.tools, "comments_said", [words()]),
+            "hold": lambda: self.change(hold_reason="deciding"),
         }
         plans = {"card": {"fixes": "Fixes: 2"}, "done line": {"done": "yes"}, "protected": {"files": ".mcp.json"}}
         names = [*broken, *plans]
@@ -399,7 +406,8 @@ class Saved(Reply):
         run = self.engine.advance(self.engine.store.load("r", KEY))
         self.assertEqual((run.status, run.reason, run.own_rework), ("waiting", "Is this the right rework?", ""))
         self.assertIn("Is this the right rework?", self.engine.explain(run))
-        self.assertEqual(self.rows(run)["Build it"], ("approve", ""))
+        self.assertEqual(self.rows(run)["Build it"][0], "send-to reply")  # the old prompt asked for no `Fixes:` line
+        self.assertEqual(self.rows(run)["Start the rework"], ("approve", ""))
         self.assert_built(self.engine.approve(run))
 
 

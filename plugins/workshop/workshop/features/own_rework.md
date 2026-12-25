@@ -18,6 +18,7 @@ The card says which of these stopped the build:
 | The plan changes a protected file | `.mcp.json`, or anything in a `.claude` folder |
 | You sent a plan of this run back | The log of the run |
 | Workshop can't pick one delivery run for the PR | The run files |
+| The delivery run is [on hold](hold.md) | The run files, as the plan arrives |
 | The ticket has no done lines | `tasks.md` of the delivery run |
 | The ticket isn't low risk, or has no known risk | Its profile cell, the run, your choice at prepare and its label |
 | The rounds ran out | [The count of the second check](second_check.md#not-safe) |
@@ -38,4 +39,6 @@ These clear the count on that run, even from the Lead. A retry, an answer or wor
 
 ## Your pick on the card
 
-A pick of the recommended option starts the build. Where a `Fixes:` line leaves that option out, the agent plans again instead. A pick of any other option sends the plan back.
+A pick of the recommended option starts the build. The `Fixes:` line must list that option. A pick of any other option sends the plan back.
+
+Where the line leaves the recommended option out, the agent plans again. That option can mean "build nothing".

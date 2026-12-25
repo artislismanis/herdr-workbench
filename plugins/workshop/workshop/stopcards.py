@@ -198,7 +198,7 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
         lines += [] if agent else [f"- {words}" for _, words in ordered]
         if reason := shown.reason():
             lines.append(f"Recommendation: {reason}" if agent else f"Recommendation: {dict(ordered)[first].rstrip('.')}, {reason}")
-        yes = first if rework and len(found) == 1 and (not card.fixes or first in card.fixes) else None  # sent as typed words, the pick would plan again
+        yes = first if rework and len(found) == 1 and first in card.fixes else None  # sent as typed words, the pick would plan again
         mine = tuple((f"{words} (recommended)" if first and i == 0 else words, *(("approve", "") if number == yes else (f"send-to {fix}" if fix and number in card.fixes else command, words))) for i, (number, words) in enumerate(ordered)) if agent else ()
         numbers = tuple(number for number, _ in ordered) if agent else ()
         lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
