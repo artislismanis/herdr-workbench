@@ -474,6 +474,7 @@ class ModelRefused(Running):
     def test_it_doesnt_move_a_prompt_alone_to_the_main_arm(self):
         run = self.to_review("trial")
         self.tools.refused_model = "no access to this model"
+        self.tools.api_failed = (self.tools.refused_model, False)  # as it ends the turn
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.model_refused, {})
