@@ -80,7 +80,7 @@ trial = { effort = "medium", share = 50, later = true }
 
 With `ai-review-light.md` and `ai-re-review-light.md`, a `blocking` finding must show [why it blocks](blocking_lines.md). It needs all three of the lines `Reached by:`, `Costs:` and `Caused by:`. Four kinds of fault need none of them, and say so on an `Always blocks:` line. Workshop turns any other `blocking` finding into a `note`.
 
-Other faults are a `note` too, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of each review on a trial prompt under `## Known gaps`. A note about a suspected security fault stays out of the PR text. So does every open note of a `security` step on a trial prompt. The text gives only the number of such notes.
+Other faults are a `note` too, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of each review on a trial prompt under `## Known gaps`. With `later = true`, it leaves out a note from before the draw. A note about a suspected security fault stays out of the PR text. So does every open note of a `security` step on a trial prompt. The text gives only the number of such notes.
 
 For the PR text, workshop reads the notes of its own `security` step. It also reads those of a step with `prompt = "ai-review.md"` that lists `NEEDS_YOU` in its `verdict`. Any other review keeps its notes in its report.
 

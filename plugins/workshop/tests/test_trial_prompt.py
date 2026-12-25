@@ -407,6 +407,25 @@ class Refused(Running):
         self.assertNotIn("a token in the log", text)
         self.assertNotIn("open redirect", text)
 
+    def test_a_retry_after_a_later_draw_keeps_the_notes_of_the_full_prompt_out(self):
+        run = self.to_review("trial", reviewed({**TRIAL, "later": True}))
+        run = self.review(run, ("F1", "blocking", "it breaks"), ("F2", "note", "the search box takes raw SQL"), ("F3", "blocking", "a leak"))
+        with drawing("trial"):
+            run = self.fixed(run)
+        run = self.engine.retry(self.park_gone(run))
+        run = self.review(run, ("F1", "note", "it breaks at night"), ("F3", "note", "Security: a leak"))
+        self.assertEqual(run.current["id"], "pr-text")
+        run = self.engine.retry(self.park_gone(run))
+        self.assertEqual(self.engine._gaps(run), ["- it breaks at night", "- 1 note about a suspected security fault is left out here. The report of the review holds it."])
+        for path in self.engine.store.files(run).glob("prompt-pr-text-*.md"):
+            self.assertNotIn("raw SQL", path.read_text(encoding="utf-8"))
+
+    def test_a_note_the_full_prompt_made_after_the_run_left_is_no_gap(self):
+        run = self.review(self.to_review("trial"), ("F1", "blocking", "a leak"), ("F2", "note", "a slow loop"))
+        self.rate("high")
+        run = self.review(self.fixed(run), ("F1", "note", "a leak"))
+        self.assertEqual(self.engine._gaps(run), ["- a slow loop"])
+
     def test_one_security_note_is_counted_in_the_singular(self):
         run = self.review(self.to_review("trial"), ("F1", "note", "security: a token in the log"))
         self.assertEqual(self.engine._gaps(run), ["- 1 note about a suspected security fault is left out here. The report of the review holds it."])

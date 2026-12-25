@@ -1085,7 +1085,7 @@ class Steps:
             if not light and not self._on_trial_prompt(run, step):
                 continue
             # `accepted` stays in: a pass accepts every open note.
-            notes = [e["summary"] for e in found if e["step"] == step["id"] and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and e["round"] > full and (not light or e["round"] <= light)]
+            notes = [e["summary"] for e in found if e["step"] == step["id"] and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and ledger.noted(e) > full and (not light or ledger.noted(e) <= light)]
             listed = [] if _is_security(step) else [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
             lines += listed
             held += len(notes) - len(listed)
