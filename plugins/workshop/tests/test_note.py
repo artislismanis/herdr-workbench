@@ -177,16 +177,17 @@ class Stop(Noted):
         self.leave("--stop", "--no-done-line")
         self.assertIn(run.step_pane, self.tools.closed)
         self.assertEqual(spent(), [*before, "implement"])
-        self.stays("implement", "workshop answer")
+        self.stays("implement", "workshop retry")
         self.assertTrue((self.tools.work / "half.py").exists())
-        self.engine.answer(self.load(), "Go on.")
+        self.engine.retry(self.load(), "Go on.")
+        self.assertIn("A: Go on.", self.file("answers.md"))
         self.assertEqual((self.at(), self.prompt("implement").count(SAID)), (("running", "implement"), 1))
 
     def test_a_builder_stopped_in_a_fix_still_gets_the_findings(self):
         self.build(self.to_implement(PLAIN))
         self.finish(BLOCKS)
         self.leave("--stop", "--no-done-line")
-        self.engine.answer(self.load(), "Go on.")
+        self.engine.retry(self.load(), "Go on.")
         self.assertIn("ai-review.md", self.prompt("implement"))
         self.assertIn(SAID, self.prompt("implement"))
 
@@ -214,7 +215,7 @@ class Stop(Noted):
     def test_with_a_changed_line_it_stops_before_the_tests_are_written(self):
         self.to_implement()
         self.leave("--stop", "--done-line", "1", NEW)
-        self.stays("acceptance-tests", "workshop answer")
+        self.stays("acceptance-tests", "workshop retry")
         self.assertIn(NEW, self.file("tasks.md"))
 
 

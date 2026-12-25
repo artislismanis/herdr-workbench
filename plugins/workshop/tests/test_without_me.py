@@ -462,16 +462,12 @@ class WhoAsked(unittest.TestCase):
 class Answered(Case):
     def test_an_option_picked_on_the_board_is_still_a_persons(self):
         run = self.to_verify()
-        run.status = "waiting"
-        run.pipeline["steps"][run.step] |= {"kind": "gate"}
-        self.engine.save(run)
-        self.engine.choices = lambda run: ([("Merge them", "merge-listed", "")], "", "answer")
         config = self.root / "config.toml"
         config.write_text("[repos]\n", encoding="utf-8")
         for via, person in (("board", True), ("", False)):
             env, seen = {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(self.root / "xdg"), "WORKSHOP_VIA": via, "CLAUDECODE": "1"}, []
             with mock.patch.dict(os.environ, env), cli_patch("Engine", return_value=self.engine), cli_patch("merge_listed", side_effect=lambda engine, *_: seen.append(engine.person)), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main(["answer", run.key, "Merge them"]), 0)
+                self.assertEqual(main(["merge-listed", run.key]), 0)
             self.assertEqual(seen, [person])
 
 

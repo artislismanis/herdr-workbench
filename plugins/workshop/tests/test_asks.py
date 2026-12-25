@@ -476,12 +476,12 @@ class Listed(unittest.TestCase):
     def test_an_option_by_its_number_sends_that_option(self):
         self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
         number = str(self.only()["number"])
-        self.assertEqual(self.answering("retry", argv=("decide", number, "1"))[0], "Use the existing table.")
+        self.assertEqual(self.answering("answer", argv=("decide", number, "1"))[0], "Use the existing table.")
         self.assertEqual([e["choice"] for e in self.decided()], ["Use the existing table."])
 
     def test_the_log_leaves_the_mark_off_the_choice(self):
         self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
-        self.answering("retry", argv=("decide", str(self.only()["number"]), "yes"))
+        self.answering("answer", argv=("decide", str(self.only()["number"]), "yes"))
         self.assertEqual([e["choice"] for e in self.decided()], ["Add a new table."])
 
     def test_own_words_at_a_gate_are_the_change(self):

@@ -1637,7 +1637,7 @@ class Keys(unittest.TestCase):
         self.assertIn("› 2. Use v2. New, so it needs a port. (recommended)\n", text)
         self.assertIn("Recommendation: as v1 is going.", text)
         self.assertTrue(self.board.asking.recommended)
-        self.assertEqual(self.sent(), ("retry", "r/1", "Use v2. New, so it needs a port."))
+        self.assertEqual(self.sent(), ("answer", "r/1", "Use v2. New, so it needs a port."))
 
     def test_at_a_gate_the_agents_options_come_before_the_gates(self):
         found = self.at_gate()
@@ -1678,7 +1678,7 @@ class Keys(unittest.TestCase):
         self.asked("plan asks: Overview: Two\n" + self.CARD.replace("Which one?", "One?") + "\n" + self.CARD.replace("Which one?", "Two?"))
         self.board.press(10)
         self.type_in("no")
-        self.assertEqual(self.sent(), ("retry", "r/1", "One? Use v2. New, so it needs a port.\nTwo? no"))
+        self.assertEqual(self.sent(), ("answer", "r/1", "One? Use v2. New, so it needs a port.\nTwo? no"))
 
     def test_a_question_with_no_recommendation_still_needs_words(self):
         self.asked("Which one?")
@@ -1837,7 +1837,7 @@ class Keys(unittest.TestCase):
         self.board.press(10)
         self.assertIsNotNone(self.board.asking)
         self.type_in("the first")
-        self.assertEqual(self.sent(), ("retry", "r/1", "the first"))
+        self.assertEqual(self.sent(), ("answer", "r/1", "the first"))
 
     def test_a_drop_needs_no_reason(self):
         self.stopped()

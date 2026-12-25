@@ -618,7 +618,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self._ticket(run)[0].url
         places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
         self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""), "gate")
-        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
+        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, type `places:` then the places, split by `;`. Anything else you type sends it back to write-up."
 
     def _post_report(self, run: Run) -> bool:
         """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done. False where it waits for the Lead to publish first."""

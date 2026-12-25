@@ -25,7 +25,7 @@ class Holds(unittest.TestCase):
 
     def test_the_skill_says_how_each_hold_ends(self):
         holds = section(SKILL.read_text(), "Holds and how each ends", "##")
-        for wanted in ("shared files ends by itself once the other PR opens or merges", "To end it sooner, use `pass`. To end the run, use `drop`", "A gate ends with `approve`, or with a change: `workshop send-to", "A stopped step ends with `answer`, `retry`, `send-to`, `pass` or `drop`", "usage hold shows as `held` on a run. It ends by itself with no command", "`workshop merge-after <repo>/<key>` with no order", "skipped for shared files or `max_open_prs` starts by itself once clear", "`drop`, `answer` and `retry` need a stopped or held run", "`answer` and `retry` refuse a run held for shared files or usage", "At a round cap, `rethink` works too", "`answer` needs an agent step or a stopped `ci` watch"):
+        for wanted in ("shared files ends by itself once the other PR opens or merges", "To end it sooner, use `pass`. To end the run, use `drop`", "A gate ends with `approve`, or with a change: `workshop send-to", "On a failure, `send-to` takes an earlier or a later step", "usage hold shows as `held` on a run. It ends by itself with no command", "`workshop merge-after <repo>/<key>` with no order", "skipped for shared files or `max_open_prs` starts by itself once clear", "`drop`, `answer` and `retry` need a stopped or held run", "`answer` and `retry` refuse a run held for shared files or usage", "At a round cap, `rethink` works too", "Where someone else pushed, `retry` goes on from the PR's head"):
             with self.subTest(wanted=wanted):
                 self.assertIn(wanted, holds)
 

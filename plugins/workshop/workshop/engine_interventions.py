@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import answers, features, hidden, ticket_copy
+from . import answers, features, hidden, stops, ticket_copy
 from .card import parse
 from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
@@ -68,9 +68,11 @@ class Interventions:
                 return run
             if parsed := self._ticket_action(guidance[-1]):
                 try:
-                    return self._act(run, *parsed)
+                    if acted := self._act(run, *parsed):
+                        return acted
+                    guidance[-1] = parsed[1]  # an answer goes on as a plain comment does
                 except KeyError as refused:
-                    if parsed[0] not in ("send-to", "refused"):
+                    if parsed[0] != "send-to" and not isinstance(refused, stops.Refused):
                         raise
                     self._post(run, str(refused.args[0]))
                     run.blocked_at = max(c.at for c in comments)  # or each tick answers it again
@@ -93,22 +95,31 @@ class Interventions:
 
     def _ticket_action(self, text: str) -> tuple[str, str] | None:
         parts = text.split(None, 2)
-        if len(parts) < 2 or parts[0] != self.command or parts[1] not in ("retry", "pass", "drop", "send-to", "reject"):
+        if len(parts) < 2 or parts[0] != self.command or parts[1] not in ("approve", "answer", "retry", "pass", "drop", "send-to", "reject"):
             return None
         said = parts[2].strip() if len(parts) > 2 else ""
         old = parts[1] == "reject" or parts[1] == "retry" and re.search(r"(?<!\S)--to(=|\s|$)", re.sub(r'"[^"]*"|`[^`]*`', "", said))
         return "refused" if old else parts[1], said
 
-    def _act(self, run: Run, word: str, note: str) -> Run:
-        if word == "retry":
-            return self.retry(run, note, replied=True)  # the comment is the reply
+    def _act(self, run: Run, word: str, note: str) -> Run | None:
+        """What a comment asks for, or nothing where it answers a question."""
         step, words = [*note.split(None, 1), "", ""][:2]
         if word == "refused" or word == "send-to" and not step:
-            raise KeyError(f"Nothing was done. Write `{self.command} send-to <step> <note>` to move the run to a step.")
+            raise stops.Refused(f"Nothing was done. Write `{self.command} send-to <step> <note>` to move the run to a step.")
+        stops.check(run, word, self.command)
+        if word in stops.TAKES and at_gate(run):
+            raise stops.Refused(f"A comment settles no gate, so nothing was done. Use {stops.ways(run)}.")
+        if word in ("approve", "answer") and not stops.kind(run):
+            raise stops.Refused(f"{run.key} isn't stopped, so nothing was done.")
+        if word == "answer":
+            if not note:
+                raise stops.Refused(f"Nothing was done. Write `{self.command} answer <text>`.")
+            return None
+        if word == "retry":
+            return self.retry(run, note, replied=True)  # the comment is the reply
         self.comment = True
         try:
             if word == "send-to":
-                self._check(run, "retry")  # refuses a gate, which takes no comment
                 return self.send_to(run, step, words)
             return {"pass": self.accept, "drop": self.drop}[word](run, note)
         finally:
@@ -133,12 +144,12 @@ class Interventions:
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             if run.landed == "dropped" and run.reason == TICKET_CLOSED and not (run.on_a_pr or run.preparing):  # those start by other commands
                 raise KeyError(f"{run.key} ended as its ticket was closed. Open the ticket again, then run `workshop start {run.repo} {run.key} --restart`")
-            raise KeyError(f"{run.key} isn't stopped")
+            raise stops.Refused(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
-            raise KeyError(f"{run.key} is at a gate: use workshop approve or send-to")
+            raise stops.Refused(f"{run.key} is at a gate: use {stops.ways(run)}")
         if word == "pass" and kind not in PASSABLE and not (timed and _on_files(run)) and not self._watching_stopped(run):
-            raise KeyError(f"{run.key} has no stopped step to pass")
+            raise stops.Refused(f"{run.key} has no stopped step to pass. Use {stops.ways(run, but='pass') or 'no command'}")
 
     def _lose_go(self, run: Run, why: str) -> None:
         """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
@@ -228,6 +239,8 @@ class Interventions:
             run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
         if to:
             return self._send_back(run, note, to, stopped=True, accept_hooks=accept_hooks)
+        if person and self._watching_stopped(run) and moved(run):  # running it again would only stop here again
+            return self._watch_on(run, note)
         self._lose_go(run, "was retried")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
@@ -555,10 +568,10 @@ class Interventions:
             chosen = [] if [place.lower() for place in chosen] == ["none"] else chosen
             if unknown := [place for place in chosen if name_of(place) not in self.publishers]:
                 named = ", ".join(self.publishers) or "none"
-                raise KeyError(f"No publisher is set up for {'; '.join(unknown)}. The publishers are: {named}. Answer `{PLACES_ANSWER}` with places that start with one, or `{PLACES_ANSWER} none` for the ticket alone")
+                raise KeyError(f"No publisher is set up for {'; '.join(unknown)}. The publishers are: {named}. Type `{PLACES_ANSWER}` with places that start with one, or `{PLACES_ANSWER} none` for the ticket alone")
             page = self.store.files(run) / PAGE / "index.html"
             if (theirs := for_lead(chosen, self.publishers)) and not page.is_file():
-                raise KeyError(f"{'; '.join(theirs)} needs a page to publish, and {page} is missing. Send the report back with a note that asks for the page, or answer `{PLACES_ANSWER}` with other places")
+                raise KeyError(f"{'; '.join(theirs)} needs a page to publish, and {page} is missing. Send the report back with a note that asks for the page, or type `{PLACES_ANSWER}` with other places")
         self._log_answer(run, "approved")
         if run.analysing:
             (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
@@ -825,8 +838,6 @@ class Interventions:
         step = run.current
         if run.independent and run.offered and run.status == "waiting":
             return self.close_offer(run, text)
-        if person and self._watching_stopped(run):
-            return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if run.check_of:
@@ -900,9 +911,9 @@ class Interventions:
         return self.advance(run)
 
     def _watch_on(self, run: Run, text: str) -> Run:
-        """Your answer at a stopped ci step takes the PR's head as it is now, pushing a fix that hadn't gone yet, and watches its checks."""
+        """Your retry where someone else pushed takes the PR's head as it is now, pushing a fix that hadn't gone yet, and watches its checks."""
         self._rearm(run)
-        self._intervened(run, "answer")
+        self._intervened(run, "retry", said=text or "retry")
         self._keep_guidance(run, text)
         self._fresh_rounds(run)
         run.status, run.reason, run.blocked_at = "running", "", 0.0
@@ -957,6 +968,7 @@ class Interventions:
         self.tools.focus(pane)
         return pane
 
+    @stops.only_fitting
     def choices(self, run: Run) -> tuple[list[tuple[str, str, str]], str, str]:
         """What you can say at this stop: options as label, command and words, then what a typed answer means, and its command."""
         step = run.current or {}
@@ -982,10 +994,10 @@ class Interventions:
             return [], "The publisher and its link, such as `artifact https://claude.ai/...`", "published"
         if run.status == "waiting" and run.edit_digest:
             return [], "A note for the agent, which turns the diff down", "retry"
-        if run.status == "waiting":
-            return [], "Your answer", "retry"
-        if self._watching_stopped(run) and moved(run):  # running it again would only stop here again
-            return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
+        if stops.kind(run) in (stops.QUESTION, stops.REVIEW_QUESTION):
+            return [], "Your answer", "answer"
+        if self._watching_stopped(run) and moved(run):
+            return [("Go on from the PR's head", "retry", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "retry"
         if stopped_as(run, "question") and run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             asked = parse(self._report(run, step).read_text(encoding="utf-8", errors="replace"))[1] if (fix := fix_step(run)) and self._report(run, step).exists() else []
             return [("Go with its recommendation", f"send-to {fix}" if any(card.picked() in card.fixes for card in asked) else "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"

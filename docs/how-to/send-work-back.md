@@ -51,20 +51,21 @@ Only a step you choose renames anything. The gate's own step doesn't, and nor do
 
 ## Concluding a stopped run
 
-A stopped run always has a way out: `a` or `d` on the board, or from the terminal or the ticket:
+A stopped run always has a way out: `a` or `d` on the board, or from the terminal or the ticket. [Each kind of stop](../reference/commands.md#answering-a-stop) takes some of these:
 
 | Terminal | Your own ticket comment | Does |
 |---|---|---|
-| `workshop retry` | `/ai retry [note]`, or any plain comment | Runs the step again, with your note as guidance |
-| `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps, and a `ci` step that stopped while watching checks |
+| `workshop answer <key> "<text>"` | `/ai answer <text>`, or any plain comment | Answers a question. The agent gets your words |
+| `workshop retry` | `/ai retry [note]`, or any plain comment | Runs a failed step again, with your note as guidance |
+| `workshop pass` | `/ai pass [note]` | Takes a failed step as good enough, even over a reviewer, and moves on. It works on agent and command steps, and on a `ci` step that stopped while watching checks |
 | `workshop send-to <key> <step> [note]` | `/ai send-to <step> [note]` | Moves the run to an earlier or later step |
 | `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped`, and [removes its checkout if it holds no work](../reference/workflow.md#answering) |
 
-At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
+At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`.
 
 One budget stop comes before a build starts: a step up its [effort ladder](../../plugins/workshop/workshop/features/ladder.md#the-budget) did not fit. There `pass` and `retry` both start the build on that rung.
 
-Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and gates still need `approve`, `send-to` or `answer` from the terminal.
+Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and a comment settles no gate. A comment with a command that doesn't fit the stop gets one reply with those that do.
 
 ## A ticket that keeps failing
 

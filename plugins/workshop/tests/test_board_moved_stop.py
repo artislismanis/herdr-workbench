@@ -428,7 +428,7 @@ class MovedStop(unittest.TestCase):
                 self.type_in("same words")
                 self.enter()
         self.assertEqual(self.drain(), [])
-        self.assertEqual((self.board.asking.command, self.board.asking.stop[2]), ("retry", "Dev asks: which column?"))
+        self.assertEqual((self.board.asking.command, self.board.asking.stop[2]), ("answer", "Dev asks: which column?"))
 
     def test_a_card_opened_again_at_the_old_stop_offers_no_unsent_answer(self):
         with mock.patch("workshop.board.left", return_value=True):

@@ -1610,7 +1610,7 @@ class Questions(Case):
     def test_a_question_answered_on_the_board_says_so(self):
         run = self.asked()
         before = len(self.source.reports)
-        self.engine.retry(run, "Use v2", where="on the board")
+        self.engine.answer(run, "Use v2", where="on the board")
         self.assertEqual(self.source.reports[before:], ["[ai] No longer needed: answered on the board."])
 
     def test_a_question_answered_with_workshop_answer_gets_the_note(self):
@@ -1624,12 +1624,12 @@ class Questions(Case):
         self.assertEqual(self.engine.unblock(run).status, "running")
         self.assertEqual(self.noted(), [])
 
-    def test_a_retry_comment_on_the_ticket_gets_no_note(self):
+    def test_an_answer_comment_on_the_ticket_gives_the_agent_the_words_and_gets_no_note(self):
         run = self.asked()
-        self.source.said = [Comment(run.blocked_at + 1, True, "me", "/ai retry Use v2")]
-        self.engine.unblock(run)
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", "/ai answer Use v2")]
+        self.assertEqual(self.engine.unblock(run).status, "running")
         self.assertEqual(self.noted(), [])
-        self.assertIn("[ai] Retrying tasks. Use v2", self.source.reports)
+        self.assertIn("answered:\n\nUse v2\n", self.tools.prompts[-1][1])
 
     def test_a_question_answered_in_the_pane_gets_a_note(self):
         run = self.asked()
