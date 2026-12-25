@@ -31,6 +31,8 @@ The [cell](../../../../docs/reference/pipelines.md#pipelines) of the PR needs no
 
 The review starts where the tick could merge the PR after it. It waits for a free slot and while a merge of this PR waits. A hold, a reply or a fix at work delays it too.
 
+An open thread, asked changes or a missing approval also delays it. The Lead gets the PR until the cause clears, and the review starts then.
+
 This review gives no verdict unless its checkout is at the head the reply pushed. The first review that the cell asks for reads any head. The tick can start a new review over one that stopped. It doesn't where the old review left changes in its checkout.
 
 - A push by a person, a CI fix or a conflict fix gets no review.
@@ -96,7 +98,7 @@ These are left to the Lead, also without a notice:
 
 A stack workshop built with `stack = true` is no GitHub stack. The tick lands it from the bottom, one PR at a time.
 
-An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. Where the merge was the tick's own, it leaves that PR alone until its head changes. A new head gets a new try while the PR is a draft. The mark of the tick on a ready PR holds at that head, and at one the tick pushes. After any other push, the Lead gets the PR. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
+An open thread, asked changes or a missing approval on GitHub is a failed merge. It isn't one while [a reply push](#a-head-a-reply-run-pushed) waits for its review to start. A failed merge is told once, with its reason. Where the merge was the tick's own, it leaves that PR alone until its head changes. A new head gets a new try while the PR is a draft. The mark of the tick on a ready PR holds at that head, and at one the tick pushes. After any other push, the Lead gets the PR. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
 
 Once the tick has marked a PR ready, you are told of a failed check. You are also told if checks it waits for run too long. The tick then gives up, after the same time as any waiting merge.
 

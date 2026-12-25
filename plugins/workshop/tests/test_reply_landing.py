@@ -119,6 +119,24 @@ class ReplyLanding(Replied):
         self.report(BLOCKED)
         self.assertEqual((self.tick(), self.saved()), ([], ("leave", "an independent review of this commit asks for changes")))
 
+    def test_a_thread_or_asked_changes_at_the_first_tick_only_delay_the_review(self):
+        for why, spoil, clear in (
+            ("it has an open thread", lambda: setattr(self.tools, "open_threads", lambda url: 1), lambda: setattr(self.tools, "open_threads", lambda url: 0)),
+            (f"{URL} has changes requested", lambda: self.tools.pr.update(reviewDecision="CHANGES_REQUESTED"), lambda: self.tools.pr.update(reviewDecision="")),
+        ):
+            with self.subTest(why):
+                self.doCleanups()
+                self.setUp()
+                self.push_by_reply()
+                spoil()
+                self.assertEqual((self.tick(), self.saved(), self.kinds("merge_held")), ([], ("leave", why), []))
+                review_tick(self)
+                clear()
+                review_tick(self)
+                self.assertEqual(self.started(), 1)
+                self.report(CLEAN)
+                self.assertEqual(self.tick(), [(URL, "b2")])
+
     def test_a_passing_ai_review_in_the_reply_run_changes_nothing(self):
         self.push_by_reply(passed={"ai-review": ["t", "b2"]})
         self.assertEqual((self.tick(), self.saved()), ([], ("wait", DUE)))

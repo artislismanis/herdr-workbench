@@ -482,8 +482,10 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
             return "held", why
     if why := review_hold(engine, name, url, cells[-1], reviewed, head, run.pushed, checked):
         if why == DUE:  # a rule below can still leave the PR, and then no review starts: features/land.md
-            found = last_rules(engine, cfg, url, cells, stack, layers)
-            return found if found[0] else ("wait", why)
+            kind, said = last_rules(engine, cfg, url, cells, stack, layers)
+            if kind == "refuse":  # a failed merge marks the head as tried, which gets no review: features/land.md
+                return "leave", said
+            return (kind, said) if kind else ("wait", why)
         return "wait" if why == RUNNING else "leave", why
     seen, checks = engine.tools.checks(url)
     if seen != head:
