@@ -69,7 +69,7 @@ def holds(engine: Engine, run: Run, head: str) -> str:
         return "its second check hasn't ended"
     recorded = last_verdict(engine.store, run)
     if recorded and (why := _against(engine, run.repo, recorded)):
-        return f"{why}. {YOURS}"
+        return why if why == NONE_YET else f"{why}. {YOURS}"
     try:
         text = (engine.store.files(run) / SECOND_CHECK).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -140,6 +140,8 @@ def _against(engine: Engine, name: str, record: dict[str, str]) -> str:
         if not check:
             return "its second check gave no verdict"
         return "its second check hasn't ended" if check.status == "running" else f"its second check, {check.key}, stopped with no verdict"
+    if record.get("url") and "verdict" not in record:  # from _record()
+        return NONE_YET
     return "" if record.get("verdict") == "safe" else f"its record in {SECOND_VERDICTS} has no valid verdict"
 
 
@@ -309,7 +311,15 @@ def _due(engine: Engine, run: Run) -> str:
     return "" if run.proof_laid or engine.tools.changes(work) else engine.tools.head(work)
 
 
+def _record(engine: Engine, run: Run) -> None:
+    """Gives the PR of a run that is due a check a record, so a merge waits for a verdict even once a restart has dropped the run's link to it."""
+    said, key = second_verdicts(engine.store), pr_key(run.pr)
+    if key and key not in said and _past_reviews(run):
+        engine.store.write(SECOND_VERDICTS, said | {key: {"url": run.pr}})
+
+
 def _start(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
+    _record(engine, run)  # before any return, as each wait below leaves the PR open to a merge
     if run.hold_reason or run.status not in ("running", "done") or not _past_reviews(run) or _fixing_conflict(run) or not (head := _due(engine, run)) or head == run.check_tried == _named(engine, run):
         return
     pending = engine.store.read(MERGING).get(run.pr)

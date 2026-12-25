@@ -51,9 +51,11 @@ A finding blocks only where it says [why it blocks](blocking_lines.md). It needs
 
 A `NOT_SAFE` with nothing but notes counts as `safe`. One with no finding at all stays `not safe`.
 
-Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes to the record as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and ticket.
+Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes a record once the PR waits for its first check. The next write comes as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and ticket.
 
-A restarted run has no PR link. Its next check looks one up. Workshop drops the record once that PR merges and its text has every note. A closed PR keeps it, in case you open it again.
+A restarted run has no PR link. Its next check looks one up. The record of the old PR still stops the Lead.
+
+Workshop drops a record once its PR merges and its text has every note. A closed PR keeps its record, in case you open it again.
 
 Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Lead. The `not safe` stays until a later check of that commit says `safe`.
 
@@ -125,7 +127,7 @@ A planted report can also pass where setting it aside does not help:
 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
 - The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check waits to start or runs. A check that stopped or failed to start holds the PR too. The same goes for a record with no valid verdict. It goes for a `safe` of an older commit too, unless a waiting merge only brought in the base. A PR stacked above one of these is held too. Each refusal says why.
-- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. One case differs. A restart before the first check starts lets the Lead merge. The new run has no PR link yet. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice. The board also lists the PR [under Needs you](land.md#where-the-board-lists-it).
+- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. One case differs. The record of a new PR comes at the next tick. A restart before that tick lets the Lead merge. To merge a held PR yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice. The board also lists the PR [under Needs you](land.md#where-the-board-lists-it).
 - The card of `M` says what `second-checks.json` holds against that PR alone.
 - A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
 - The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.

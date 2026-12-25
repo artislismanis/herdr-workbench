@@ -200,7 +200,7 @@ class BeforeItsFirstCheck(AtCi):
         self.assertEqual((run.phase, run.pushed), ("pushed", "commit2"), run.reason)
         self.full = True
         self.tick_on(run.pushed)
-        self.assertEqual((self.read(), self.verdicts()), ([], {}))
+        self.assertEqual((self.read(), self.verdicts()), ([], {"o/r#9": {"url": checks.URL}}))
         with self.assertRaisesRegex(ToolError, f"pull/9 {self.NONE_YET}"):
             self.merged(head=run.pushed)
         self.full = False
@@ -232,6 +232,88 @@ class BeforeItsFirstCheck(AtCi):
                 self.delivery(cell=cell, status="done")
                 self.engine.person = person
                 self.assertEqual(self.merged(), [(checks.URL, "one")])
+
+
+class AfterARestart(Conflicts):
+    """A new run of the ticket has no link to the PR the old run opened, and no check has read that PR."""
+
+    merged = checks.Lands.merged
+    restart = checks.Lands.restart
+    HELD = "pull/9 waits for you: it has no second check yet"
+
+    def waiting(self, **fields):
+        """A covered run whose check waits for a slot, after one tick."""
+        run = self.delivery(**{"status": "done"} | fields)
+        self.full = True
+        self.tick()
+        self.assertEqual(self.read(), [])
+        return run
+
+    def refused(self, url=checks.URL):
+        with self.assertRaisesRegex(ToolError, self.HELD):
+            self.merged(url)
+
+    def test_the_pr_and_one_above_it_stay_held_over_each_restart_and_tick(self):
+        self.waiting()
+        self.tools.below = (checks.URL,)
+        for _ in range(2):
+            self.restart()
+            self.tick()
+            self.assertEqual(self.run_().pr, "")
+            self.refused()
+            self.refused(checks.NEXT)
+
+    def test_a_drop_before_the_restart_changes_nothing(self):
+        self.engine.drop(self.waiting(status="parked"))
+        self.restart()
+        self.refused()
+
+    def test_a_lower_risk_on_the_new_run_does_not_let_the_lead_merge(self):
+        self.waiting()
+        self.engine.start("repo", "DE-1", self.root, "main", checks.to_draft(), self.source, restart=True, cell="S-low")
+        self.refused()
+
+    def test_every_wait_of_the_check_keeps_the_hold(self):
+        for name, fields in (("a run on hold", {"hold_reason": "wait"}), ("a stopped run", {"status": "parked"}), ("a conflict fix", {"status": "running", "base_tip": "new"})):
+            with self.subTest(name):
+                self.setUp()
+                self.delivery(**fields)
+                self.tick()
+                self.assertEqual(self.read(), [])
+                self.restart()
+                self.refused()
+
+    def test_a_safe_check_of_the_new_run_lifts_it(self):
+        self.waiting()
+        self.restart()
+        run = self.run_()
+        self.tools.pr = checks.URL  # the branch still has its PR
+        run.status, run.step = "done", len(run.pipeline["steps"])
+        self.engine.save(run)
+        self.full = False
+        self.tick()
+        self.report(checks.SAFE)
+        self.assertEqual(self.merged(), [(checks.URL, "one")])
+
+    def test_the_tick_waits_for_that_check_and_leaves_nothing_to_you(self):
+        self.waiting()
+        self.restart()
+        run = self.run_()
+        run.status, run.pr = "done", checks.URL
+        self.engine.save(run)
+        self.assertEqual(self.held(), ("held", "it has no second check yet"))
+
+    def test_your_own_merge_a_merged_pr_and_a_risk_that_gets_no_check_leave_no_hold(self):
+        self.waiting()
+        self.restart()
+        self.engine.person = True
+        self.assertEqual(self.merged(), [(checks.URL, "one")])
+        for fields in ({"cell": "S-low"}, {"merged_by": "someone"}, {"landed": "merged"}):
+            with self.subTest(fields):
+                self.setUp()
+                self.waiting(**fields)
+                self.restart()
+                self.assertEqual(self.verdicts(), {})
 
 
 class AnAnswerFromBeforeThePush(Conflicts):
