@@ -214,7 +214,7 @@ The retry rules, [the Operator](lead-agent.md) and the cards read the code first
 - The card of a review at a real round cap offers the rethink.
 - For a held run, the card goes by `code_before_hold`.
 
-The code also helps set the [kind of a stop](commands.md#answering-a-stop), and so the commands it takes. A run that waits with the code `budget` or `broken` counts as a failure.
+The code also helps set the [kind of a stop](commands.md#answering-a-stop), and so the commands it takes. A run that waits with the code `budget` or `broken` counts as a failure. A stopped agent step with the code `question` takes `answer` too.
 
 `on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The Operator then reads a denied question and a round cap from the text too.
 

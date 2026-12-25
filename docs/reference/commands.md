@@ -94,23 +94,26 @@ Each kind of stop takes the commands that fit it:
 | A gate that names no step for a change | `approve`, `send-to`, `answer` |
 | A question | `answer` |
 | A question a review asks before it ends | `answer`, `send-to` |
+| A question a step ends with | `answer`, `retry`, `override`, `send-to` |
 | A failure | `retry`, `override`, `send-to` |
 | A diff to a protected file | `apply-edit`, `retry`, `override`, `send-to` |
 | A page that waits to be published | `published`, `retry`, `send-to` |
 
 Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any the row lacks. It changes nothing and prints the commands that fit. The board, the cards and `/ai` comments go by the same table, which is `FITS` in `stops.py`.
 
+A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. It leaves out `send-to` where no step can be named. That goes for a sweep proposal, a gate after the merge or deploy, and a second check.
+
 - The kind comes from the state, step and [reason code](run-files.md#what-reads-the-reason-code) of the run, never from the text of the stop.
-- A sweep proposal names no step for a change. Nor does a gate after the merge or deploy, or one with no step set in the pipeline.
-- A question counts as one a review asks only where that review can send work to the build.
-- A step over its budget and a run with `stop` in `held_as` are failures.
+- A step ends with a question where an agent step stopped with the code `question`. Any other run with `stop` in `held_as` is a failure.
+- A step over its budget is a failure too. So is a wait that no agent can read an answer to.
+- A question counts as one a review asks only where that review can send work to the build. A gate names no step for a change where the pipeline sets none.
 - Every other command keeps its own rules, such as `drop`, `talk`, `hold` and `rethink`.
 
 `workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-work-items), places replace where it goes, split by `;`. At the gate of a plan, you can add the words of [the option the plan is built on](../../plugins/workshop/workshop/features/gate_pick.md#your-pick-goes-to-the-next-agents). Any other words approve nothing.
 
 `workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 
-`workshop answer`: Answers an agent's question. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
+`workshop answer`: Answers an agent's question. Where the step ended with the question, it starts again with your words in its prompt. An agent still in its pane gets them there. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 

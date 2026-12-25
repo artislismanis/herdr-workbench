@@ -1,6 +1,7 @@
 """Each kind of stop takes the commands that fit it: docs/reference/commands.md, Answering a stop."""
 
 import isolation  # noqa: F401
+import itertools
 import os
 import random
 import re
@@ -12,19 +13,23 @@ import test_send_to
 from workshop import __main__ as cli, stops
 from workshop.board import Board
 from workshop.card import spell
-from workshop.features import hold
+from workshop.engine_base import MOVED, PLACES
+from workshop.features import catch_up, hold
 from workshop.launch import state_root
+from workshop.pipeline import load
 from workshop.sources import Comment
 from workshop.stopcards import cards
 from workshop.tick import tick
 from test_retry_hooks_person import BOARD, TERMINAL
 
 REPO = Path(__file__).resolve().parents[3]
+PIPELINES = sorted(path.stem for path in (REPO / "plugins/workshop/pipelines").glob("*.toml"))
 STANDS = {
     stops.GATE: ("approve", "wait", "gated", {"reason": "Accept the plan?"}),
     stops.OPEN_GATE: ("approve", "wait", "gated", {"reason": "Release it?"}),
     stops.QUESTION: ("tasks", "wait", "ticket", {"reason": "tasks asks: Which API?"}),
     stops.REVIEW_QUESTION: ("ai-review", "wait", "ticket", {"reason": "ai-review asks: Is it right?"}),
+    stops.STEP_QUESTION: ("ai-review", "stop", "ticket", {"reason": "ai-review says BLOCKED.", "reason_code": "question"}),
     stops.FAILURE: ("qa", "stop", "ticket", {}),
     stops.EDIT: ("build", "wait", "ticket", {"edit_digest": "abc", "reason": "Apply this diff?"}),
     stops.PAGE: ("", "wait", "analysis", {"reason": "The Principal publishes the page."}),
@@ -114,7 +119,7 @@ class Table(test_send_to.Sends):
             self.setUp()
             run = self.stand(kind)
             for run.reason in TEXTS:
-                for run.reason_code in ("", "unknown", "from-later"):
+                for run.reason_code in ("question",) if kind == stops.STEP_QUESTION else ("", "unknown", "from-later"):
                     self.assertEqual(stops.kind(run), kind, (run.reason, run.reason_code))
         self.setUp()
         self.assertEqual(stops.kind(self.stand(stops.QUESTION, reason_code="budget")), stops.FAILURE)
@@ -160,7 +165,7 @@ class Table(test_send_to.Sends):
             for card in cards(self.engine, run):
                 offered += [card.command, *(command for _, command, _ in card.options)]
             governed = {command.partition(" ")[0] for command in offered} & set(stops.TAKES)
-            self.assertLessEqual(governed, set(stops.FITS[kind]), (turn, kind, run.reason, offered))
+            self.assertLessEqual(governed, set(stops.takes(self.engine, run)), (turn, kind, run.reason, offered))
             seen[kind] = seen.get(kind, 0) + 1
         self.assertEqual(set(seen), set(stops.FITS))
         self.assertGreater(min(seen.values()), 2, seen)
@@ -170,7 +175,7 @@ class Table(test_send_to.Sends):
         for turn in range(150):
             self.setUp()
             run, way = self.any_stop(dice), dice.choice(list(seen))
-            command = dice.choice([one for one in SENT if one not in stops.FITS[stops.kind(run)]])
+            command = dice.choice([one for one in SENT if one not in stops.takes(self.engine, run)])
             words = [dice.choice(TEXTS) or "Yes" for _ in SENT[command]]
             before = self.all_of_it()
             with self.subTest(turn=turn, way=way, kind=stops.kind(run), command=command):
@@ -238,6 +243,88 @@ class Table(test_send_to.Sends):
                 tick(self.engine, {"repos": {}, "max_active": 9})
         self.assertEqual([self.engine.store.find(f"repo/{key}").stands for key in ("DE-1", "DE-2")], ["wait", "working"])
         self.assertEqual(sum("takes no `retry`" in text for text in self.source.reports[said:]), 1)
+
+    def walked(self, pipeline, step, status, **fields):
+        """A new run at this state, with what each command needs beside it."""
+        self.setUp()
+        self.engine.publishers["artifact"] = {"name": "artifact", "lead": True}
+        self.source.queued = lambda: []  # read as a queue step is passed
+        run = self.at(step, status, pipeline, blocked_at=900.0, **fields)
+        (self.kept() / PLACES).write_text("artifact: Spend\n", encoding="utf-8")
+        if run.current and run.current.get("proposals"):
+            (self.kept() / "proposals.json").write_text('[{"action": "skip"}]', encoding="utf-8")  # an approve that files nothing
+            self.engine._report(run, run.pipeline["steps"][run.index_of(run.current["report"])]).write_text("Swept.\n", encoding="utf-8")
+        return run
+
+    def named(self, run):
+        """Each command a refusal, a choice or a card names at this stop, with each step it can be given."""
+        options, _, typed = self.engine.choices(run)
+        offered = [typed, *(command for _, command, _ in options)]
+        for card in cards(self.engine, run):
+            offered += [card.command, *(command for _, command, _ in card.options)]
+        offered += re.findall(r"(?:workshop|`/ai) ([a-z-]+)", stops.ways(self.engine, run))
+        found = {command for command in offered if command.partition(" ")[0] in stops.TAKES}
+        if "send-to" in found:
+            found = found - {"send-to"} | {f"send-to {step}" for step in self.engine.nameable(run)}
+        return sorted(found)
+
+    def test_each_command_a_stop_names_works_there(self):
+        sent = {"approve": [], "send-to": ["Do it again"], "answer": ["Yes"], "retry": ["Go on"], "override": ["Fine"], "published": ["artifact", "https://claude.ai/artifact/1"]}
+        walked = 0
+        for pipeline in PIPELINES:
+            ids = [one["id"] for one in load(pipeline)["steps"]]
+            for step, status, merged, code in itertools.product([*ids, ""], ("stop", "wait"), ("", "them"), ("", "question")):
+                state = (pipeline, step, status, {"merged_by": merged, "reason_code": code})
+                run = self.walked(*state[:3], **state[3])
+                self.assertTrue(stops.takes(self.engine, run), state)
+                for command in self.named(run):
+                    with self.subTest(state=state, command=command):
+                        self.walked(*state[:3], **state[3])
+                        name, _, to = command.partition(" ")
+                        code_, _, err = self.run_main(name, "repo/DE-1", *filter(None, [to]), *sent[name], **TERMINAL)
+                        self.assertEqual(code_, 0, err)
+                        walked += 1
+        self.assertGreater(walked, 1000)
+
+    def test_no_agent_reads_an_answer_at_another_kind_of_step(self):
+        for status in ("stop", "wait"):
+            with self.subTest(status=status):
+                self.setUp()
+                run = self.at("qa", status, reason_code="question")
+                self.assertEqual(stops.kind(run), stops.FAILURE)
+                before = self.all_of_it()
+                code, _, err = self.run_main("answer", "repo/DE-1", "Yes", **TERMINAL)
+                self.assertEqual((code, "takes no `answer`" in err, self.all_of_it()), (1, True, before), err)
+
+    def test_a_held_question_of_a_step_keeps_its_commands(self):
+        self.stand(stops.STEP_QUESTION)
+        hold.hold(self.engine, ["hold", "repo/DE-1", "Later"])
+        run = self.engine.store.find("repo/DE-1")
+        self.assertEqual((run.code_before_hold, stops.kind(run), stops.takes(self.engine, run)), ("question", stops.STEP_QUESTION, stops.FITS[stops.STEP_QUESTION]))
+
+    def test_a_gate_with_no_step_to_name_takes_approve_and_answer_alone(self):
+        for state in (("gated", "approve", {"merged_by": "them"}), ("gated", "approve", {"deployed": "preprod"}), ("sweep-docs", "decide", {})):
+            with self.subTest(state=state):
+                run = self.walked(state[0], state[1], "wait", **state[2])
+                before = self.all_of_it()
+                code, _, err = self.run_main("send-to", "repo/DE-1", "tasks", "No", **TERMINAL)
+                self.assertEqual((code, self.all_of_it()), (1, before), err)
+                self.assertIn('takes no `send-to`. Nothing was done. Use `workshop approve repo/DE-1` or `workshop answer repo/DE-1 "<text>"`.', err)
+                [card] = cards(self.engine, run)
+                options, _, typed = self.engine.choices(run)
+                named = {typed, card.command, *(command for _, command, _ in [*options, *card.options])}
+                self.assertEqual(named - {"drop-it"}, {"approve", "answer"})
+                self.comment(run, "/ai send-to")
+                self.assertIn("takes no `send-to`", self.source.reports[-1])
+
+    def test_a_retry_where_someone_else_pushed_is_logged_and_counted_as_one_retry(self):
+        self.at("ci", phase="pushed", reason=f"The PR {MOVED}.", reason_code="changed", pr="https://github.com/o/r/pull/9")
+        code, _, err = self.run_main("retry", "repo/DE-1", "I looked", **TERMINAL)
+        self.assertEqual(code, 0, err)
+        events = self.engine.store.history()
+        self.assertEqual([(e["type"], e.get("note")) for e in events if e["type"] in ("retried", "answered")], [("retried", "I looked")])
+        retried, answered = catch_up.retries_and_answers(events)
+        self.assertEqual(([one["why"] for one in retried], answered), (["I looked"], []))
 
     def test_the_docs_and_the_skill_have_the_same_table(self):
         for page in ("docs/reference/commands.md", "claude/skills/operate-workshop/SKILL.md"):

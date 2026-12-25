@@ -514,7 +514,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
 
         run = engine.store.find(argv[1])
         try:
-            stops.check(run, sent)
+            stops.check(engine, run, sent)
         except stops.Refused as refused:
             if question_guard.needs_click(engine, run):
                 raise stops.Refused(f"{refused.args[0]} {question_guard.to_the_box(f'{run.repo}/{run.key}')}") from None

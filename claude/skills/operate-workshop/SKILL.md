@@ -49,11 +49,14 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo. Each kind of stop
 | A gate that names no step for a change | `approve`, `send-to`, `answer` |
 | A question | `answer` |
 | A question a review asks before it ends | `answer`, `send-to` |
+| A question a step ends with | `answer`, `retry`, `override`, `send-to` |
 | A failure | `retry`, `override`, `send-to` |
 | A diff to a protected file | `apply-edit`, `retry`, `override`, `send-to` |
 | A page that waits to be published | `published`, `retry`, `send-to` |
 
-Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any the row lacks. It changes nothing and prints the commands that fit. Take the command from the choices in `explain --json`, or from that message.
+Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any the row lacks. It also refuses `override` or `send-to` where that can't act on the run. It changes nothing and prints the commands that fit. Take the command from the choices in `explain --json`, or from that message.
+
+- A question a step ends with is one such as a `tasks` step that ended `BLOCKED`. `answer` starts the step again with your words in its prompt.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `override`. To end the run, use `drop`.
 - A gate ends with `approve`, or with a change: `workshop send-to <repo>/<key> <step> "<note>"`. A change with no step to go to, or a no to a proposal, goes with `answer`.

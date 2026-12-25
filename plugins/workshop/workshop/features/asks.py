@@ -578,7 +578,7 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
     found = option(one, choice)
     if found is None:
         if not one.cards:
-            ways = " or ".join([*([stops.ways(one.run)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"])  # a gate can't be settled unread
+            ways = " or ".join([*([stops.ways(engine, one.run)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"])  # a gate can't be settled unread
             unread = f"Decision {number}'s card can't be read. Run {ways}."
             raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)

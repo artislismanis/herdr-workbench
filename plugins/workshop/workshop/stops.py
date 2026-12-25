@@ -14,6 +14,7 @@ GATE = "A gate"
 OPEN_GATE = "A gate that names no step for a change"
 QUESTION = "A question"
 REVIEW_QUESTION = "A question a review asks before it ends"
+STEP_QUESTION = "A question a step ends with"
 FAILURE = "A failure"
 EDIT = "A diff to a protected file"
 PAGE = "A page that waits to be published"
@@ -22,6 +23,7 @@ FITS = {
     OPEN_GATE: ("approve", "send-to", "answer"),
     QUESTION: ("answer",),
     REVIEW_QUESTION: ("answer", "send-to"),
+    STEP_QUESTION: ("answer", "retry", "override", "send-to"),
     FAILURE: ("retry", "override", "send-to"),
     EDIT: ("apply-edit", "retry", "override", "send-to"),
     PAGE: ("published", "retry", "send-to"),
@@ -38,8 +40,9 @@ def kind(run: Run) -> str:
     """The kind of the stop a run is at, or nothing where it isn't stopped. The one place that tells them apart."""
     if run.stands not in ("stop", "wait"):
         return ""
+    reads = (run.current or {}).get("kind") == "agent"  # an agent step, the only kind that can read an answer
     if run.stands == "stop":
-        return FAILURE
+        return STEP_QUESTION if reads and not run.over_budget and own_code(run) == "question" else FAILURE
     if run.found_late:
         return QUESTION
     if run.over_budget or own_code(run) in ("budget", "broken"):
@@ -50,13 +53,20 @@ def kind(run: Run) -> str:
         return GATE if usual(run) else OPEN_GATE
     if run.analysing and run.current is None:
         return PAGE
+    if not (reads or run.independent and run.offered):
+        return FAILURE
     return REVIEW_QUESTION if fix_step(run) else QUESTION
 
 
-def fits(run: Run, command: str) -> bool:
+def takes(engine: Any, run: Run) -> tuple[str, ...]:
+    """The row of the stop, less what can't act on this run."""
+    return tuple(name for name in FITS.get(kind(run), ()) if engine.can(run, name))
+
+
+def fits(engine: Any, run: Run, command: str) -> bool:
     """Whether the stop takes this command, which can have its step after it."""
-    name, at = command.partition(" ")[0], kind(run)
-    return not at or name not in TAKES or name in FITS[at]
+    name = command.partition(" ")[0]
+    return not kind(run) or name not in TAKES or name in takes(engine, run)
 
 
 def only_fitting(choices: Callable[[Any, Run], Choices]) -> Callable[[Any, Run], Choices]:
@@ -65,7 +75,7 @@ def only_fitting(choices: Callable[[Any, Run], Choices]) -> Callable[[Any, Run],
     @wraps(choices)
     def offered(engine: Any, run: Run) -> Choices:
         options, typed, command = choices(engine, run)
-        return [one for one in options if fits(run, one[1])], typed, command if fits(run, command) else FITS[kind(run)][0]
+        return [one for one in options if fits(engine, run, one[1])], typed, command if fits(engine, run, command) else takes(engine, run)[0]
 
     return offered
 
@@ -81,18 +91,18 @@ def reply(engine: Any, run: Run, text: str, where: str) -> tuple[str, str, Calla
     return ("approve", "", engine.approve) if command == "approve" else ("answer", words, lambda run: engine.reject(run, words))
 
 
-def ways(run: Run, mark: str = "", but: str = "") -> str:
+def ways(engine: Any, run: Run, mark: str = "", but: str = "") -> str:
     """The commands that fit, as you would type them. `mark` opens a comment on the work item."""
-    at, found = kind(run), []
-    for name in FITS.get(at, ()):
+    found = []
+    for name in takes(engine, run):
         said = mark and name in IN_COMMENTS and not at_gate(run)
         words = [mark, name, TAKES[name].replace('"', "")] if said else ["workshop", name, f"{run.repo}/{run.key}", TAKES[name]]
         found += [f"`{' '.join(filter(None, words))}`"] * (name != but)
     return " or ".join(filter(None, [", ".join(found[:-1]), *found[-1:]]))
 
 
-def check(run: Run, command: str, mark: str = "") -> None:
+def check(engine: Any, run: Run, command: str, mark: str = "") -> None:
     """Refuses a command that doesn't fit the stop. For a person's command alone, as workshop answers and retries by itself too."""
-    if not fits(run, command):
+    if not fits(engine, run, command):
         at = kind(run)
-        raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. Use {ways(run, mark)}.")
+        raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. Use {ways(engine, run, mark)}.")
