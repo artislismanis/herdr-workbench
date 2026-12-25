@@ -77,20 +77,34 @@ class FindingTests:
         if (copies := self.store.files(run) / COPIES).exists():
             shutil.rmtree(copies)
 
+    def _forget_own_copies(self, run: Run, step: dict[str, Any]) -> None:
+        """This reviewer's alone, less those of its findings still `pre-existing`, as an open one keeps its test."""
+        report = self._report(run, step)
+        found = findings(report.read_text(encoding="utf-8", errors="replace")) if report.exists() else None
+        still = {finding["id"] for finding in found or [] if finding["kind"] == "pre-existing"}
+        own = self._copy_folder(run, record_key(step, "F1")).parent
+        for copy in own.glob("F*"):
+            if copy.name not in still:
+                shutil.rmtree(copy)
+        for folder in (own, self.store.files(run) / COPIES):
+            if folder.exists() and not any(folder.iterdir()):
+                folder.rmdir()
+
     def _forget_tests(self, run: Run, step: dict[str, Any] | None = None) -> None:
         """All of them, or with `step` that reviewer's."""
         if step:
             self._keep_tests(run, step, {})
-        if not step or not (self.store.files(run) / RECORD).exists():
+        else:
             self._forget_copies(run)
-            for name in (RECORD, REPORT):
-                (self.store.files(run) / name).unlink(missing_ok=True)
+            (self.store.files(run) / RECORD).unlink(missing_ok=True)
+        if not (self.store.files(run) / RECORD).exists():
+            (self.store.files(run) / REPORT).unlink(missing_ok=True)
 
     def _keep_tests(self, run: Run, step: dict[str, Any], held: dict[str, Any]) -> None:
         """Puts these in place of what this reviewer handed on before. The other's stay."""
         record = self.store.files(run) / RECORD
         kept = {key: entry for key, entry in self._held_tests(run).items() if (":" in key) != is_security(step)} | held
-        self._forget_copies(run)  # only what's handed on stays
+        self._forget_own_copies(run, step)
         for key, entry in kept.items():
             for path, content in entry.get("files", {}).items():  # as handed on, for the builder to land
                 copy = self._copy_folder(run, key) / path

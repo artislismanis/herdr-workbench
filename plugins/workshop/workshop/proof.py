@@ -105,13 +105,13 @@ def finding_tests(text: str, kind: str = "blocking") -> dict[str, tuple[str, lis
 def from_another(steps: list[dict[str, Any]], mine: str) -> re.Pattern[str] | None:
     """Matches a disputed bullet that names a step other than `mine`, as each reviewer numbers its own findings."""
     others = "|".join(re.escape(s["id"]) for s in steps if s["id"] != mine)
-    return re.compile(rf"[-*\s]*F\d+ +from +`?(?:{others})(?![\w-])", re.IGNORECASE) if others else None
+    return re.compile(rf"[-*`\s]*F\d+[*`,]* +from +[*`]*(?:{others})(?![\w-])", re.IGNORECASE) if others else None
 
 
 def disputed(text: str, steps: list[dict[str, Any]]) -> set[str]:
     """The findings listed under `## Disputed`, each by its key in the ledger. One that names no step is `ai-review`'s."""
     names = "|".join(re.escape(s["id"]) for s in steps) or "ai-review"
-    bullet = re.compile(rf"^[-*\s]*(F\d+)\b(?: +from +`?({names})(?![\w-]))?", re.IGNORECASE)
+    bullet = re.compile(rf"^[-*`\s]*(F\d+)\b(?:[*`,]* +from +[*`]*({names})(?![\w-]))?", re.IGNORECASE)
     return {finding_key((match[2] or "ai-review").lower(), match[1].upper()) for line in section(text, "disputed") if (match := bullet.match(line))}
 
 

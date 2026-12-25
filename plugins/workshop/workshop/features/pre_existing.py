@@ -164,6 +164,8 @@ def _shown(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, st
     base, head = tested["base"], tested.get("head", {})
     if base["cannot"]:
         return "", f"Workshop's run of its test where the branch began shows nothing, as {base['cannot']}."
+    if not head:  # `begins` stops between the two runs where the review left changes
+        return "", "Workshop didn't run its test on the branch, as the files or the commits of the branch changed."
     if head["result"] == "0":
         return "", "Workshop ran its test, which passes on the branch, so it shows no fault there."
     if base["result"] == "0":

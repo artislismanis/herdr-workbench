@@ -76,14 +76,18 @@ class Proof:
             raise
 
     def _restore_proof(self, run: Run) -> None:
-        """Puts the change's files back where a base run left the base's."""
+        """Puts the change's files back where a base run left the base's. After a test run inside a review, what the test wrote goes too."""
         # An empty path is the current folder to Path and git, and that's someone else's checkout.
         if not run.proof_laid or not run.worktree or not Path(run.worktree).is_dir():
             return
         if run.command_pid:  # a test that couldn't be stopped mustn't run on while its files are swapped
             self.tools.stop_command(run.command_pid)
             run.command_pid = 0
-        self.tools.lay_tree(Path(run.worktree), run.proof_base, run.proof_tree)
+        work = Path(run.worktree)
+        self.tools.lay_tree(work, run.proof_base, run.proof_tree)
+        if run.current and run.current["kind"] == "agent" and self._owned(run) and (now := self.tools.proof_snapshot(work)) != run.proof_tree:
+            self.store.event(run, "discarded", step=run.current["id"], paths=self.tools.touched(work, run.proof_tree, now))
+            self.tools.lay_tree(work, now, run.proof_tree)
         run.proof_laid = False
         self.save(run)
 

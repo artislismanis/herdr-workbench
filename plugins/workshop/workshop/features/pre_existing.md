@@ -29,6 +29,8 @@ A repo with a `test` command and a `qa` step gets this. The reviewer writes a ne
 
 Workshop puts the files from where the branch left its base into the worktree. It adds the test and runs it. Then it does the same with the files of the branch. Each run has the time limit of a `proof` run. The files of the branch go back after each run and at any stop. No agent works in between.
 
+Workshop removes and logs a file the test wrote, unless git ignores it. In a checkout workshop did not make, that file stops the run. A commit by the test stops it too.
+
 `git blame` decides where the test shows nothing:
 
 - The file of the test is missing, leads out of the repo or is there already

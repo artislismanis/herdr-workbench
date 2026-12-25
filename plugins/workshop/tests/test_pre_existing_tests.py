@@ -12,7 +12,8 @@ import test_follow_ups_acceptance as filing
 from test_pre_existing import finding, pipeline
 from workshop import followups
 from workshop.features import note, pre_existing
-from workshop.proof import cannot_run
+from workshop.pipeline import load
+from workshop.proof import cannot_run, disputed, from_another
 from workshop.review import findings
 from workshop.shell import ToolError
 from workshop.store import Run
@@ -273,6 +274,98 @@ class Tests(Old):
         self.engine._forget_tests(self.run_, self.run_.pipeline["steps"][3])
         self.assertEqual(list(self.engine._held_tests(self.run_)), ["F1"])
         self.assertTrue((self.folder / "finding-tests/F1" / PATH).exists())
+
+    def test_what_a_test_writes_goes_and_the_other_side_still_runs(self):
+        self.start().raised()
+        (self.work / "left.txt").write_text("x\n", encoding="utf-8")
+        self.ran(1)
+        self.assertEqual((self.run_.status, self.run_.phase, (self.work / "left.txt").exists()), ("running", "proof-old-head-F1", False))
+        (self.work / "a.py").write_text("over\n", encoding="utf-8")  # the same file on both sides of this run
+        self.ran(0, "1 passed")
+        self.assertEqual((self.run_.status, self.files(), self.by()), ("running", self.change, [{"old": ["F1"]}]))
+        self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "discarded"], ["ai-review"] * 2)
+
+    def test_what_a_test_wrote_goes_at_a_stop_too(self):
+        def noted():
+            with mock.patch.object(self.engine.store, "find", return_value=self.run_):
+                note.note(self.engine, ["note", "repo/old-bug", "Look again", "--stop"])
+
+        def late():
+            self.now += 100_000
+            self.engine.advance(self.run_)
+
+        for name, stop in (("note", noted), ("drop", lambda: self.engine._drop(self.run_, "not now", True)), ("time limit", late)):
+            with self.subTest(name):
+                self.setUp()
+                self.start().raised()
+                (self.work / "left.txt").write_text("x\n", encoding="utf-8")
+                stop()
+                self.assertFalse((self.work / "left.txt").exists())
+                if name != "time limit":  # after that one the run goes on
+                    self.assertEqual(self.files(), self.change)
+
+    def test_a_new_file_in_a_checkout_that_is_not_workshops_stays_and_stops_the_run(self):
+        self.start().raised()
+        (self.work / "left.txt").write_text("x\n", encoding="utf-8")
+        with mock.patch.object(self.engine, "_owned", return_value=False):
+            self.ran(1)
+        self.assertEqual((self.run_.status, (self.work / "left.txt").exists()), ("parked", True))
+        self.assertIn("The proof's old-base-F1 run changed files", self.run_.reason)
+
+    def test_a_test_that_commits_stops_the_run_before_the_branch_side(self):
+        self.start().raised()
+        with mock.patch.object(self.tools, "head", return_value="another"):
+            self.ran(1)
+        self.assertEqual((self.run_.status, self.run_.reason), ("parked", "ai-review is read-only but changed files."))
+        self.assertEqual((self.files(), len(self.tools.commands)), (self.change, 1))
+
+    def test_a_reply_run_goes_by_where_the_branch_left_its_base(self):
+        self.start()
+        self.git("update-ref", "refs/remotes/origin/their-branch", "HEAD")
+        (self.work / "a.py").write_text("a\nB\nC\n", encoding="utf-8")
+        self.git("commit", "-qam", "rework")
+        self.change = self.files()
+        (self.inbox / "reply-1.md").write_text("# A reply\n\nx\n", encoding="utf-8")
+        source = self.engine.source_for(self.run_)
+        with mock.patch.object(self.engine, "source_for", return_value=source):
+            self.run_ = self.engine.start(self.NAME, "reply-1", self.repo, "main", load("reply", self.repo, self.NAME), source, commands=self.COMMANDS, pr="https://github.com/acme/repo/pull/1", replying=True)
+            self.folder = self.engine.store.files(self.run_)
+            self.run_.step, self.run_.phase = self.run_.index_of("ai-review"), ""
+            self.run_ = self.engine.advance(self.run_)
+            self.raised()
+            self.assertEqual((self.run_.phase, (self.work / "a.py").read_text()), ("proof-old-base-F1", "a\nb\nc\n"))  # not the PR branch on origin
+            self.ran(0)
+            self.assertEqual((self.run_.phase, (self.work / "a.py").read_text()), ("proof-old-head-F1", "a\nB\nC\n"))
+            self.ran(1)
+        self.assertEqual((self.kind(), self.by(), self.files()), ("blocking", [{"by_test": ["F1"]}], self.change))
+
+    def test_an_open_finding_keeps_its_test_whatever_the_other_review_says(self):
+        self.start("security").raised()
+        self.both("DIFFERENT | one is a typo")
+        copy = self.folder / "finding-tests/security/F1" / PATH
+        self.assertTrue(copy.exists())  # `security` passed, and still has the finding
+        ai, security = self.run_.pipeline["steps"][2:4]
+        self.engine._hand_on_tests(self.run_, ai, "PASS")
+        self.engine._forget_tests(self.run_, ai)
+        self.assertTrue(copy.exists())
+        (self.folder / "security.md").write_text("## Findings\n\nVERDICT: PASS\n", encoding="utf-8")
+        self.engine._hand_on_tests(self.run_, security, "PASS")
+        self.assertFalse((self.folder / "finding-tests").exists())
+
+    def test_a_dispute_waives_the_test_of_the_review_it_names(self):
+        steps = pipeline(*self.STEPS)["steps"]
+        for bullet, want in (
+            ("- F1: no", "F1"),
+            ("- F1 from ai-review: no", "F1"),
+            ("- F1 from security: no", "security:F1"),
+            ("- **F1** from `security`: no", "security:F1"),
+            ("- `F1` from **security**: no", "security:F1"),
+            ("- **F1 from security**: no", "security:F1"),
+            ("- F1, from security: no", "security:F1"),
+        ):
+            with self.subTest(bullet):
+                self.assertEqual(disputed(f"## Disputed\n\n{bullet}\n", steps), {want})
+                self.assertEqual(bool(from_another(steps, "ai-review").match(bullet)), want != "F1")
 
     def test_a_note_while_a_test_runs_stops_it_and_starts_the_review_again(self):
         self.start().raised()
