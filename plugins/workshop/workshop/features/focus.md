@@ -20,7 +20,7 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 
 | Check | It prints when | What to do |
 | --- | --- | --- |
-| `top` | The top item has not moved for longer than `top_item`, has no live run or has landed. With none set, a run is going or waiting, or a ticket is queued | Unblock it, start it or set the next |
+| `top` | The top item has landed or has no live run. A run at work on it has not moved for longer than `top_item`. It stays quiet while [the item waits on you](#when-the-top-item-waits-on-you). With none set, a run is going or waiting, or a ticket is queued | Unblock it, start it or set the next |
 | `red_base` | A base branch has a failed check. A failed update job of Dependabot [doesn't count](../../../../docs/how-to/deploy.md) | Fix it before any merge |
 | `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data. A run [on hold or named by an open question](hold.md) is left out | `workshop retry` with a note |
 | `quiet` | An agent and its helpers have logged nothing for longer than `quiet`. Its run isn't waiting for a usage limit | Read its pane |
@@ -42,6 +42,18 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | `unlabelled` | A queued ticket lacks a size or risk label | Add them |
 | `queue` | Queued tickets would take the runs past `max_active` | Check you want them all |
 | `free_slot` | A slot is free, the load is low and nothing is queued | Start the next ticket |
+
+### When the top item waits on you
+
+The runs of the top item are its ticket or planning run, the reply and fix and review runs on its PR and its second check. A run at work counts first, then a stopped one. One that waits on you comes after those.
+
+`top` prints nothing where that run is at a gate or a question, has its turn open or holds a draft for you. Nor does it where the ticket is finished and its PR is open, green, free of clashes and yours to merge. That means a draft waiting on your look, or a PR GitHub has approved or needs no review for.
+
+It still prints `has no live run` where:
+
+- a run is stopped or dropped
+- workshop will merge the PR itself
+- the PR waits on another person
 
 `ready` and `early` count only the independent reviews and [second checks](second_check.md) workshop ran. A check by another agent is not seen. `unreviewed` reads what [the tick saved](land.md#where-the-board-lists-it), and counts a missing `landing-verdicts.json` as empty.
 

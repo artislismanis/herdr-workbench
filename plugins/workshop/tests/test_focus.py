@@ -3,6 +3,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -309,6 +310,158 @@ class Checks(World):
         self.run_("3", status="parked", begun=ago(60))
         self.assertIn('workshop pass r/1 "<note>"', self.said("held"))
         self.assertIn("workshop retry r/3", self.said("stopped"))
+
+
+HELPERS = {"reply-7": {"replying": True, "pr": PR}, "conflict-7": {"fixing": True, "resolving": True, "pr": PR}, "ci-7": {"fixing": True, "pr": PR}, "rev-7": {"reviewing": True, "pr": PR}, "check-1": {"reviewing": True, "check_of": "1"}}
+NO_LIVE_RUN = "Top item r/1 has no live run: "
+
+
+class Top(World):
+    def helper(self, key="rev-7", **fields):
+        return self.run_(key, **HELPERS[key] | fields)
+
+    def green(self, **fields):
+        return self.top(**{"pr": PR, "status": "done", "step": CI} | fields)
+
+    def listed(self, state):
+        self.poll(prs=[{"url": PR, "mine": True, "move": "you", "state": state, "head": "abc"}])
+
+    def fresh(self):
+        self.doCleanups()
+        self.setUp()
+
+    def test_each_kind_of_run_on_the_item_counts(self):
+        for key in HELPERS:
+            with self.subTest(key):
+                self.fresh()
+                self.green()
+                self.health["checks"] = [{"name": "test", "state": "FAILURE"}]
+                self.helper(key, status="running")
+                self.event("step", 1, key=key)
+                self.assertEqual(self.said("top"), "")
+        for key in ("1", "prep-1"):
+            with self.subTest(key):
+                self.fresh()
+                self.store.write(focus.TOP, {"item": "r/1"})
+                self.run_(key)
+                self.assertEqual(self.said("top"), "")
+
+    def test_a_run_at_work_counts_before_one_that_waits(self):
+        self.green()
+        self.helper("reply-7", status="done")
+        self.helper("ci-7", status="running")
+        self.event("step", 11, key="ci-7")
+        self.assertEqual(self.said("top"), "Top item r/1 is at implement and last moved 11 minutes ago")
+
+    def test_a_run_that_waits_on_you_gives_no_line(self):
+        for fields in ({"step": GATE, "status": "waiting"}, {"status": "waiting"}, {"step": TALK, "your_turn": True}):
+            with self.subTest(fields):
+                self.fresh()
+                self.top(**fields)
+                self.event("step", 60)
+                self.assertEqual(self.said("top"), "")
+        with self.subTest("replies not sent"):
+            self.fresh()
+            self.green()
+            self.health["checks"] = []
+            self.helper("reply-7", status="done")
+            self.assertEqual(self.said("top"), "")
+
+    def test_a_finished_green_pr_that_only_you_may_merge_gives_no_line(self):
+        for fields, state in (({}, "draft"), ({"opened": True}, "approved"), ({"opened": True}, "ready to merge")):
+            with self.subTest(state):
+                self.fresh()
+                self.listed(state)
+                self.green(**fields)
+                self.assertEqual(self.said("top"), "")
+
+    def test_a_finished_pr_that_is_not_yours_to_merge_keeps_the_line(self):
+        cases = {
+            "awaits review": lambda: (self.listed("awaiting review"), self.green(opened=True)),
+            "workshop merges it": lambda: (self.green(), self.store.write(focus.MERGING, {PR: {"run": "r/1"}})),
+            "red": lambda: (self.green(), self.health.update(checks=[{"name": "test", "state": "FAILURE"}])),
+            "no checks": lambda: (self.green(), self.health.update(checks=[])),
+            "clash": lambda: (self.green(), self.health.update(mergeable="CONFLICTING")),
+            "closed": lambda: (self.green(), self.health.update(state="CLOSED")),
+        }
+        for name, setup in cases.items():
+            with self.subTest(name):
+                self.fresh()
+                setup()
+                self.assertIn(NO_LIVE_RUN, self.said("top"))
+
+    def test_a_draft_the_tick_has_yet_to_judge_is_workshops_to_merge(self):
+        self.cfg["lead"] = {"act": ["land", "merge"]}
+        self.cfg["repos"]["r"]["without_me"] = {"merge": ["S-low"]}
+        self.store.write(VERDICTS, {"at": NOW, "prs": {PR: {"kind": "wait", "why": "a review runs"}}})
+        self.green()
+        self.assertIn(NO_LIVE_RUN, self.said("top"))
+
+    def test_a_run_at_work_prints_only_past_the_limit_from_its_own_events(self):
+        for minutes, wanted in ((10, ""), (11, "Top item r/1 is at implement and last moved 11 minutes ago")):
+            with self.subTest(minutes):
+                self.fresh()
+                self.green()
+                self.event("step", 60)
+                self.helper(status="running")
+                self.event("step", minutes, key="rev-7")
+                self.assertEqual(self.said("top"), wanted)
+                self.assertEqual(focus.report(self.engine, self.cfg)["top"], {"item": "r/1", "step": "implement", "minutes": minutes})
+
+    def test_a_stopped_or_dropped_run_keeps_the_line(self):
+        for fields, said in (({"status": "parked"}, "fix at implement"), ({"status": "done", "landed": "dropped"}, "dropped at implement")):
+            with self.subTest(said):
+                self.fresh()
+                self.top(**fields)
+                self.assertEqual(self.said("top"), NO_LIVE_RUN + said)
+
+    def test_a_stopped_helper_keeps_the_line_on_a_green_pr(self):
+        for key in ("reply-7", "ci-7", "rev-7"):
+            with self.subTest(key):
+                self.fresh()
+                self.green()
+                self.helper(key, status="parked")
+                self.assertIn(NO_LIVE_RUN, self.said("top"))
+
+    def test_a_failed_read_of_the_pr_or_of_the_merges_is_said(self):
+        def fail(url):
+            raise ToolError("no answer")
+
+        cases = {"pr": lambda: setattr(self.engine.tools, "health", fail)}
+        cases |= {name: lambda name=name: (self.store.root / name).write_text("{", encoding="utf-8") for name in (focus.MERGING, VERDICTS)}
+        for name, broken in cases.items():
+            with self.subTest(name):
+                self.fresh()
+                self.green()
+                broken()
+                lines = [line["text"] for line in self.lines() if line["unread"]]
+                self.assertTrue(any(line.startswith("Can't tell") and "where the top item is" in line for line in lines), lines)
+
+    def test_property_a_landed_item_says_so_whatever_else_is_live(self):
+        dice = random.Random(1258)
+        for case in range(100):
+            with self.subTest(case=case):
+                self.fresh()
+                self.top(pr=PR, status="done", step=CI, **dice.choice(({"landed": "merged"}, {"merged_by": "someone"})))
+                for key in dice.sample(list(HELPERS), dice.randrange(len(HELPERS) + 1)):
+                    self.helper(key, status=dice.choice(("running", "waiting", "parked", "done")))
+                self.assertIn("Top item r/1 has landed", self.said("top"))
+
+    def test_property_a_failed_read_never_leaves_top_silent(self):
+        def fail(url):
+            raise ToolError("no answer")
+
+        dice = random.Random(1258)
+        for case in range(100):
+            with self.subTest(case=case):
+                self.fresh()
+                self.green(opened=dice.random() < 0.5)
+                broken = dice.choice(("health", focus.TOP, "events.jsonl", focus.MERGING, VERDICTS))
+                if broken == "health":
+                    self.engine.tools.health = fail
+                else:
+                    (self.store.root / broken).write_text(dice.choice(("{", "not json\n")), encoding="utf-8")
+                self.assertNotEqual([line for line in self.lines() if line["check"] == "top"], [])
 
 
 class RedBase(World):
