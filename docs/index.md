@@ -24,6 +24,7 @@ license: MIT
 * [Run an experiment](how-to/run-an-experiment.md) - Say what a change to workshop should improve, then test it.
 * [Run on a schedule](how-to/run-on-a-schedule.md) - Run workshop on a timer, and what its maintenance sweeps do.
 * [Send work back](how-to/send-work-back.md) - Send a run back to an earlier step, conclude a stopped run, and deal with a work item that keeps failing.
+* [Set up Windows for herdr](how-to/windows-and-wsl.md) - Open links and show toasts on Windows, keep the distro running, and fix the active tab in Windows Terminal.
 * [Write a qa command](how-to/write-a-qa-command.md) - Write the command a repo's qa step runs.
 
 # Reference
@@ -35,6 +36,7 @@ license: MIT
 * [Feature pages](../plugins/workshop/workshop/features/) - One page beside each feature's file.
 * [Field stats](reference/field-stats.md) - `workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials cite them.
 * [Glossary and ADRs](reference/glossary-and-adrs.md) - A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`.
+* [Install](reference/install.md) - What `./install.sh` writes, its flags, the versions it accepts and the keys it sets.
 * [The Operator](reference/lead-agent.md) - The Operator, what it keeps and proposes, reconcile on merge, follow-up work items, and talking to it.
 * [Pipelines](reference/pipelines.md) - The pipelines, their steps and what each step hands on.
 * [Run files](reference/run-files.md) - The `work-item.md`, reports and notes of each run live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree.

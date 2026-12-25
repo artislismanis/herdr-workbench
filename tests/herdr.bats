@@ -334,3 +334,19 @@ STUB
   install --check
   [ "$status" -ne 0 ]
 }
+
+@test "the install page has every path the install writes" {
+  page="$REPO_ROOT/docs/reference/install.md"
+  install --dry-run
+  [ "$status" -eq 0 ]
+  paths="$(sed -nE 's/\x1b\[[0-9;]*m//g; s/^  would (write|link|trust) (\/[^ ]+).*/\2/p' <<<"$output")"
+  [ "$(wc -l <<<"$paths")" -gt 30 ]
+  while read -r path; do
+    case "$path" in
+      "$HOME/.config/herdr/bin/"*) name="${path##*/}" ;;
+      "$HOME/.config/systemd/user/"*.timer) name="${path##*/}" ;;
+      *) name="~${path#"$HOME"}" ;;
+    esac
+    grep -qF "\`$name\`" "$page" || { echo "$name is not in $page"; return 1; }
+  done <<<"$paths"
+}

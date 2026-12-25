@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-25
+
+Moved the reference parts of the root README into two pages. [Install](reference/install.md) holds what the install writes, its flags and its keys. [Set up Windows for herdr](how-to/windows-and-wsl.md) holds links, toasts, keeping WSL running and the fix for the active tab.
+
 ## 2026-12-19
 
 Split the workshop README into [how-to](how-to/index.md) and [reference](reference/index.md) pages: seven how-to pages and ten reference pages, each section moved word for word under its own heading. The README keeps its intro, `Set up` and a table linking every page. Only the targets of links changed.

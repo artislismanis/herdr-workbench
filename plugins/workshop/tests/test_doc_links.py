@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.features.plan_check import sections  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
-FILES = [*sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "plugins/workshop/workshop/features").glob("*.md")), *(ROOT / name for name in ("README.md", "AGENTS.md", "REVIEW.md", "plugins/workshop/README.md", "plugins/workshop/evals/README.md"))]
+FILES = [*sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "plugins/workshop/workshop/features").glob("*.md")), *(ROOT / name for name in ("README.md", "CONTRIBUTING.md", "AGENTS.md", "REVIEW.md", "plugins/workshop/README.md", "plugins/workshop/evals/README.md"))]
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 
