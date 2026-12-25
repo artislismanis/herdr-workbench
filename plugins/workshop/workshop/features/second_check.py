@@ -14,7 +14,7 @@ from ..pipeline import RISKS, PipelineError
 from ..reason_codes import code_of
 from ..review import with_gaps
 from ..store import Run, read_state
-from ..without_me import landing
+from ..without_me import landing, risk_now
 
 RISKS_LISTED = ("medium", "high")
 SENDER = "second-check"  # who a send-back is from, which is no step of the pipeline it goes back into
@@ -89,7 +89,7 @@ def holds(engine: Engine, run: Run, head: str) -> str:
     return ""
 
 
-def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: str, carried: str = "") -> str:
+def refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str, head: str, carried: str = "") -> str:
     """Why a merge with no person of url, at head, waits on a second check, or nothing. Only a safe of that commit lifts it, or of `carried`, which head only adds the base to."""
     if not listed(cfg, name):
         return ""
@@ -97,7 +97,7 @@ def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: s
         return f"{url} waits for you: {why}. {YOURS}."
     for layer in landing(engine, url):  # GitHub merges the PRs below this one along with it
         mine = pr_key(layer) == pr_key(url)
-        if why := _bars(engine, cfg, name, layer, (lambda: head) if mine else (lambda: engine.tools.checks(layer)[0]), carried if mine else ""):
+        if why := _bars(engine, cfg, name, layer, (lambda: head) if mine else (lambda: engine.tools.checks(layer)[0]), carried if mine else "") or _unrecorded(engine, cfg, name, layer):
             return f"{layer} waits for you: {why}. {YOURS}."
     return ""
 
@@ -121,6 +121,25 @@ def _bars(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: Cal
     if record is None:  # a dropped run counts, so a drop lifts nothing
         return NONE_YET if any(pr_key(run.pr) == pr_key(url) and _builds(run) and covers(engine, cfg, run) for run in engine.store.all()) else ""
     return "its second check is of another commit" if record.get("head") not in (at, carried or at) else ""
+
+
+def _unrecorded(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> str:
+    """Why a PR with no record waits for its first check, where only its branch or a label says so. A run found that way is marked as due one, so the tick starts it."""
+    if pr_key(url) in second_verdicts(engine.store):
+        return ""
+    runs = [run for run in engine.store.all() if _builds(run) or run.analysing]  # the same ticket can have built the PR before: second_check.md
+    building = [run for run in runs if pr_key(run.pr) == pr_key(url)]
+    if not building and (ours := [run for run in runs if run.repo == name and run.branch]):
+        branch = engine.tools.head_branch(url)
+        building = [run for run in ours if run.branch == branch]
+    for run in building:
+        if covers(engine, cfg, run):
+            return NONE_YET
+        if risk_now(engine, cfg, name, run) in listed(cfg, name):
+            run.check_due = True
+            engine.save(run)
+            return NONE_YET
+    return ""
 
 
 def said_of(engine: Engine, name: str, url: str) -> str:

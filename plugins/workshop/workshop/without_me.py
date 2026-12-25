@@ -16,6 +16,7 @@ from .launch import acts_of, prepare_source
 from .pipeline import RISKS, SIZES
 from .prs import review_base
 from .shell import Offline, ToolError
+from .store import Run
 from .tools import LEAD_TAB
 
 
@@ -49,6 +50,11 @@ def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, 
     """The cell of the tickets a PR is for, or nothing where one of them has no size or no risk."""
     size, risk = rating(engine, cfg, name, tickets, began)
     return f"{size}-{risk}" if size and risk else ""
+
+
+def risk_now(engine: Engine, cfg: dict[str, Any], name: str, run: Run) -> str:
+    """The highest risk of the run's ticket, from its labels, prepare and the cell of the run."""
+    return rating(engine, cfg, name, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell)[1]
 
 
 def pr_tickets(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, dict[str, list[str]], str]:

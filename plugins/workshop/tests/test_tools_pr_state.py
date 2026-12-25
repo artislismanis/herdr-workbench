@@ -75,6 +75,13 @@ class FindPr(unittest.TestCase):
         self.assertEqual(self.found(*[self.FORK] * 40, self.OWN), self.OWN["url"])
 
 
+class HeadBranch(unittest.TestCase):
+    def test_it_is_the_branch_of_the_pr_and_nothing_for_a_fork(self):
+        for fork, branch in ((False, "workshop/de-1"), (True, "")):
+            with self.subTest(fork=fork), mock.patch("workshop.tools.run_json", return_value={"headRefName": "workshop/de-1", "isCrossRepository": fork}):
+                self.assertEqual(Tools().head_branch("https://github.com/o/r/pull/9"), branch)
+
+
 class WarmedReads(unittest.TestCase):
     def test_a_warmed_read_is_used_once_then_read_live(self):
         tools = Tools()
