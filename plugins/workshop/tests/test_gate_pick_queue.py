@@ -205,6 +205,27 @@ class Settles(Planning):
         self.act("approve", "r/prep-7", WORDS)
         self.assertRegex(self.questions()[0].why_now[1], "^Waits on: not known, as it can't be read: .+")
 
+    def test_the_facts_are_read_once_as_the_question_opens(self):
+        down = mock.Mock(side_effect=ToolError("GitHub is down"))
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                self.setUp()
+                self.designs(text="\nFILES: src/a.py\n")
+                self.builds("9", ["src/a.py"])
+                labels, guard = self.tickets.labels, self.tickets.guard
+                if failed:
+                    self.tickets.labels = self.tickets.guard = down
+                self.act("approve", "r/prep-7", WORDS)
+                first = self.questions()[0].why_now
+                self.assertEqual("not known" in " ".join(first), failed)
+                self.tickets.labels, self.tickets.guard = labels, guard
+                self.builds("8", ["src/b.py"])
+                workstreams.keep_one(self.engine.store, "r", "7", ["src/b.py"])
+                self.tickets.guard_reason, self.tickets.labelled = "blocked by #6.", ["size-l", "risk-high"]
+                self.assertEqual(self.questions()[0].why_now, first)
+                self.tickets.get = self.tickets.labels = self.tickets.guard = self.tickets.ready = down
+                self.assertEqual(self.questions()[0].why_now, first)
+
     def test_the_plain_list_holds_each_fact(self):
         self.picked()
         [one] = self.questions()

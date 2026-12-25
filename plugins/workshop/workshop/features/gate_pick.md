@@ -43,6 +43,8 @@ Where the gate has the label `designed`, workshop then asks whether to queue the
 
 ## The facts in the question on the queue
 
+Workshop reads the facts once, when you settle the gate. The question keeps them as they were, even if the ticket or another run changes later.
+
 To find the runs that share files, workshop takes the list from the design talk. With no such list, it reads the `FILES:` line in the report you approved at the gate. It compares that list with each build in the repo that hasn't merged or been dropped.
 
 A fact workshop can't read says `not known`, with the reason. The question still opens, with the other facts.
