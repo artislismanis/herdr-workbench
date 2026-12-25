@@ -68,16 +68,21 @@ class Week:
         return 100 * self.lost / (self.paid + self.lost) if self.paid + self.lost else None
 
 
-def _week(events: list[dict[str, Any]], claimed: dict[tuple[str, str], float], work: Work) -> Week:
-    merges = _merges(events)
+def _week(log: list[dict[str, Any]], end: float, claimed: dict[tuple[str, str], float], work: Work) -> Week:
+    """The work of the 7 days up to `end`. A ticket that ended in them brings all it spent before `end`."""
+    past = [e for e in log if spent_at(e) < end]
+    events = [e for e in past if spent_at(e) >= end - WEEK]
+    every = _merges(past)
+    merges = [m for m in every if spent_at(m.event) >= end - WEEK]
     first = {(m.repo, m.key): m.at for m in reversed(merges)}
     hours = [(at - claimed[ticket]) / 3600 for ticket, at in first.items() if ticket in claimed]
     spent = [e for e in events if e["type"] == "spent"]
     causes = _causes(events)
     paid = [e for m in merges for e in m.spent]
-    ends = {_ticket_of(e): ended_as(e) for e in events if (e["type"] == "claimed" or ended_as(e) == "dropped") and not NO_MERGE.fullmatch(e["key"])}
-    dropped = {ticket for ticket, end in ends.items() if end} - {f"{repo}/{key}" for repo, key in first}
-    lost = [e for e in spent if _ticket_of(e) in dropped]
+    ends = {_ticket_of(e): e for e in past if (e["type"] == "claimed" or ended_as(e) == "dropped") and not NO_MERGE.fullmatch(e["key"])}
+    dropped = {ticket for ticket, e in ends.items() if ended_as(e) and spent_at(e) >= end - WEEK} - {f"{repo}/{key}" for repo, key in first}
+    merged = {f"{m.repo}/{m.key}": spent_at(m.event) for m in every}
+    lost = [e for e in past if e["type"] == "spent" and _ticket_of(e) in dropped and spent_at(e) > merged.get(_ticket_of(e), 0)]
     return Week(
         merged=len(first),
         hours=median(hours) if hours else None,
@@ -111,7 +116,7 @@ def rows(events: list[dict[str, Any]], now: float, work: Work) -> list[dict[str,
     for e in events:
         if e["type"] == "claimed":
             claimed.setdefault((e["repo"], e["key"]), spent_at(e))
-    weeks = this, last = [_week([e for e in events if end - WEEK <= spent_at(e) < end], claimed, work) for end in (midnight, midnight - WEEK)]
+    weeks = this, last = [_week(events, end, claimed, work) for end in (midnight, midnight - WEEK)]
     few = min(this.merged, last.merged) < LEAST
 
     def row(figure: str, value: Callable[[Week], float | None], judge: bool = False, fewer: bool = False) -> dict[str, Any]:

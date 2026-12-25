@@ -78,12 +78,14 @@ class Figures(unittest.TestCase):
             found = rows(log)
             for side, days in (("now", ("2026-12-14", "2026-12-21")), ("before", ("2026-12-07", "2026-12-14"))):
                 same = [e for e in log if days[0] <= e["at"][:10] < days[1]]
-                data, merges = stats_data(same, WORK), _merges(same)
+                past = [e for e in log if e["at"][:10] < days[1]]
+                data, whole = stats_data(same, WORK), stats_data(past, WORK)
+                merges = [m for m in _merges(past) if m.event["at"][:10] >= days[0]]
                 merged = sum(week["merged"] for week in data["send_backs_per_merged"].values())
                 tickets = {f"a/{m.key}" for m in merges}
-                ends = {f"a/{e['key'].removeprefix('prep-')}": e["type"] for e in same if e["type"] in ("claimed", "dropped") and not e["key"].startswith(("rev-", "ci-"))}
-                dropped = {name for name, end in ends.items() if end == "dropped"} - tickets
-                paid, lost = sum(e["usd"] or 0 for m in merges for e in m.spent), sum(data["by_ticket"].get(name, {"usd": 0})["usd"] for name in dropped)
+                ends = {f"a/{e['key'].removeprefix('prep-')}": (e["type"], e["at"][:10]) for e in past if e["type"] in ("claimed", "dropped") and not e["key"].startswith(("rev-", "ci-"))}
+                dropped = {name for name, end in ends.items() if end[0] == "dropped" and end[1] >= days[0]} - tickets
+                paid, lost = sum(e["usd"] or 0 for m in merges for e in m.spent), sum(whole["by_ticket"].get(name, {"usd": 0})["usd"] for name in dropped)
                 waited = sum(seconds for seconds, _ in _waits(same, WORK)) / 60
                 causes = {f"{source}: {cause}": n for source, some in data["send_back_causes"].items() for cause, n in some.items()}
                 step = found["cost", 3]["figure"].removeprefix("Dearest step: ")
@@ -154,6 +156,25 @@ class Figures(unittest.TestCase):
         for name, more, wanted in (("dropped", ended, 25.0), ("then merged", [*ended, ev(at + 9, "merged", "50")], 0), ("still going", [spent(at, "50")], 0), ("a review", [spent(at, "rev-50"), ev(at, "dropped", "rev-50", reason="")], 0)):
             with self.subTest(name):
                 self.assertEqual(rows(log + more)["cost", 2]["now"], wanted)
+
+    def test_a_ticket_brings_what_it_spent_before_the_week_it_ended_in(self):
+        start = MONDAY - 7 * DAY
+        ahead = [ev(start - DAY, "claimed", "50"), spent(start - DAY + 1, "prep-50", 2.0), spent(start - DAY + 2, "50", 5.0), ev(start - DAY + 3, "finished", "50", pr="https://github.com/o/r/pull/12"), spent(start - DAY + 4, "ci-12", 3.0)]
+        merged, dropped = ev(start + DAY, "merged", "50"), ev(start + DAY, "dropped", "50", reason="")
+        again = [*ahead, ev(start - DAY + 5, "merged", "50"), ev(start + 1, "claimed", "50"), spent(start + 2, "50", 4.0), dropped]
+        for name, log, spend, share in (
+            ("merged", [*ahead, merged], (10.0, None), (0.0, None)),
+            ("dropped", [*ahead, dropped, *ticket(start + 2 * DAY, "51", 7.0)], (7.0, None), (50.0, None)),
+            ("merged the week before, then a second try dropped", again, (None, 10.0), (100.0, 0.0)),
+        ):
+            with self.subTest(name):
+                found = rows(log)
+                self.assertEqual([(found["cost", n]["now"], found["cost", n]["before"]) for n in (1, 2)], [spend, share])
+
+    def test_the_same_cost_in_both_weeks_is_not_worse_when_only_one_was_built_ahead(self):
+        late = [e for n in range(12) for e in (spent(MONDAY - 8 * DAY, f"8{n}", 11.0), ev(MONDAY - 7 * DAY + n, "merged", f"8{n}"))]
+        found = rows([*weeks(0, 12, before_usd=11.0), *late])["cost", 1]
+        self.assertEqual((found["now"], found["before"], found["state"]), (11.0, 11.0, "not worse"))
 
 
 class Tick(unittest.TestCase):

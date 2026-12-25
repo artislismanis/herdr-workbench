@@ -21,9 +21,11 @@ For more detail, both pages link to [Delivery over time](see-delivery-over-time.
 
 The top line gives the time of the last event from that machine, up to 14 days back. An old time means the feed has stopped.
 
-Each figure is for the last 7 whole days in UTC. The 7 days before are beside it. Amber means a quarter worse than the week before, and the heading of the first column says what to do.
+Each figure is for the last 7 whole days in UTC. Spend can be older. The 7 days before are beside it. Amber means a quarter worse than the week before, and the heading of the first column says what to do.
 
 A row with no verdict is there to explain the others, so it never turns amber. A figure with no value is `none`. A grey row has too few merges to judge, as one of the two weeks has under 10 merged tickets.
+
+If a panel scrolls, close the Grafana menu at the left.
 
 To check a figure, run `workshop stats --json` on that machine the same day. [Week figures](../../plugins/workshop/workshop/features/week_figures.md) has the rules for each verdict.
 
@@ -42,13 +44,14 @@ To check a figure, run `workshop stats --json` on that machine the same day. [We
 - A wait counts where the stop and your answer are in the same 7 days.
 - When you reject work yourself, it is not in the count for each merge. The causes you gave in self-review are in the list.
 - Only `ai-review`, Copilot and your self-review give a cause.
+- Send-backs, stops and minutes count tickets that did not merge too. "Send-backs per merged ticket" in `workshop stats` counts merged tickets only.
 
 ## Spend left out of the figures
 
 The spend comes from the events of workshop. The other two dashboards add up what Claude Code reports, and their totals differ.
 
 - A round with no price counts as $0. With many of them, the real spend is higher.
-- A round counts where its ticket merged or was dropped in the same 7 days. One from the week before the merge is in neither week.
+- A ticket counts in the week it merged or was dropped. It brings all it spent up to the end of that week. One dropped in one week and merged in a later one counts in both. A second try you drop after a merge brings only what it spent since.
 - The share leaves out runs still going, reviews and analysis runs.
 
 ## Compare the arms of one trial
