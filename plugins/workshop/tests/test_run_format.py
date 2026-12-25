@@ -136,7 +136,7 @@ class Always(Case):
             run = made(str(rng.randrange(9)), stands=rng.choice(("working", "stop", "finished")))
             with contextlib.suppress(UnknownFormat):
                 self.store.save(run)  # loaded or made before the file turns newer
-            self.rewrite(run.key, format=FORMAT + rng.randrange(1, 10**rng.randrange(1, 20)), status=rng.choice(("working", "ended")))
+            self.rewrite(run.key, format=FORMAT + rng.randrange(1, 10**rng.randrange(1, 20)), state=rng.choice(("working", "ended")))
             before = self.files()
             with self.assertRaises(UnknownFormat):
                 self.store.save(run)
@@ -161,7 +161,7 @@ class Commands(Case):
         return said, begin.called, merge.called or finish.called
 
     def test_a_tick_a_start_and_a_merge_act_only_where_every_number_is_known(self):
-        self.rewrite("1", stands="finished")
+        self.rewrite("1", state="finished")
         for argv, starts, merges in ((("tick",), True, True), (("start", "r", "T"), True, False), (("merge", URL), False, True)):
             with self.subTest(argv=argv):
                 path = self.rewrite("1", format=FORMAT)
