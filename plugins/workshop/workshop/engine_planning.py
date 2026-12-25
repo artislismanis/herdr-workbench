@@ -381,7 +381,7 @@ class Planning:
         return {"create": f"Create a work item: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
     def _work_item_name(self, run: Run, key: str) -> str:
-        """A number alone means nothing to decide on, and the brief lists each work item's title."""
+        """A number alone means nothing to decide on, and `work-item.md` lists the title of each one."""
         found = re.search(rf"^- {re.escape(key)}: (.+?)(?: \(queued\))?$", (self.store.files(run) / "work-item.md").read_text(encoding="utf-8"), re.MULTILINE)
         return f"{key}, {found[1]}" if found else key
 

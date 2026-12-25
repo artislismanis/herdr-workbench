@@ -115,7 +115,7 @@ class Backlog(unittest.TestCase):
     def test_each_row_can_be_selected_wide_or_narrow(self):
         for width in (WIDE, 60):
             found = {ref for line in backlog(self.snapshot, {}, lambda repo, key: False, width) for _, ref in refs(line)}
-            self.assertEqual(found, {("#ticket", f"r/{n}") for n in "1234"})
+            self.assertEqual(found, {("#work-item", f"r/{n}") for n in "1234"})
 
     def test_a_filter_keeps_matching_rows(self):
         lines = joined(backlog(self.snapshot, {}, lambda repo, key: False, WIDE, keep="read"))
@@ -1287,7 +1287,7 @@ class Keys(unittest.TestCase):
         self.on_backlog()
         for work_item, column in (("b/1", "new"), ("b/2", "designed"), ("b/3", "queued")):
             with self.subTest(column=column):
-                self.board.picked = ("#ticket", work_item)
+                self.board.picked = ("#work-item", work_item)
                 with mock.patch.object(self.board, "send") as send:
                     self.assertEqual("Q queue" in self.board.footer(WIDE).text, column == "designed")
                     self.board.press(ord("Q"), WIDE)
@@ -1304,7 +1304,7 @@ class Keys(unittest.TestCase):
     def test_backlog_rows_go_up_and_down_across_sections_and_left_and_right_by_section(self):
         self.on_backlog()
         lines = self.board.lines(WIDE)
-        self.assertEqual(self.board.choices(lines), [("#ticket", f"b/{n}") for n in "3421"])
+        self.assertEqual(self.board.choices(lines), [("#work-item", f"b/{n}") for n in "3421"])
         at = lambda: self.board.selected(self.board.lines(WIDE))[1]  # noqa: E731
         def walk(*keys):
             seen = []
@@ -1322,16 +1322,16 @@ class Keys(unittest.TestCase):
 
     def test_the_whole_backlog_row_takes_a_click(self):
         self.on_backlog()
-        self.board.picked = ("#ticket", "b/2")
+        self.board.picked = ("#work-item", "b/2")
         self.board.draw(Screen(WIDE + 1), collections.defaultdict(int))
         y = next(y for y, spans in self.board.painted.items() if any("b/2" in text for _, text in spans))
-        ends = [(left, right) for top, left, right, action in self.board.regions if top == y and action == ("#ticket", "b/2")]
+        ends = [(left, right) for top, left, right, action in self.board.regions if top == y and action == ("#work-item", "b/2")]
         self.assertEqual((min(ends)[0], max(ends)[1]), (0, WIDE - 2))
         self.assertTrue(all(left == right for (_, right), (left, _) in zip(ends, ends[1:])))
         for x in (0, WIDE // 2, WIDE - 3):
             self.board.open = None
             self.board.click(x, y, WIDE + 1)
-            self.assertEqual(self.board.open, ("#ticket", "b/2"))
+            self.assertEqual(self.board.open, ("#work-item", "b/2"))
 
     def test_o_opens_the_work_item_of_the_row(self):
         self.on_backlog()
@@ -1351,7 +1351,7 @@ class Keys(unittest.TestCase):
 
     def test_a_new_work_item_says_p_asks_its_size_first(self):
         self.on_backlog()
-        self.board.picked = ("#ticket", "b/1")
+        self.board.picked = ("#work-item", "b/1")
         self.board.press(10, WIDE)
         self.assertIn("p asks its size first", joined(self.board.lines(WIDE)))
 

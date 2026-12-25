@@ -111,8 +111,8 @@ def below(record: dict[str, Any], ref: str) -> list[str]:
     return found
 
 
-def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
-    """What a work item's workstream adds to its brief, and what the work items before it agreed less what that already says. Neither changes outside a workstream."""
+def for_work_item(store: Store, repo: str, key: str, body: str, upstream: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
+    """What a work item's workstream adds to its `work-item.md`, and what the work items before it agreed less what that already says. Neither changes outside a workstream."""
     name, record = find(store, _ref(repo, key))
     if not name:
         return "", upstream
