@@ -12,6 +12,7 @@ from ..engine_base import HELD_CHECK, RETRY_AFTER, STOPS, delivers, files_of, pl
 from ..events import ID, NAME, Event, Field
 from ..pipeline import contract_text, workflow_files
 from ..review import section, verdicts
+from ..said import said_by
 from ..shell import ToolError
 from ..store import Run
 from ..tools import UsageLimit
@@ -299,7 +300,7 @@ def decided(engine: Any, run: Run) -> str:
         return f"{against}, whose plan you approved or have been asked to"
     log = [e for e in engine.store.history() if e["repo"] == run.repo]
     ours = {run.key, f"prep-{run.key}"} | {e["key"] for e in log if e["type"] == "part_filed" and e["part"] == run.key}  # the talk that split it off planned it
-    if any(e["repo"] == run.repo and e["key"] in ours and e["answer"] != e["act"] for e in answers.entries(engine.store)):
+    if any(e["repo"] == run.repo and e["key"] in ours and e["answer"] != e["act"] for e in answers.of_person(engine.store)):
         return f"{against}, where you gave an answer or a note"
     for e in log:
         if e["key"] in ours and decides(e):
@@ -354,7 +355,7 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
     def ruled(work_item: str, risk: str) -> dict[str, Any]:
         said = named(found.get(work_item, {}))
-        who = "the Principal, an agent," if state.get("principal") else "the person,"
+        who = said_by(state, "the person,")
         return {"by": "person", "pick": said if said in (run.key, work_item) else "", "risk": risk, "why": f"by {who} in `answers.md`"}
 
     for clash in list(state.get("open", [])):
@@ -370,7 +371,7 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
 def ask(engine: Any, run: Run, brief: str) -> None:
     run.plan_clash["asked"] = True
-    run.plan_clash.pop("principal", None)  # who answers is for this ask alone
+    run.plan_clash.pop("by", None)  # who answers is for this ask alone
     run.hold_back("")
     run.wake_at, run.started_at = 0.0, engine.clock()
     engine.ask_again(run, brief, "clash")

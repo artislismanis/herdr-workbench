@@ -12,6 +12,7 @@ from .pipeline import REPO_PAIRS, REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings, from_another
 from .reason_codes import code_of
 from .review import section, with_needs_you
+from .said import said_by
 from .shell import Offline
 from .store import Run
 
@@ -24,7 +25,6 @@ TAIL = 40  # lines of each run's output in the report
 NOT_REACHED = "- Unverified: the hidden acceptance tests didn't run, as the proof stopped before them."
 GREEN_AT_BASE = "The test passes at the base, and a test that passes there proves nothing."
 REASON_LEFT_OUT = "its reason quotes or names a hidden test, so it isn't here."
-PASSED_BY = {"": "you", "principal": "the Principal, an agent,"}  # by the `by` of a passed line
 
 
 def _exit_result(finished: Path) -> str:
@@ -328,7 +328,7 @@ class Proof:
                 ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
                 said = f"{self._done_line(run, entry['line'])}: its hidden test {ended}."
                 if line := self._passed(run, entry):
-                    passed.append((PASSED_BY[line.get("by", "")], said))
+                    passed.append((said_by(line, "you"), said))
                 else:
                     problems[at] = said
         run.hidden_notes = [note for note in run.hidden_notes if note != NOT_REACHED]
@@ -424,7 +424,7 @@ class Proof:
         public = hidden.public_text(tasks, brief)
         reasons = [f"- {self._done_line(run, entry['line'])}: {REASON_LEFT_OUT if hidden.quotes(files / hidden.FOLDER, entry['reason'], run.hidden_entries, public) else entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
         uncovered = ["## Done lines no hidden test covers\n\n" + "\n".join(reasons)] if reasons else []
-        by_hand = [f"## Failed on lines {who} passed by hand, which sends nothing back\n\n" + "\n".join(lines) for who in PASSED_BY.values() if (lines := [f"- {line}" for by, line in waved or [] if by == who])]
+        by_hand = [f"## Failed on lines {who} passed by hand, which sends nothing back\n\n" + "\n".join(lines) for who in dict.fromkeys(by for by, _ in waved or []) if (lines := [f"- {line}" for by, line in waved or [] if by == who])]
         report.write_text("\n\n".join(["# Proof", result, *listed, *by_hand, *(runs or []), *uncovered, f"VERDICT: {verdict}"]) + "\n", encoding="utf-8")
         rows = criteria(self._built(run)) or []
         if rows:

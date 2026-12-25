@@ -28,6 +28,16 @@ Workshop marks the text of six commands run from the tab of the Principal. They 
 - Text from `decide`, the board or a terminal is the word of the person. A click of the person on a gate counts as their word too. Text the Principal passes on for them with one of the six commands does not.
 - A Claude session that workshop can't read counts as the Principal.
 
+## Workshop saves who sent the words
+
+Workshop saves the sender next to the words, as `by`. That goes for `answers.jsonl` and for the events `retried`, `overridden`, `rejected` and `budget`. A comment on the work item has the line above instead. An old entry with no `by` reads as the word of the person.
+
+- `workshop answers`, `workshop catch-up`, the board and the `learn` sweep say where the Principal sent the words.
+- The Operator proposes standing decisions from the answers of the person alone.
+- The `learn` sweep cuts a denied command from words of the Principal. It cuts none from words of the person.
+
+Code that reads such words takes the label from `said.py`. `test_saved_words.py` lists each place that writes or reads them. It fails on a place it doesn't know.
+
 ## `--stop` ends the step
 
 Use a plain note where the agent can take it and carry on. Use `--stop` where the work in hand is wrong or wasted.

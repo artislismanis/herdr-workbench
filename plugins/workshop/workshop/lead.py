@@ -491,7 +491,7 @@ def consult_proposals(engine: Engine, settings: dict[str, Any]) -> dict[str, Any
     """One look for decisions to propose, when you've answered something since the last. It writes nothing but its spend, so it can run outside the lock."""
     if settings.get("enabled") is False:
         return None
-    state, log = engine.store.read(PROPOSED), answers.entries(engine.store)
+    state, log = engine.store.read(PROPOSED), answers.of_person(engine.store)
     if not log or log[-1]["id"] <= state.get("looked", 0) or state.get("after", 0) > engine.clock() or spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
         return None
     shown = [{"id": e["id"], "repo": e["repo"], "ticket": e["key"], "date": e["at"][:10], "act": e["act"], "question": e["question"][:PART], "answer": e["answer"][:PART]} for e in log[-RECENT:]]
@@ -513,7 +513,7 @@ def settle_proposals(engine: Engine, found: dict[str, Any]) -> None:
     """Keeps what the answers back and you haven't been asked: the model judges what's alike, and this holds it to the rest."""
     state = engine.store.read(PROPOSED) | {key: found[key] for key in ("looked", "after") if key in found}
     proposals = state.setdefault("proposals", [])
-    log = {str(e["id"]): e for e in answers.entries(engine.store)}
+    log = {str(e["id"]): e for e in answers.of_person(engine.store)}
     new = 0
     for one in found.get("proposals", []):
         line, cites = one.get("line"), one.get("answers")
@@ -549,7 +549,7 @@ def pending(engine: Engine) -> list[dict[str, Any]]:
 
 def cards(engine: Engine) -> str:
     """Each proposal you haven't answered, with the answers it came from."""
-    log = {str(e["id"]): e for e in answers.entries(engine.store)}
+    log = {str(e["id"]): e for e in answers.of_person(engine.store)}
     said = lambda text: " ".join(learn.masked(text).split())[:PART]  # noqa: E731
     found = []
     for one in pending(engine):

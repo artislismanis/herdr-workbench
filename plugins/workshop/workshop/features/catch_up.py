@@ -12,6 +12,7 @@ from ..backlog import SNAPSHOT
 from ..boardview import DONE_HOURS, Standing, heading, name, stamp
 from ..engine import Engine
 from ..lead import suggestion
+from ..said import said_by
 from ..store import Run, read_state, run_from, utc
 from ..tools import HANDED_ON, handover
 from . import Command
@@ -129,7 +130,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
             elif note.startswith(LEAD_NOTE):
                 retry(event, BY_LEAD, note.removeprefix(LEAD_NOTE))
             else:
-                retry(event, BY_HAND, note, takes=True, by_hand=ref in by_hand)
+                retry(event, said_by(event, BY_HAND).rstrip(","), note, takes=True, by_hand=ref in by_hand)
         elif kind == "answered" and (not one or one.stopped) and not (ref in covered and near(covered[ref], event)):
             if event.get("where") == "pane":
                 answer(event, "pane")

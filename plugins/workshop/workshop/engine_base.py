@@ -15,6 +15,7 @@ from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
 from .reason_codes import CHANGED, COMMITTED_SECRET, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, at_round_cap, checked  # noqa: F401  # imported from here elsewhere
 from .review import section
+from .said import FROM_PRINCIPAL, in_files
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
 from .tools import FAILED_CHECKS
@@ -271,7 +272,6 @@ MAY_PUSH = (
 NO_PUSH = "Don't push: the person's go decides what leaves this machine."
 
 # features/note.md, "Text the Principal sends on its own"
-FROM_PRINCIPAL = "This is from the Principal, an agent. No person said it. It settles no review finding and accepts no risk."
 PRINCIPAL_ENTRIES = (
     f"## Entries from the Principal\n\nAn entry in `{{run}}/answers.md` or `{{run}}/feedback.md` that holds `{FROM_PRINCIPAL}` is from an agent. "
     "What this prompt says of the answers or notes of a person does not cover it. Follow it where no answer of a person and no review finding differs. "
@@ -291,6 +291,7 @@ PRINCIPAL_WORDING = (
 )
 # What a prompt says of the notes of a person, and what it says where the Principal sent the work there or left one of them.
 NOTES_WORDING = (
+    ("The person deciding on your proposals has answered them, and gave you guidance on some. It's in `{run}/feedback.md`, and it comes from the repo's owner, so follow it.", "Your proposals have been answered, with guidance on some in `{run}/feedback.md`: follow it."),
     ("to deal with their notes, keeping the parts they didn't object to", "to deal with the notes left on it, keeping the parts nobody objected to"),
     ("and their notes are in `{run}/feedback.md`", "and the notes left so far, where there are any, are in `{run}/feedback.md`"),
     ("Their notes are in `{run}/feedback.md`", "The notes left so far, where there are any, are in `{run}/feedback.md`"),
@@ -301,8 +302,7 @@ NOTES_WORDING = (
 
 
 def holds_principal_words(folder: str, *names: str) -> bool:
-    paths = (Path(folder) / name for name in names or ("answers.md", "feedback.md"))
-    return bool(folder) and any(path.exists() and FROM_PRINCIPAL in path.read_text(encoding="utf-8", errors="replace") for path in paths)
+    return bool(folder) and in_files(*(Path(folder) / name for name in names or ("answers.md", "feedback.md")))
 
 
 # Every prompt that speaks of a full suite holds this line, so one swap covers them all.

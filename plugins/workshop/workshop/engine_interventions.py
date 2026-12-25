@@ -9,13 +9,14 @@ from typing import Any
 from . import answers, features, hidden, stops, work_item_copy
 from .card import parse
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, FROM_PRINCIPAL, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, YOUR_REVIEW_FILES, SIDE_FILES, STOPS, WORK_ITEM_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, YOUR_REVIEW_FILES, SIDE_FILES, STOPS, WORK_ITEM_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
 from .reason_codes import code_of, leaked, moved, stopped_as
 from .review import proposed_places, verdicts
+from .said import PRINCIPAL, marked, said_by
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
 
@@ -163,7 +164,7 @@ class Interventions:
     def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "") -> None:
         """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals."""
         if said is not None:
-            answers.record(self.store, run, act or what, said)
+            answers.record(self.store, run, act or what, said, self._by())
         self.store.event(run, "intervened", what=what, step=step if step is not None else run.current["id"] if run.current else "")
 
     def _fresh_rounds(self, run: Run) -> None:
@@ -172,9 +173,21 @@ class Interventions:
         run.cut_step, run.resumes_at = "", 0.0
         run.qa_failed_tree = ""
 
+    def _by(self) -> str:
+        """Who sent this command, for an entry that holds its words: said.py."""
+        return PRINCIPAL if self.principal else ""
+
     def _said(self, text: str) -> str:
         """The words of a command, with the line that says who sent them where no person did."""
-        return f"{FROM_PRINCIPAL}\n\n{text}" if self.principal and text else text
+        return marked(text, self._by())
+
+    def _spoken(self, note: str) -> str:
+        """The words of a command for the log. Those of a person lose no denied command."""
+        return note if self.principal else spoken(note)
+
+    def _posted(self, note: str) -> str:
+        """The words of a command for the work item."""
+        return self._said(self._spoken(note))
 
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
@@ -261,10 +274,10 @@ class Interventions:
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
-        theirs = spoken(note) if person else note
+        theirs = self._spoken(note) if person else note
         if not noted:
-            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {theirs if posted is None else posted}".strip())
-        self.store.event(run, "retried", note=theirs)
+            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {self._said(theirs) if posted is None else posted}".strip())
+        self.store.event(run, "retried", note=theirs, by=self._by())
         self._fresh_rounds(run)
         if note and person:
             self._new_guidance(run)
@@ -314,7 +327,7 @@ class Interventions:
         if step["kind"] == "proof":
             run.hidden_rewriting, run.hidden_owed = [], False  # a pass on past here leaves nothing to come back for
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
-            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": self._said(note), "by": "principal" if self.principal else ""} for red in run.hidden_red]
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": self._said(note), "by": self._by()} for red in run.hidden_red]
             run.hidden_red = []
             try:
                 self._take_out_hidden(run)
@@ -322,7 +335,7 @@ class Interventions:
                 self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
         for name, module in features.having("step_passed").items():
             self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
-        self.store.event(run, "overridden", step=step["id"], note=spoken(note))
+        self.store.event(run, "overridden", step=step["id"], note=self._spoken(note), by=self._by())
         run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
@@ -375,7 +388,7 @@ class Interventions:
         if to:
             open_ = [one["id"] for one in self._held_blocking(run, step["id"])]
             left = f"Sent on to {run.pipeline['steps'][to]['id']}, leaving out {', '.join(one['id'] for one in run.pipeline['steps'][run.step + 1 : to]) or 'no step'}. " + (f"Still open: {', '.join(open_)}. " if open_ else "")
-        self._post(run, f"Passed {step['id']} by hand. {left}{spoken(note)}".strip())
+        self._post(run, f"Passed {step['id']} by hand. {left}{self._posted(note)}".strip())
         for one in taken:
             self._pass_step(run, one, note)
         self._keep_pass(run, note)
@@ -432,8 +445,8 @@ class Interventions:
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
         """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
         self._rearm(run)
-        self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {spoken(note)}".strip())  # no phase: it has yet to start
-        self.store.event(run, "budget", step=step["id"], passed=True, note=spoken(note))
+        self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {self._posted(note)}".strip())  # no phase: it has yet to start
+        self.store.event(run, "budget", step=step["id"], passed=True, note=self._spoken(note), by=self._by())
         self._keep_pass(run, note)
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
         self._move(run, "working")
@@ -705,10 +718,10 @@ class Interventions:
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
-        self._post(run, f"Rejected. {spoken(note)}")
+        self._post(run, f"Rejected. {self._posted(note)}")
         self._note(run, "feedback.md", self._said(note))
         run.principal_sent = self.principal
-        self.store.event(run, "rejected", note=spoken(note))
+        self.store.event(run, "rejected", note=self._spoken(note), by=self._by())
         self._lose_go(run, "was rejected and is back at work")
         run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
@@ -754,8 +767,8 @@ class Interventions:
             self._intervened(run, what, said=note or what)
             if accept_hooks and run.hooks_pending:
                 self._accept_hooks(run)
-            self._post(run, f"Sent back to {to}. {spoken(note)}".strip())
-            self.store.event(run, "retried", note=spoken(note))
+            self._post(run, f"Sent back to {to}. {self._posted(note)}".strip())
+            self.store.event(run, "retried", note=self._spoken(note), by=self._by())
             self._lose_go(run, f"was sent back to {to}")
             self._rearm(run)
             self._fresh_rounds(run)
@@ -763,14 +776,14 @@ class Interventions:
             run.work_item_changed = not afresh
         elif gate:
             self._intervened(run, "reject", said=note)
-            self._post(run, f"Rejected. {spoken(note)}")
-            self.store.event(run, "rejected", note=spoken(note))
+            self._post(run, f"Rejected. {self._posted(note)}")
+            self.store.event(run, "rejected", note=self._spoken(note), by=self._by())
             self._lose_go(run, f"was rejected back to {to}")
             run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:
-            self._take_back(run, f"Sent back to {to}. {spoken(note)}")
+            self._take_back(run, f"Sent back to {to}. {self._posted(note)}")
         if run.current and run.current.get("rules"):  # whichever command sends it back
             from .features import diff_rules  # here, as `workshop update` loads no feature file
 
@@ -872,9 +885,10 @@ class Interventions:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = self._for_builder(run, run.reason)
         if who == "A person" and run.plan_clash.get("asked"):  # one answer of the person holds, whichever came last
-            run.plan_clash["principal"] = self.principal and run.plan_clash.get("principal", True)
-        if who == "A person" and self.principal:  # any other `who` is workshop's own words
-            who, text = "The Principal, an agent,", self._said(text)
+            run.plan_clash["by"] = self._by() and run.plan_clash.get("by", PRINCIPAL)
+        if who == "A person":  # any other `who` is workshop's own words
+            who, text = said_by({"by": self._by()}, who), self._said(text)
+            who = who[0].upper() + who[1:]
         if left := self._leave_edit(run):
             text = f"{text}\n\n{left}"
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")

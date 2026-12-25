@@ -10,6 +10,7 @@ from ..events import ID, Event, Field
 from ..hidden import done_lines
 from ..pipeline import RISKS
 from ..review import section
+from ..said import said_by
 from ..store import Run
 from .protected_edit import protected
 from .second_check import SENDER, ratings, round_limit
@@ -74,8 +75,8 @@ def _plan_stops(engine: Engine, run: Run) -> str:
             return f"the plan changes a protected file, {path}"
     since = engine.store.events(run)
     since = since[max((at for at, event in enumerate(since) if event["type"] == "claimed"), default=0) :]
-    if any(event["type"] == "rejected" or event["type"] == "sent_to" and event["step"] == run.current["report"] and event["by"] != "check" for event in since):
-        return "you sent a plan of this run back"
+    if back := next((event for event in since if event["type"] == "rejected" or event["type"] == "sent_to" and event["step"] == run.current["report"] and event["by"] != "check"), None):
+        return f"{said_by(back, 'you')} sent a plan of this run back"
     return ""
 
 

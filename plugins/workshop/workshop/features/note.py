@@ -6,10 +6,11 @@ from typing import Any
 
 from .. import hidden
 from ..engine import Engine
-from ..engine_base import FROM_PRINCIPAL, REVIEW_CALL, STOPS
+from ..engine_base import REVIEW_CALL, STOPS
 from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import is_security, moves_branch
 from ..reason_codes import ON_HOLD
+from ..said import FROM_PRINCIPAL, LEAD, PRINCIPAL as CHAT, said_by  # who left a note that is no word of a person
 from ..shell import ToolError
 from ..store import Run
 from . import Command, hidden_check
@@ -18,8 +19,6 @@ USAGE = "note <[repo/]key> <text> [--stop] [--no-done-line | --done-line <n> <ne
 PLANNER = "tasks"
 SHIPS = ("draft_pr", "ci", "copilot", "gate")
 HOLD = "your stop with `workshop note --stop`"
-LEAD = "lead"  # who left a note that is no word of a person
-CHAT = "principal"  # who sent a note with this command from the tab of the Principal
 LEAD_HOLD = "a done line the Principal changed"
 HOLDS = {LEAD: LEAD_HOLD, CHAT: "a stop of the Principal with `workshop note --stop`"}
 WEIGHED = "The Principal, an agent, settled a clash between two plans. No person decided it."
@@ -39,7 +38,7 @@ def _owed(run: Run, step: dict[str, Any]) -> list[dict[str, Any]]:
 def _worded(notes: list[dict[str, Any]], yours: str, leads: str, chats: str) -> str:
     """The notes of a person, the picks of the Principal and what it sent by command, each under its own opening."""
     kinds = (
-        (yours, [one["text"] for one in notes if one.get("by") not in (LEAD, CHAT)]),
+        (yours, [one["text"] for one in notes if not said_by(one, "")]),
         (leads, [one["text"] for one in notes if one.get("by") == LEAD]),
         (chats, [one["text"] for one in notes if one.get("by") == CHAT]),
     )

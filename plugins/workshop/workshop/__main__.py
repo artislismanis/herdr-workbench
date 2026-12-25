@@ -96,6 +96,7 @@ from .open_prs import shared
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
+from .said import PRINCIPAL
 from .review import needs_you
 from .schedule import schedule
 from .shell import ToolError, run, run_json
@@ -203,7 +204,7 @@ def suggest_cause(engine: Engine, root: Path, run: Run) -> str:
     if not notes:
         raise ToolError(f"{run.key} has no note from you to read.")
     try:
-        answer = engine.tools.claude(causes.prompt(max(notes, key=lambda path: path.stat().st_mtime).read_text(encoding="utf-8")), sizing.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": "cause"})
+        answer = engine.tools.claude(causes.prompt(max(notes, key=lambda path: path.stat().st_mtime).read_text(encoding="utf-8"), PRINCIPAL if run.principal_sent else ""), sizing.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": "cause"})
     except STOPS as failed:
         return f"No suggestion: {failed}"
     waited(root, lambda: engine.store.event(run, "spent", step="cause", **{k: v for k, v in answer.items() if k != "result"}), saving=True)
