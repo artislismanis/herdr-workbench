@@ -62,7 +62,7 @@ It still prints `has no live run` where:
 `top` drops `has no live run` where a pull request meets all of these:
 
 - It is open in the repo of the item.
-- Its title holds the key as a whole word, so `12660` does not match `1266`.
+- Its title holds the key as a whole word. The title can drop a prefix such as `gh:`. `12660` does not count for `1266`, nor `0.17.6` for `17`.
 - No run that builds a work item has it as its own.
 
 `top` reads the last poll, which holds pull requests you wrote, reviewed or were asked to review. Any other one is not seen, so the line still prints. A failed poll prints `Can't tell`.

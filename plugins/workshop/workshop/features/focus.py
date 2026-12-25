@@ -264,7 +264,7 @@ def built_outside(look: Look, name: str, key: str) -> bool:
     if not (slug := look.slugs.get(name)):
         return False
     held = {pr_key(run.pr) for run in look.runs if delivers(run) and run.pr}
-    word = rf"(?<![\w-]){re.escape(key)}(?![\w-])"
+    word = rf"(?<![\w-])(?<!\d\.){re.escape(key.partition(':')[2] or key)}(?![\w-])(?!\.\d)"
     return any(
         pr.get("move") != "done" and owner_repo(pr["url"]) == slug and pr_key(pr["url"]) not in held and re.search(word, str(pr.get("title", "")))
         for pr in look.polled_prs()
