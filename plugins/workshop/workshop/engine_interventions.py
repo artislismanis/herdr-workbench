@@ -196,8 +196,9 @@ class Interventions:
     def _retire_agent(self, run: Run, always: bool = False) -> None:
         """Closes the run's own agent where it's mid-turn, or `always`, so it can't write into the next attempt. The next prompt starts a new one."""
         if run.pane and run.worktree and Path(run.worktree).is_dir() and (always or self.tools.pane_agent_active(run.pane)):
-            old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
-            self.tools.close_pane(old)
+            taken = self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
+            self.tools.close_pane(run.pane)
+            run.pane = taken  # last, so a close that failed leaves the run on its agent's pane
 
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:
@@ -205,8 +206,9 @@ class Interventions:
             if run.worktree and run.pane:  # hunk sends to the last agent it saw here, and that pane has gone
                 self.tools.point_review(Path(run.worktree), run.pane)
         elif keep and run.solo and run.step_agent and self._pane_kept(run):  # its pane holds the workspace open, so a new one takes over first
-            old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))
-            self.tools.close_pane(old)
+            taken = self.tools.split(run.pane, Path(run.worktree))
+            self.tools.close_pane(run.pane)
+            run.pane = taken  # last, so a close that failed is tried again on the same pane
         run.step_pane, run.step_agent = "", ""
 
     def _pane_kept(self, run: Run) -> bool:

@@ -162,6 +162,7 @@ class Running(Case):
                 self.setUp()
                 run = self.to_review("trial")
                 self.tools.refused_model = "There's an issue with the selected model (sonnet)."
+                self.tools.api_failed = (self.tools.refused_model, False)  # as it ends the turn
                 self.tools.statuses[run.step_agent] = "idle"
                 run = self.engine.advance(run)
                 self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
@@ -173,6 +174,7 @@ class Running(Case):
     def test_a_retry_to_an_earlier_step_after_a_refused_model_reviews_on_main(self):
         run = self.to_review("trial")
         self.tools.refused_model = "There's an issue with the selected model (sonnet)."
+        self.tools.api_failed = (self.tools.refused_model, False)  # as it ends the turn
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
         self.tools.refused_model = ""

@@ -1613,9 +1613,11 @@ class RulePatterns(unittest.TestCase):
             gh + "net/http: TLS handshake timeout": rules.GITHUB,
             "Agent ws-fd420d-de-1 showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x": rules.QUIET,
             "tasks finished without writing tasks.md, as its last turn ended on a passing API error: Request timed out.": rules.API,
+            "qa process died without an exit code. See /runs/qa.md.": rules.DIED,
+            "tasks finished without writing tasks.md.": rules.MISSING,
         }
         for reason, rule in taken.items():
-            self.assertEqual(rules.match(reason, "report" if rule is rules.API else "broken"), rule, reason)
+            self.assertEqual(rules.match(reason, "report" if rule in (rules.API, rules.MISSING) else "broken"), rule, reason)
         left = (
             "qa ran past its time limit and changed files, which would land in the PR. See qa.md.",
             "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
@@ -1633,7 +1635,11 @@ class RulePatterns(unittest.TestCase):
             "ci failed: git push failed: connection reset by peer",
             "The PR's head is abc1234, not the fix workshop pushed, so someone else has pushed. Look before going on.",
             "implement committed what looks like a secret: .env",
-            "tasks finished without writing tasks.md.",
+            "qa process died without an exit code and changed files, which would land in the PR. See qa.md.",
+            "qa process died without an exit code, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
+            "build process died without an exit code. See build.md.",
+            "preflight process died without an exit code, so qa never ran. See qa.md.",
+            "tasks gave no valid verdict.",
             "tasks finished without writing tasks.md, as its last turn ended on an API error: Failed to authenticate. API Error: 401",
             "tasks asks: it finished without writing tasks.md, as its last turn ended on a passing API error: x",
         )
@@ -1758,9 +1764,9 @@ class RetryRules(Case):
             self.parks(self.ends_turn(self.start()), "ended on an API error: You've hit your limit.")
         self.assertEqual(self.ruled(), [])
 
-    def test_a_missing_report_with_no_api_error_parks_as_before(self):
-        run = self.ends_turn(self.start())
-        self.assertEqual((run.status, run.reason, self.ruled()), ("parked", "tasks finished without writing tasks.md.", []))
+    def test_a_missing_report_with_no_api_error_parks_the_second_time(self):
+        run = self.ends_turn(self.ends_turn(self.start()))
+        self.assertEqual((run.status, run.reason, [e["rule"] for e in self.ruled()]), ("parked", "tasks finished without writing tasks.md.", ["no report"]))
 
     def test_a_talks_gone_agent_is_yours(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}, self.source)
@@ -1807,7 +1813,10 @@ class RetryRules(Case):
                     run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
                 agent, again = self.tools.prompts[-1]
                 self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-fd420d-de-1-implement-3", 1))
-                self.assertEqual(again.replace("implement-3.md`", "implement-2.md`"), first)  # only the prompt's own name moves on
+                if how == "past its time limit":  # told of that too, and nothing else
+                    again, _, added = again.rpartition("\n\nThe last agent on this step ran out of time.")
+                    self.assertEqual(added.strip(), "Its commits and edits are in the worktree. Keep them, commit what is there and finish in small steps.")
+                self.assertEqual(again.replace("implement-3.md`", "implement-2.md`").strip(), first.strip())  # only the prompt's own name moves on
                 for words in (str(self.kept() / "ai-review.md"), str(self.kept() / "implement-1.md")):
                     self.assertIn(words, again)
 

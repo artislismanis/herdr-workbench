@@ -20,7 +20,9 @@ CI = Rule("CI pending")
 GITHUB = Rule("GitHub", wait=5 * 60)
 QUIET = Rule("quiet")  # told to carry on, as a turn frozen by a dropped connection resumes at once
 API = Rule("API error", wait=60)
-RULES = (GONE, TIME, COPILOT, CI, GITHUB, QUIET, API)
+DIED = Rule("process died", wait=10 * 60)  # long enough for whatever killed it to be over
+MISSING = Rule("no report")
+RULES = (GONE, TIME, COPILOT, CI, GITHUB, QUIET, API, DIED, MISSING)
 WATCH_MORE = 30 * 60  # how much longer CI pending watches
 FLAKY = "flaky check"  # not in RULES: a red check is no stop, so the ci step asks for it by name
 OPTIONAL = "optional check"  # as FLAKY: the rerun of a red check the base doesn't require

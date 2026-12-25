@@ -288,6 +288,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._stopped(run, step, f"{step['id']} failed: {stop}", code_of(stop))
             except STOPS as stop:
                 self._stopped(run, step, self._prompt_failed(run, step, stop), code_of(stop))
+            if run.restarted and (run.phase or run.step != before[0]):
+                self._restart_under_way(run)
             if before[1] or run.phase:
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.status != "running":
@@ -700,6 +702,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_github_wait(run)
         run.ci_owed = owed  # its push is out, so your answer still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.restarted = []  # so your retry is never taken for the rule's: docs/reference/lead-agent.md
         run.stopped_by(code)
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)

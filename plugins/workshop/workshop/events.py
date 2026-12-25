@@ -102,7 +102,7 @@ EVENTS = {
         {"step": STEP, "kept": Field("the ids that still send work back", mark=ID), "dropped": Field("the ids moved to the report's Checked and dropped", mark=ID)},
         {"repeats": Field("the ids dropped as settled in an earlier round, with the code under them unchanged", "2026-12-13", mark=ID)},
     ),
-    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}, {"scorer": Field("the scorer that failed, where one did", "2026-12-14", mark=NAME)}),
+    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}, {"scorer": Field("the scorer that failed, where one did", "2026-12-14", mark=NAME), "rule": Field("the retry rule whose logged restart failed, so `workshop stats` leaves that go out, or empty where none was logged", "2026-12-25", mark=NAME)}),
     "checkout_left": Event("2026-12-20", "GitHub has commits that a repo's main checkout lacks, and workshop left it alone. Logged once for each reason.", {"reason": REASON}),
     "checkout_moved": Event("2026-12-20", "A repo's main checkout was fast-forwarded to GitHub.", {"branch": Field("the default branch", mark=ID), "was": Field("the commit it was at", mark=ID), "now": Field("the commit it is at", mark=ID)}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),

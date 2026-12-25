@@ -256,7 +256,7 @@ class Ends(MergedPr):
                 if text:
                     self.report(text)
                 for _ in range(3):
-                    self.tools.statuses[run.step_agent] = "idle"
+                    self.tools.statuses[self.review().step_agent] = "idle"
                     self.engine.advance(self.review())
                 self.assertEqual(self.review().status, "parked")
                 self.merged()
