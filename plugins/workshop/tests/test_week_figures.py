@@ -171,6 +171,14 @@ class Figures(unittest.TestCase):
                 found = rows(log)
                 self.assertEqual([(found["cost", n]["now"], found["cost", n]["before"]) for n in (1, 2)], [spend, share])
 
+    def test_a_second_try_is_paid_only_once_it_merges(self):
+        at = MONDAY - DAY
+        second = [*ticket(at - DAY, "50"), ev(at, "claimed", "50"), spent(at + 1, "50", 5.0)]
+        for name, more, wanted in (("still going", [], (1.0, 0.0)), ("merged", [ev(at + 2, "merged", "50")], (2.25, 0.0))):
+            with self.subTest(name):
+                found = rows([*weeks(3, 0), *second, *more])
+                self.assertEqual((found["cost", 1]["now"], found["cost", 2]["now"]), wanted)
+
     def test_the_same_cost_in_both_weeks_is_not_worse_when_only_one_was_built_ahead(self):
         late = [e for n in range(12) for e in (spent(MONDAY - 8 * DAY, f"8{n}", 11.0), ev(MONDAY - 7 * DAY + n, "merged", f"8{n}"))]
         found = rows([*weeks(0, 12, before_usd=11.0), *late])["cost", 1]
