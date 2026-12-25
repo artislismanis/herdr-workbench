@@ -170,7 +170,8 @@ class Run:
     rungs: dict[str, dict[str, Any]] = field(default_factory=dict)  # by build step id, where it is on that ladder: features/ladder.py
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
-    reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one
+    reviewed_by: str = ""  # the key of that review run, once it has started
+    review_head: str = ""  # the PR's head when that review started, so each head gets one
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
     risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
     check_of: str = ""  # a second check: the key of the run whose commit it reads

@@ -5,7 +5,7 @@ The tick merges the draft of a finished run, so it doesn't wait for you or the L
 Each merge goes through [the rules for a merge without you](without_me.md). The tick also needs these:
 
 - Each check on the PR and on the tip of the base has passed, and none the base requires is missing.
-- At low risk, the head is the commit the run pushed, or an AI review passed on it.
+- At low risk, the head is the commit the run pushed, or an AI review passed on it. A head that a reply run pushed [gets one](#a-head-a-reply-run-pushed).
 - At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, an independent review or a [second check](second_check.md).
 - Where the repo sets `second_check` for the risk, that check says `safe` for that exact commit.
 - At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
@@ -15,13 +15,27 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - Every other run on the PR has finished, with nothing unsent or unpushed. See [when a reply run has nothing to send](../../../../docs/how-to/review-a-pr.md#answering-comments-on-your-pr).
 - No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A ticket key that is a bare number counts only as `#3` or `<repo>/3`. A plain `3` holds nothing. A drafted follow-up ticket holds nothing.
 
-The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review holds nothing. Nor does the offer to review the draft yourself.
+The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review of that commit holds nothing. Once the head moves on from the commit the run pushed, an older offer holds nothing. The offer to review the draft yourself holds nothing either.
 
 Last, the tick reads the events of the PR on GitHub. It waits where it can't read them.
 
 A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
 
 One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, the tick looks at no other PR in that repo. `workshop status` then says `another merge in this repo goes first`, unless a PR has a reason of its own. The event log records each merge as `landed_by_tick`.
+
+### A head a reply run pushed
+
+A reply run can push a head that no full review has read. At low risk, a fresh agent reads the whole PR at that head. It works as the [independent review](../../../../docs/reference/workflow.md#the-path-of-a-ticket) does.
+
+The [cell](../../../../docs/reference/pipelines.md#pipelines) of the PR needs no `independent_review` for it. A pass lets the tick merge. Where the repo sets [`second_check`](second_check.md) for the risk, no such review starts.
+
+The review starts where the tick could merge the PR after it. It waits for a free slot and while a merge of this PR waits. A hold, a reply or a fix at work delays it too.
+
+- A push by a person, a CI fix or a conflict fix gets no review.
+- Such a push during or after the review leaves the PR to the Lead.
+- A reply or fix that ends the review and pushes nothing leaves the head due.
+- A failed start or a missing verdict gets no second try at that head.
+- A review you stop or drop isn't started again at that head.
 
 ### A stack on GitHub
 
@@ -55,6 +69,7 @@ The tick waits and tries again while the items below hold. It tells nobody, unle
 - A check the base requires has not started on the PR, once it has left draft.
 - The PR sits on a lower layer or has a `merge-after` order.
 - Another run on the PR has not finished.
+- The review of [a head a reply run pushed](#a-head-a-reply-run-pushed) is due or running.
 - A gate, a stop or a question from the Lead names the ticket or the PR.
 - You cancelled its merge with `workshop merge-cancel`. A new commit doesn't lift this. A new go from you does.
 - GitHub is offline.
@@ -72,6 +87,7 @@ These are left to the Lead, also without a notice:
 - A PR that conflicts.
 - A PR whose `ai-review` you passed by hand, or went past with [`send-to`](../../../../docs/how-to/send-work-back.md#sending-a-stopped-run-on).
 - A PR someone else pushed to, with no review of that commit.
+- A PR with no verdict from the review of [a head a reply run pushed](#a-head-a-reply-run-pushed).
 - A PR you marked ready yourself.
 - A PR that was put back to draft, even where workshop did it after your self-review.
 - A PR no finished run delivered.

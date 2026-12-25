@@ -18,7 +18,7 @@ from .engine_base import MERGING
 from .engine_reviews import blocking_ids
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
-from .merging import finish_merges, forget_updates, saved_landing
+from .merging import finish_merges, forget_updates, review_due, saved_landing
 from .open_prs import TICK_AGE, shared
 from .pipeline import PipelineError
 from .remind import notice, remind
@@ -28,6 +28,7 @@ from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, left_queue, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import FAILED_CHECKS, owner_repo
+from .without_me import reply_pushes
 
 
 APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a moment to dismiss an approval
@@ -501,12 +502,16 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
     count_watch(engine, watched, batch.calls + (earlier or Counter()) + (Counter(engine.tools.reads) - before), batch.failed)
 
 def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
-    """The second checks, then one independent review for each other drafted PR whose cell asks for one, then a reply run for each blocking verdict. All obey max_active and the usage limits, and none needs the watch."""
+    """The second checks, then one independent review for each other drafted PR that's due one, then a reply run for each blocking verdict. All obey max_active and the usage limits, and none needs the watch."""
     from .features import second_check
 
     hooked(engine, "second_check", "tick_reviews", partial(second_check.tick_reviews, engine, cfg))
+    landing = saved_landing(engine.store, cfg).repos
+    history = engine.store.history() if landing else []
     for run in engine.store.all():
-        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or run.hold_reason or engine.writer_on(run) or second_check.covers(engine, cfg, run):
+        first = run.wants_review and not run.reviewed_by  # the one its cell asks for. Any other is for a head a reply run pushed
+        again = run.repo in landing and run.pr and not (run.landed or run.merged_by) and reply_pushes(history, run.repo, run.pr)[-1:] not in ([], [run.review_head])
+        if not ((first or again) and engine.reviewable(run)) or run.hold_reason or engine.writer_on(run) or second_check.covers(engine, cfg, run):
             continue
         if run.pr.rstrip("/") in engine.store.read(MERGING):
             continue
@@ -514,14 +519,17 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             break
         try:
             pr = engine.tools.pr_state(run.pr, fresh=True)  # the run may not have seen a merge yet, nor your go that took it out of draft
+            if pr["state"] == "MERGED" or not pr["isDraft"]:
+                continue
+            head = pr.get("headRefOid", "")
+            if not (first or review_due(engine, cfg, run, head)):
+                continue
         except STOPS as failed:  # the next tick asks again
             engine.store.event(run, "check_failed", reason=f"reading {run.pr} before its independent review: {failed}")
             continue
-        if pr["state"] == "MERGED" or not pr["isDraft"]:
-            continue
         print(f"{run.repo}: starting the independent review of {run.pr}")
         try:
-            begin_independent(engine, cfg, run)
+            begin_independent(engine, cfg, run, head)
         except (Park, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")

@@ -123,7 +123,7 @@ class Keeping:
             self.save(review)
             self._release(review)
             for owner in [delivery] if delivery else [r for r in self.store.all() if r.repo == repo and r.reviewed_by == review.key]:
-                owner.reviewed_by = ""
+                owner.reviewed_by = owner.review_head = ""
                 self.save(owner)
 
     def _hold_approvals(self, repo: str, key: str, pr: str) -> None:

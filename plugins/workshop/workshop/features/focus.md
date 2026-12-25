@@ -36,13 +36,14 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | `load_high` | Load is over the number of cores | Start nothing |
 | `early` | A pull request has a pass while another review or fix of it runs | Wait |
 | `ready` | The pull request has no clash, and an independent review or a second check passed its head commit. Checks have been green for longer than `ready` | `workshop merge` at that commit |
+| `unreviewed` | The last tick left a PR to you because no AI review counts at its head. A snoozed PR is left out | Read it, then `workshop merge` |
 | `not_installed` | Merged commits of workshop aren't installed | `workshop update` |
 | `old_plugins` | A plugin from a repo in your config has a newer version | `claude plugin update` |
 | `unlabelled` | A queued ticket lacks a size or risk label | Add them |
 | `queue` | Queued tickets would take the runs past `max_active` | Check you want them all |
 | `free_slot` | A slot is free, the load is low and nothing is queued | Start the next ticket |
 
-`ready` and `early` count only the independent reviews and [second checks](second_check.md) workshop ran. A check by another agent is not seen.
+`ready` and `early` count only the independent reviews and [second checks](second_check.md) workshop ran. A check by another agent is not seen. `unreviewed` reads what [the tick saved](land.md#where-the-board-lists-it), and counts a missing `landing-verdicts.json` as empty.
 
 ### Limits
 

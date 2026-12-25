@@ -212,7 +212,7 @@ EVENTS = {
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended.", optional=ENDED),
     "pushed": Event(
         "2026-10-31",
-        "Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields.",
+        "Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields. A reply run has `commit` alone.",
         optional={
             "issue": Field("`ci` or `conflict`", "2026-11-30", mark=NAME),
             "commit": Field("the head it pushed", "2026-11-30", mark=ID),

@@ -21,7 +21,7 @@ from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError, passes
 from .store import Run, Store, read_state
 from .tools import owner_repo, sets_checks
-from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
+from .without_me import DUE, NO_VERDICT, RUNNING, allowed, alone, merge_check, merge_refusal, not_ready, pr_cell, reply_pushes, review_hold, skips_review
 
 UNREAD = "it can't be read: "  # starts the verdict on a PR whose look failed: features/land.md
 
@@ -309,9 +309,9 @@ def delivered(runs: list[Run], name: str, url: str) -> Run | None:
     return next((r for r in runs if r.repo == name and r.pr == url and r.status == "done" and not (r.landed or r.held or r.on_a_pr or r.independent or r.preparing)), None)
 
 
-def offers(engine: Engine, run: Run, url: str, reviewed: str) -> bool:
-    """Whether this run only holds the merge offer of a clean independent review of the commit."""
-    return run.independent and run.offered and run.status == "waiting" and run.read_head == reviewed and url in listed_prs(engine.store.files(run))
+def offers(engine: Engine, run: Run, url: str, reviewed: str, pushed: str) -> bool:
+    """Whether this run only holds the merge offer of a clean independent review. pushed is the head the delivery pushed: past it, only a review of the commit lets the tick merge, so an older offer holds nothing."""
+    return run.independent and run.offered and run.status == "waiting" and (run.read_head == reviewed or reviewed != pushed) and url in listed_prs(engine.store.files(run))
 
 
 def open_decision(engine: Engine, cfg: dict[str, Any], run: Run, url: str, reviewed: str) -> str:
@@ -321,7 +321,7 @@ def open_decision(engine: Engine, cfg: dict[str, Any], run: Run, url: str, revie
     keys = [f"{run.repo}/{run.key}", f"#{run.key}"] if run.key.isdigit() else [run.key]  # a bare number is in any count
     named = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, [*keys, url, '#' + url.rsplit('/', 1)[-1]]))})(?![\w-])")
     for one in asks.listing(engine, cfg):
-        if one.kind not in ("gate", "stop", "lead") or one.run and offers(engine, one.run, url, reviewed):
+        if one.kind not in ("gate", "stop", "lead") or one.run and offers(engine, one.run, url, reviewed, run.pushed):
             continue
         if named.search(" ".join([one.ref, one.url, one.ask, *one.why_now, one.holds_up, *(text for _, text, _, _ in one.options)])):
             return f"an open decision names it: {one.ask}"
@@ -447,7 +447,9 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         if other.below or other.merge_after:
             return "held", "a layer below it or an order to merge in holds it"
         unsent = other.left_unpushed or other.on_a_pr and other.with_you
-        if not other.landed and (other.status != "done" or unsent) and not offers(engine, other, url, reviewed):
+        if not other.landed and (other.status != "done" or unsent) and not offers(engine, other, url, reviewed, run.pushed):
+            if other.key == run.reviewed_by and (why := review_hold(engine, name, url, pr_cell(engine, cfg, name, url)[1], reviewed, head, run.pushed)) in (RUNNING, NO_VERDICT):
+                return "wait" if why == RUNNING else "leave", why
             return "held", f"{other.key} isn't finished with it"
         if not other.landed and worked_since(engine, other):
             return "held", f"{other.key} has a commit or edit in its checkout that isn't on the PR"
@@ -475,7 +477,10 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         if why := second_check.holds(engine, run, reviewed):
             return "held", why
     if why := review_hold(engine, name, url, cells[-1], reviewed, head, run.pushed, checked):
-        return "leave", why
+        if why == DUE:  # a rule below can still leave the PR, and then no review starts: features/land.md
+            found = last_rules(engine, cfg, url, cells, stack, layers)
+            return found if found[0] else ("wait", why)
+        return "wait" if why == RUNNING else "leave", why
     seen, checks = engine.tools.checks(url)
     if seen != head:
         return "wait", "its head moved"
@@ -493,6 +498,12 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "wait", f"a check {base} requires hasn't started on it"
     if red := basewatch.refusal(engine, url, pr, head, usual, checks):
         return "wait", red
+    return last_rules(engine, cfg, url, cells, stack, layers)
+
+
+def last_rules(engine: Engine, cfg: dict[str, Any], url: str, cells: list[str], stack: list[str], layers: list[str] | None) -> tuple[str, str]:
+    """The end of hold(): the rules that are read after every wait."""
+    name = repo_of(cfg, url)[0]
     admin = set(cells) <= set(allowed(cfg, name, "admin"))
     why = not_ready(engine, url, admin, drafts=bool(stack)) or engine.tools.open_threads(url) and "it has an open thread"
     if why:  # after every wait, as a wait is told to nobody
@@ -504,6 +515,18 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
             judge(engine, [layer], *unread(engine, layer, failed))
         return "wait", f"GitHub's events for it can't be read: {failed}"
     return ("leave", "it was put back to draft") if any(e.get("event") == "convert_to_draft" for e in events) else ("", "")
+
+
+def review_due(engine: Engine, cfg: dict[str, Any], delivery: Run, head: str) -> bool:
+    """Whether the tick waits on nothing but a review of this head, which a reply run pushed, and leaves no layer of its stack to the Lead."""
+    url = delivery.pr
+    tried = delivery.review_head == head or engine.store.read(LANDING).get(url, {}).get("head") == head
+    if tried or head not in reply_pushes(engine.store.history(), delivery.repo, url):  # ahead of hold(), which reads GitHub
+        return False
+    layers = engine.tools.open_stack(url)
+    if hold(engine, cfg, url, head, layers=layers) != ("wait", DUE):
+        return False
+    return all(hold(engine, cfg, layer, engine.tools.checks(layer)[0], layers=layers)[0] not in ("leave", "refuse") for layer in layers if layer != url)
 
 
 def note_landing(engine: Engine, url: str, head: str | None, **waits: Any) -> None:

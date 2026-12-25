@@ -24,6 +24,8 @@ from workshop import features, tools  # noqa: E402
 from github_fakes import CODEQL, DEPENDABOT, OWN, github, job  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.engine_base import VERDICTS  # noqa: E402
+from workshop.without_me import DUE, NO_VERDICT, RUNNING, UNREVIEWED  # noqa: E402
 from workshop.features import focus  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import SNAPSHOT, Run, Store  # noqa: E402
@@ -189,6 +191,18 @@ def review_running(w):
     w.run_("rev-7", pr=PR, independent=True)
 
 
+def judged(w, why=NO_VERDICT, kind="leave", **fields):
+    """A delivery whose PR the last tick judged."""
+    w.pr_run(**fields)
+    w.store.write(VERDICTS, {"at": NOW, "prs": {PR: {"kind": kind, "why": why}}})
+
+
+def judged_and_snoozed(w):
+    judged(w)
+    w.poll(prs=[{"url": PR, "state": "open", "head": "abc"}])
+    w.store.write("snoozed.json", {PR: {"until": NOW + 60, "change": ""}})
+
+
 # By check: the setups that show its line, then those that don't.
 CASES = {
     "top": (
@@ -253,6 +267,17 @@ CASES = {
             lambda w: passed(w, minutes=4),
             lambda w: (passed(w), setattr(w, "done_at", ago(4))),
             lambda w: (passed(w), w.health.update(checks=[{"name": "test", "state": "IN_PROGRESS"}])),
+        ],
+    ),
+    "unreviewed": (
+        [judged, *(lambda w, why=why: judged(w, why) for why in UNREVIEWED)],
+        [
+            lambda w: judged(w, DUE, "wait"),
+            lambda w: judged(w, RUNNING, "wait"),
+            lambda w: judged(w, "it has release steps"),
+            lambda w: judged(w, landed="merged"),
+            lambda w: w.pr_run(),  # no verdicts file yet
+            judged_and_snoozed,
         ],
     ),
     "not_installed": ([lambda w: w.missing.append("A fix")], [lambda w: None]),
@@ -380,6 +405,7 @@ class Command(World):
             "red_base": lambda w: mock.patch.object(w.engine.tools, "commit_checks", fail),
             "clash": lambda w: (clash(w), mock.patch.object(w.engine.tools, "health", fail))[1],
             "ready": lambda w: (passed(w), mock.patch.object(w.engine.tools, "checks_done", fail))[1],
+            "unreviewed": lambda w: (w.store.root / VERDICTS).write_text("{", encoding="utf-8") and None,
             "not_installed": lambda w: mock.patch.object(focus.updates, "missing", fail),
             "old_plugins": plugins,
             "unlabelled": lambda w: (labels(w, ""), mock.patch.object(focus, "prepare_source", fail))[1],
