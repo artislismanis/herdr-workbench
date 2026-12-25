@@ -158,7 +158,9 @@ NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. The same go
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
     text = method.replace("{weakening}", WEAKENING)
-    for said, true in PRINCIPAL_WORDING if run.principal_sent else ():
+    folder = fills.get("{run}", "")
+    mixed = run.principal_sent or holds_principal_words(folder, "feedback.md")  # not every note there is a person's
+    for said, true in (*(PRINCIPAL_WORDING if run.principal_sent else ()), *(NOTES_WORDING if mixed else ())):
         text = text.replace(said, true)
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
@@ -183,8 +185,8 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
     text += told
     if run.heed_note and "feedback.md" not in text:
-        text += f"\n\n{PRINCIPAL_SENT_BACK if run.principal_sent else SENT_BACK}"
-    if holds_principal_words(fills.get("{run}", "")):
+        text += f"\n\n{PRINCIPAL_SENT_BACK if run.principal_sent else MIXED_SENT_BACK if mixed else SENT_BACK}"
+    if holds_principal_words(folder):
         text += f"\n\n{PRINCIPAL_ENTRIES}"
     for mark, value in fills.items():
         text = text.replace(mark, value)
@@ -277,18 +279,29 @@ PRINCIPAL_ENTRIES = (
     "Where you write who said or accepted something in it, say the Principal did, never a person."
 )
 SENT_BACK = "A person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
-# A send-back can hold no note, so this never says whose the notes in the file are.
-PRINCIPAL_SENT_BACK = "The Principal, an agent, sent the work back. No person did. `{run}/feedback.md`, where it exists, holds the notes left on this run so far, newest last: follow them."
+# A send-back can hold no note, so these never say whose the notes in the file are.
+NOTES_SO_FAR = "`{run}/feedback.md`, where it exists, holds the notes left on this run so far, newest last: follow them."
+MIXED_SENT_BACK = f"A person sent the work back. {NOTES_SO_FAR}"
+PRINCIPAL_SENT_BACK = f"The Principal, an agent, sent the work back. No person did. {NOTES_SO_FAR}"
 # What a prompt says of a person who sent the work there, and what it says where the Principal did.
 PRINCIPAL_WORDING = (
-    ("A person rejected your task list. Write it again to deal with their notes", "The Principal, an agent, rejected your task list. No person did. Write it again to deal with the notes left on it"),
-    ("and their notes are in `{run}/feedback.md`", "and the notes left so far, where there are any, are in `{run}/feedback.md`"),
+    ("A person rejected your task list.", "The Principal, an agent, rejected your task list. No person did."),
     ("A person has asked you to rethink the approach:", "The Principal, an agent, has asked you to rethink the approach. No person did:"),
+    ("The author read your rework plan and wants changes to it.", "The Principal, an agent, wants changes to your rework plan. No person asked for them."),
+)
+# What a prompt says of the notes of a person, and what it says where the Principal sent the work there or left one of them.
+NOTES_WORDING = (
+    ("to deal with their notes, keeping the parts they didn't object to", "to deal with the notes left on it, keeping the parts nobody objected to"),
+    ("and their notes are in `{run}/feedback.md`", "and the notes left so far, where there are any, are in `{run}/feedback.md`"),
+    ("Their notes are in `{run}/feedback.md`", "The notes left so far, where there are any, are in `{run}/feedback.md`"),
+    ("If their notes mean", "If the notes mean"),
+    ("says what the PR's author wants changed in your fix: do that first", "holds the notes left on this run so far: do what they ask of your fix first"),
+    ("Where it was a person, their note is in `{run}/feedback.md`, newest last: follow it", "Where it was a person or the Principal, `{run}/feedback.md` holds the notes left so far, newest last: follow them"),
 )
 
 
-def holds_principal_words(folder: str) -> bool:
-    paths = (Path(folder) / name for name in ("answers.md", "feedback.md"))
+def holds_principal_words(folder: str, *names: str) -> bool:
+    paths = (Path(folder) / name for name in names or ("answers.md", "feedback.md"))
     return bool(folder) and any(path.exists() and FROM_PRINCIPAL in path.read_text(encoding="utf-8", errors="replace") for path in paths)
 
 

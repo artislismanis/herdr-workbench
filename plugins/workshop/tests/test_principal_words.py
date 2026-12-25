@@ -17,7 +17,7 @@ import test_lead_box  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from test_engine_proof import REVIEW  # noqa: E402
 from test_note import BLOCKS, PASS, PLAIN, Noted  # noqa: E402
-from workshop import __main__ as cli, acting, engine_base  # noqa: E402
+from workshop import __main__ as cli, acting, engine_base, lead  # noqa: E402
 from workshop.features import asks, plan_clash  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 
@@ -288,11 +288,35 @@ class Prompts(Sent):
         self.assertIn("where it exists, holds the notes left on this run so far", found)
         self.assertNotIn("The notes on it are", found)
 
+    def test_a_send_back_of_a_person_with_no_note_gives_them_no_note_of_the_principal(self):
+        self.command("send-to", SAID)
+        self.build(self.load())
+        self.park()
+        self.send("send-to", "DE-1", "build", by="terminal")
+        self.assertEqual(self.text("feedback.md"), f"{FROM_PRINCIPAL}\n\n{SAID}\n\n")
+        found = self.prompt("build")
+        self.assertIn("A person sent the work back. `", found)
+        self.assertIn("where it exists, holds the notes left on this run so far", found)
+        self.assertNotIn("Their note is in", found)
+        self.assertIn("## Entries from the Principal", found)
+
+    def test_a_prompt_that_reads_the_notes_calls_none_of_the_principals_a_persons(self):
+        run, folder = self.to_build(PLAIN), self.kept()
+        methods = {path.name: path.read_text(encoding="utf-8") for path in (Path(cli.__file__).parent / "prompts").glob("*.md")}
+        for name in ("revise.md", "reply-replan.md", "fix-ci.md", "fix-conflict.md", "revise-report.md"):
+            for by, note, theirs in ((True, "", False), (True, SAID, False), (False, f"{FROM_PRINCIPAL}\n\n{SAID}", False), (False, SAID, True)):
+                with self.subTest(name, principal_sent=by, note=note):
+                    run.principal_sent = by
+                    (folder / "feedback.md").write_text(note, encoding="utf-8")
+                    found = engine_base.step_prompt(run, {"id": "build", "kind": "agent"}, methods[name], {"{run}": str(folder)}).partition("## Entries from the Principal")[0]
+                    self.assertEqual(any(said in found for said in ("heir notes", "their note is", "author wants", "they didn't object")), theirs)
+                    self.assertEqual("author read your rework plan" in found, name == "reply-replan.md" and not by)
+
     def test_a_prompt_that_names_the_person_who_sent_it_back_names_the_principal(self):
         run = self.to_build(PLAIN)
         methods = [path.read_text(encoding="utf-8") for path in (Path(cli.__file__).parent / "prompts").glob("*.md")]
-        for said, true in engine_base.PRINCIPAL_WORDING:
-            [method] = [one for one in methods if said in one]
+        for said, true in (*engine_base.PRINCIPAL_WORDING, *engine_base.NOTES_WORDING):
+            method = next(one for one in methods if said in one)
             for run.principal_sent, wanted, other in ((True, true, said), (False, said, true)):
                 found = engine_base.step_prompt(run, {"id": "build", "kind": "agent"}, method, {})
                 self.assertIn(wanted, found)
@@ -325,19 +349,51 @@ class AsThePerson(Sent):
 
 
 class Clash(Sent):
+    def clashing(self):
+        run = self.to_build(PLAIN)
+        run.plan_clash = {"asked": True, "open": [{"id": "c1", "ticket": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
+        self.engine.save(run)
+
+    def settled_by(self, who):
+        run = self.load()
+        plan_clash.by_person(self.engine, run, {})
+        self.assertEqual(run.plan_clash["settled"]["DE-2"]["why"], f"by {who} in `answers.md`")
+
     def test_an_answer_of_the_person_to_a_clash_holds_whichever_came_last(self):
         for order, who in ((["principal"], "the Principal, an agent,"), (["terminal"], "the person,"), (["principal", "terminal"], "the person,"), (["terminal", "principal"], "the person,")):
             with self.subTest(order=order):
                 self.setUp()
-                run = self.to_build(PLAIN)
-                run.plan_clash = {"asked": True, "open": [{"id": "c1", "ticket": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
-                self.engine.save(run)
+                self.clashing()
                 for by in order:
                     self.ask()
                     self.send("answer", "DE-1", "DE-1 goes first.", by=by)
-                run = self.load()
-                plan_clash.by_person(self.engine, run, {})
-                self.assertEqual(run.plan_clash["settled"]["DE-2"]["why"], f"by {who} in `answers.md`")
+                self.settled_by(who)
+
+    def test_a_retry_workshop_makes_itself_is_no_answer_of_a_person_to_a_clash(self):
+        def limit():
+            with mock.patch.object(lead, "resume_at", return_value=1.0):
+                lead.resume(self.engine, self.load())
+
+        def operator():
+            lead.settle_stopped(self.engine, self.load(), {"seen": {"suggest": "Gone."}, "retry": True, "note": "", "step": "tasks"})
+
+        for retry, said in ((limit, "Workshop answered:\n\nThe usage limit has reset"), (operator, "The Operator answered:\n\nThe Operator: Gone.")):
+            for order, who in (("principal", retry), "the Principal, an agent,"), ((retry, "principal"), "the Principal, an agent,"), (("terminal", retry), "the person,"), ((retry, "terminal"), "the person,"):
+                with self.subTest(retry=retry.__name__, order=[getattr(one, "__name__", one) for one in order]):
+                    self.setUp()
+                    self.engine.acts = ["resume"]
+                    self.clashing()
+                    for one in order:
+                        if one is not retry:
+                            self.ask()
+                            self.send("answer", "DE-1", "DE-1 goes first.", by=one)
+                            continue
+                        self.park()
+                        self.engine.principal = False  # a tick has an engine of its own
+                        one()
+                        self.assertEqual(self.load().stands, "working")
+                        self.assertIn(said, self.tools.prompts[-1][1])
+                    self.settled_by(who)
 
 
 class PassedLine(Sent):

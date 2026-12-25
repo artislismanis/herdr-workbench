@@ -372,7 +372,7 @@ def resume(engine: Engine, run: Run) -> Run:
     write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
     engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
     try:
-        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False)
+        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False, who="Workshop")
     except STOPS as failed:  # one run's resume never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
         return engine.store.load(run.repo, run.key)
@@ -400,7 +400,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
     else:
         said = " ".join(part for part in (f"The Operator: {seen['suggest']}", note) if part)
     try:
-        return engine.retry(run, said, person=False, posted=found.get("posted"))
+        return engine.retry(run, said, person=False, posted=found.get("posted"), who="The Operator")
     except STOPS as failed:  # one run's retry never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"Operator retry: {failed}")
         return engine.store.load(run.repo, run.key)

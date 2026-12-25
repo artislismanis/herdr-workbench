@@ -239,8 +239,8 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None, attempt: bool = True) -> Run:
-        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the Operator's and a work item comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the work item in place of the note."""
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None, attempt: bool = True, who: str = "A person") -> Run:
+        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the Operator's and a work item comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the work item in place of the note. `who` wrote the note, as for `answer`."""
         self._check(run, "retry")
         if run.check_of:
             return self._check_again(run, "retry" if person else "")
@@ -290,7 +290,7 @@ class Interventions:
             self.save(run)
             return run
         if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step):
-            return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
+            return self.answer(run, note, who, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
         if agreed:
             return self.resume(run)
         self._keep_guidance(run, note)
