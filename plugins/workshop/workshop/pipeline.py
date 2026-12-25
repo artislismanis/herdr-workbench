@@ -15,6 +15,7 @@ KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it
 SUBAGENT_MODEL = "sonnet"  # what an agent's own sub-agents run on, for a step that sets none
+FIGURES = ("cost", "minutes", "rounds", "stops", "later_bugs", "ci_failures")  # what can decide or guard a trial, where lower is better: features/trial.md
 EFFORT = "medium"  # for a step that sets none, so custom steps and ones workshop slots in get it too
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
 STAGES = ("planned", "designed")
@@ -302,10 +303,18 @@ def _check_trial(where: str, step: dict[str, Any]) -> None:
     trial = step["trial"]
     if not step.get("fresh"):
         raise PipelineError(f"{where}: trial needs fresh = true, as steps that aren't fresh share an agent, which has one model")
-    if not isinstance(trial, dict) or "share" not in trial or not {"model", "prompt"} & set(trial) or set(trial) - {"model", "prompt", "again", "share", "runs"}:
-        raise PipelineError(f"{where}: trial takes share, a model or a prompt or both, and optionally again and runs")
+    if not isinstance(trial, dict) or "share" not in trial or not {"model", "effort", "prompt"} & set(trial) or set(trial) - {"model", "effort", "prompt", "again", "share", "runs", "later", "decides", "guards"}:
+        raise PipelineError(f"{where}: trial takes share, one or more of model, effort and prompt, and optionally again, runs, later, decides and guards")
     if "model" in trial and (not isinstance(trial["model"], str) or not trial["model"]):
         raise PipelineError(f"{where}: trial.model is a model name")
+    if trial.get("effort", EFFORT) not in EFFORTS:
+        raise PipelineError(f"{where}: trial.effort must be one of {EFFORTS}")
+    if not isinstance(trial.get("later", False), bool):
+        raise PipelineError(f"{where}: trial.later is true or false")
+    if trial.get("decides", FIGURES[0]) not in FIGURES:
+        raise PipelineError(f"{where}: trial.decides must be one of {FIGURES}")
+    if not isinstance(trial.get("guards", []), list) or not all(guard in FIGURES for guard in trial.get("guards", [])):
+        raise PipelineError(f"{where}: trial.guards is a list from {FIGURES}")
     if "again" in trial and "prompt" not in trial:
         raise PipelineError(f"{where}: trial.again needs trial.prompt")
     if "prompt" in trial and "again" in step and "again" not in trial:

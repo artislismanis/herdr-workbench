@@ -156,8 +156,8 @@ class Interventions:
         self.store.event(run, "intervened", what=what, step=step if step is not None else run.current["id"] if run.current else "")
 
     def _fresh_rounds(self, run: Run) -> None:
-        # A person stepped in, so the rounds that ran out no longer apply. Attempt numbers (id#) keep agent names unique.
-        run.loops = {step: used for step, used in run.loops.items() if step.endswith(("#", "!"))}
+        # A person stepped in, so the rounds that ran out no longer apply. Attempt numbers (id#) keep agent names unique, and the rounds before a draw (id@) keep notes out of the PR text.
+        run.loops = {step: used for step, used in run.loops.items() if step.endswith(("#", "!", "@"))}
         run.cut_step, run.resumes_at = "", 0.0
         run.qa_failed_tree = ""
 

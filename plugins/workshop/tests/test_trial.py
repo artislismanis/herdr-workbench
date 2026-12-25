@@ -36,7 +36,7 @@ def drawing(arm):
 
 class Loading(unittest.TestCase):
     def test_a_bad_trial_is_refused_with_its_step_named(self):
-        for bad in ({"model": "sonnet", "share": 0}, {"model": "sonnet", "share": 100}, {"model": "sonnet", "share": True}, {"share": 30}, {**TRIAL, "effort": "low"}, {**TRIAL, "runs": 0}, "sonnet"):
+        for bad in ({"model": "sonnet", "share": 0}, {"model": "sonnet", "share": 100}, {"model": "sonnet", "share": True}, {"share": 30}, {**TRIAL, "speed": "low"}, {**TRIAL, "runs": 0}, "sonnet"):
             with self.subTest(bad=bad), self.assertRaisesRegex(PipelineError, r"mine\.ai-review: trial"):
                 reviewed(trial=bad)
         with self.assertRaisesRegex(PipelineError, r"mine\.ai-review: trial needs fresh"):
@@ -53,7 +53,7 @@ class Loading(unittest.TestCase):
 
     def test_the_step_fields_are_marked_safe_to_send(self):
         step = events.table()["step"]
-        self.assertEqual({name for name, one in {**step.required, **step.optional}.items() if one.safe}, {"arm", "model", "share"})
+        self.assertEqual({name for name, one in {**step.required, **step.optional}.items() if one.safe}, {"arm", "model", "share", "effort", "trial", "decides", "guards", "later"})
 
 
 class Running(Case):
@@ -271,8 +271,8 @@ class Figures(unittest.TestCase):
     def test_each_arm_adds_up_its_own_attempts(self):
         both = {"step": "ai-review", "runs": 1}
         self.assertEqual(trial.rows(LOG), [
-            {**both, "arm": "main", "model": "opus", "verdicts": 2, "passed": 1, "stops": 0, "failed_starts": 0, "second_checks": 0, "second_check_bugs": 0, "ci_failures": 0, "follow_up_fixes": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
-            {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "failed_starts": 0, "second_checks": 0, "second_check_bugs": 0, "ci_failures": 0, "follow_up_fixes": 0, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
+            {**both, "arm": "main", "model": "opus", "effort": "", "verdicts": 2, "passed": 1, "stops": 0, "failed_starts": 0, "second_checks": 0, "second_check_bugs": 0, "ci_failures": 0, "follow_up_fixes": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
+            {**both, "arm": "trial", "model": "sonnet", "effort": "", "verdicts": 1, "passed": 1, "stops": 2, "failed_starts": 0, "second_checks": 0, "second_check_bugs": 0, "ci_failures": 0, "follow_up_fixes": 0, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
         ])
 
     def test_a_stop_that_names_no_step_counts_where_the_run_was(self):
@@ -310,7 +310,7 @@ class Figures(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(out):
                 Path(tmp, "config.toml").write_text("[repos]\n", encoding="utf-8")
                 self.assertEqual(main(["stats", *args]), 0)
-            engine.store.note.assert_called_once_with("workshop", "trial", "trial_read")
+            self.assertEqual([call.args for call in engine.store.note.call_args_list], [("workshop", "trial", "trial_read"), ("workshop", "trial", "trial_verdict")])
             return out.getvalue()
 
         self.assertEqual(json.loads(printed("--by-arm", "--json"))["arms"], trial.rows(LOG))

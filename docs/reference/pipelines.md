@@ -81,7 +81,7 @@ An ignore comment or a config file in your repo can't hide a finding. A scan can
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. Only a repo with [`needs_labels`](tickets.md) off starts a ticket with neither. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-A step can send a share of its runs to a second model or prompt: see [Trial a second model or prompt](../../plugins/workshop/workshop/features/trial.md).
+A step can send a share of its runs to a second model, effort or prompt: see [Trial a second model, effort or prompt](../../plugins/workshop/workshop/features/trial.md).
 
 #### Analysis tickets
 

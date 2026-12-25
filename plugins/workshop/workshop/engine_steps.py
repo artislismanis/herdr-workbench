@@ -44,10 +44,15 @@ def _kept_verdict(step: dict[str, Any]) -> str:
 
 
 def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
-    """The step on the rung of the effort ladder its run has climbed to, or on the model its run drew for it, where that is the trial one."""
-    step = step | {key: value for key, value in run.rungs.get(step.get("id", ""), {}).items() if key in ("model", "effort")}
+    """The step on what its run drew for it, where that is the trial arm, and on the rung of the effort ladder it has climbed to."""
     drawn = run.arms.get(step.get("id", ""), {})
-    return step | {"model": drawn["model"]} if drawn.get("arm") == "trial" else step
+    rung, arm = ({key: found[key] for key in ("model", "effort") if key in found} for found in (run.rungs.get(step.get("id", ""), {}), drawn if drawn.get("arm") == "trial" else {}))
+    return step | arm | rung if "effort" in drawn else step | rung | arm  # only an arm with an effort climbs
+
+
+def _can_refuse(run: Run, step: dict[str, Any]) -> bool:
+    """Whether the step is on a trial arm whose model or effort can stop a start. A prompt can't."""
+    return run.arms.get(step["id"], {}).get("arm") == "trial" and bool({"model", "effort"} & step.get("trial", {}).keys())
 
 
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
@@ -111,14 +116,17 @@ class Steps:
         """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
         if "prompt" in step.get("trial", {}) and step["id"] not in run.off_trial and (why := self._light_refused(run, step)):
             self._leave_light(run, step, why)
-        if "trial" in step and step["id"] not in run.arms and step["id"] not in run.off_trial and not run.cell.endswith("-high"):
-            from .features import trial  # here, as `workshop update` loads no feature file
+        from .features import ladder, trial  # here, as `workshop update` loads no feature file
 
+        if trial.draws(run, step):
             run.arms[step["id"]] = trial.draw(step)
+            if step["trial"].get("later"):
+                run.loops[f"{step['id']}@"] = self._round(run, step)  # the rounds before the draw, which `_gaps` leaves out
+            ladder.forget(run, step)
             self.save(run)
         if said := run.model_refused.pop(step["id"], ""):
             self._leave_trial(run, step, said)
-        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}):  # a prompt can't stop a start
+        if _can_refuse(run, step):
             for _ in range(2):
                 try:
                     return self._new_agent(run, step)
@@ -167,9 +175,13 @@ class Steps:
 
     def _leave_trial(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """The main arm for this step from here on, counted as one failed trial start."""
+        from .features import ladder, trial  # here, as `workshop update` loads no feature file
+
         drawn = run.arms[step["id"]]
-        run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
-        self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=reason)
+        run.arms[step["id"]] = drawn | trial.main_arm(step)
+        if "effort" in drawn:
+            ladder.forget(run, step)
+        self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=reason, effort=drawn.get("effort", ""))
         self.save(run)
 
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
@@ -1068,11 +1080,12 @@ class Steps:
         lines, held = [], 0
         found = ledger.load(self.store.files(run) / ledger.FILE).values()
         for step in filter(_sorts_findings, run.pipeline["steps"]):
-            light = run.off_trial.get(step["id"], 0)  # the rounds before the run left, as the full prompts mark no security note
+            # The rounds before the draw, and those before the run left, as the full prompts mark no security note.
+            full, light = run.loops.get(f"{step['id']}@", 0), run.off_trial.get(step["id"], 0)
             if not light and not self._on_trial_prompt(run, step):
                 continue
             # `accepted` stays in: a pass accepts every open note.
-            notes = [e["summary"] for e in found if e["step"] == step["id"] and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and (not light or e["round"] <= light)]
+            notes = [e["summary"] for e in found if e["step"] == step["id"] and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and ledger.noted(e) > full and (not light or ledger.noted(e) <= light)]
             listed = [] if _is_security(step) else [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
             lines += listed
             held += len(notes) - len(listed)
@@ -1187,7 +1200,7 @@ class Steps:
         if not plan_clash.released(run):  # its last turn is logged already
             self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
-        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
+        if _can_refuse(run, step) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
         if self._edit_file(run).exists():
