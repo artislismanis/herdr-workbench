@@ -2332,6 +2332,32 @@ class Stacked(Case):
         self.assertEqual(self.tools.forced, [run.branch])
         self.assertEqual((run.base, run.below_head), ("workshop/de-0", "new"))
 
+    def pushed_below_and_beside(self, **changes):
+        """A stacked PR with new commits below it, and a commit on its own branch on origin that the checkout doesn't hold."""
+        run = self.stacked(pr="https://example.test/pr/1", **changes)
+        self.tools.tips = {"workshop/de-0": "new", run.branch: "beside"}
+        self.tools.ancestor = False
+        return run
+
+    def test_a_restack_names_the_commit_it_replaces(self):
+        run = self.pushed_below_and_beside()
+        self.tools.made = ["beside"]  # an agent's own push, which `run.pushed` doesn't hold
+        self.engine.restack(run)
+        self.assertEqual((self.tools.forced, self.tools.leases), ([run.branch], ["beside"]))
+
+    def test_a_push_by_someone_else_parks_a_waiting_layer(self):
+        run = self.engine.restack(self.pushed_below_and_beside(status="waiting"))
+        self.assertEqual((run.status, run.reason_code, hasattr(self.tools, "moved"), hasattr(self.tools, "forced")), ("parked", "changed", False, False))
+        self.assertIn(f"Someone else pushed to {run.branch}", run.reason)
+
+    def test_a_push_by_someone_else_is_told_once_on_a_finished_layer(self):
+        run = self.pushed_below_and_beside()
+        self.engine.restack(run)
+        self.engine.restack(run)
+        self.assertEqual((run.status, hasattr(self.tools, "moved"), hasattr(self.tools, "forced")), ("done", False, False))
+        (body,) = [b for b in self.tools.bodies if "Someone else pushed to" in b]
+        self.assertIn(run.branch, body)
+
     def test_nothing_moves_while_the_pr_below_stays_put(self):
         run = self.stacked()
         self.tools.tips = {"workshop/de-0": "abc123"}
