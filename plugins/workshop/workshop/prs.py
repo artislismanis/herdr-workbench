@@ -15,7 +15,7 @@ COMMENTS = 10  # GitHub prices a query by what it could return, so these sizes a
 FAILING = ("FAILURE", "ERROR")
 FIELDS = """
 fragment pr on PullRequest {
-  number title url isDraft updatedAt state
+  number title url isDraft updatedAt state reviewDecision baseRefName
   author { login }
   repository { name }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
@@ -97,6 +97,11 @@ def my_move(pr: dict[str, Any], reviews: dict[str, dict[str, Any]], head: str, f
     return "others", "awaiting review"
 
 
+def review_base(tools: Any, url: str, base: str, stacked: bool) -> str:
+    """The branch whose rules say what reviews a merge of the PR needs. A stack is judged by the branch under it."""
+    return tools.stack_base(url) if stacked else base
+
+
 def their_move(pr: dict[str, Any], reviews: dict[str, dict[str, Any]], head: str, me: str, requested: bool) -> tuple[str, str]:
     mine = reviews.get(me)
     if pr["isDraft"]:
@@ -143,6 +148,8 @@ def classify(pr: dict[str, Any], me: str, requested: bool = False, merged: bool 
         "threads": threads,
         "reviews": {who: r["state"] for who, r in reviews.items()},
         "waiting_on": waiting_on(pr),
+        "decision": pr.get("reviewDecision") or "",
+        "base": pr.get("baseRefName", ""),
         "beaten": beaten,
         "discussion": threads_of(pr),
         "comments": comments_of(pr),

@@ -9,10 +9,11 @@ from typing import Any
 
 from .chat import CHAT
 from .engine_base import PRIORITY, STOPS
-from .prs import fetch
+from .prs import fetch, review_base
 from .shell import ToolError, run
 from .sources import Item, PrepareSource, failures, make_source, needs_labels, takes_labels, together
 from .store import SNAPSHOT, Store
+from .tools import Tools
 
 COLUMNS = ("new", "planned", "designed", "queued")
 
@@ -57,6 +58,20 @@ def repo_scope(cfg: dict[str, Any]) -> str:
     return " ".join(sorted({f"repo:{found}" for repo in cfg["repos"].values() if repo.get("path") and (found := github_repo(Path(repo["path"]).expanduser()))}))
 
 
+def ready_to_merge(prs: list[dict[str, Any]], tools: Tools) -> list[dict[str, Any]]:
+    """Makes your green PR that nobody was asked to review yours to merge, where its base asks for no approval. Where GitHub doesn't say, it stays with them."""
+    for pr in prs:
+        if not (pr.get("mine") and pr["state"] == "awaiting review" and pr["checks"] == "SUCCESS" and not pr["waiting_on"] and not pr["decision"]):
+            continue
+        try:
+            base = review_base(tools, pr["url"], pr["base"], bool(tools.open_below(pr["url"])))
+            if not tools.review_asked(pr["url"], base):
+                pr["move"], pr["state"] = "you", "ready to merge"
+        except STOPS as failed:
+            print(f"reading whether {pr['url']} needs an approval: {failed}")
+    return prs
+
+
 def poll(cfg: dict[str, Any], store: Store, clock: Callable[[], float] = time.time) -> dict[str, Any]:
     """One repo failing keeps its last good list, so the board shows it stale, not empty."""
     previous = store.read(SNAPSHOT)
@@ -73,7 +88,7 @@ def poll(cfg: dict[str, Any], store: Store, clock: Callable[[], float] = time.ti
         except STOPS as failed:
             repos[name] = {"polled_at": 0.0, "items": [], **before.get(name, {}), "error": str(failed)}
     try:
-        prs = {"polled_at": clock(), "error": "", "items": waiting_since(fetch(pr_scope(cfg), clock(), asked_in_chat(store), cfg.get("prs", {}).get("intake") == "chat"), previous.get("prs", {}).get("items", []), clock())}
+        prs = {"polled_at": clock(), "error": "", "items": waiting_since(ready_to_merge(fetch(pr_scope(cfg), clock(), asked_in_chat(store), cfg.get("prs", {}).get("intake") == "chat"), Tools()), previous.get("prs", {}).get("items", []), clock())}
     except STOPS as failed:
         prs = {"polled_at": 0.0, "items": [], **previous.get("prs", {}), "error": str(failed)}
     snapshot = {"repos": repos, "prs": prs}

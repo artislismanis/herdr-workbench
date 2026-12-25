@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 from datetime import UTC, datetime
 import json
+import random
 import re
 import sys
 import unittest
@@ -9,7 +10,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.backlog import ready_to_merge  # noqa: E402
 from workshop.prs import COMMENTS, classify, fetch, searches  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 
 ME = "me"
 
@@ -39,8 +42,10 @@ def review(who, state, commit="head", kind="User"):
     return {"state": state, "body": "", "createdAt": "2026-10-31T00:00:00Z", "author": {"login": who, "__typename": kind}, "commit": {"oid": commit} if commit else None}
 
 
-def pr(author=ME, reviews=(), draft=False, checks="SUCCESS", waiting=(), threads=(), url="u", comments=()):
+def pr(author=ME, reviews=(), draft=False, checks="SUCCESS", waiting=(), threads=(), url="u", comments=(), decision=None, base="main"):
     return {
+        "reviewDecision": decision,
+        "baseRefName": base,
         "number": 1,
         "title": "A change",
         "url": url,
@@ -144,6 +149,65 @@ class TheirPRs(unittest.TestCase):
     def test_shows_who_got_there_first(self):
         found = classify(pr("them", reviews=[review("other", "APPROVED"), review("them", "COMMENTED")]), ME, True)
         self.assertEqual(found["beaten"], ["other"])
+
+
+def github(asks=(), below=(), trunk="main"):
+    """Stands in for Tools: asks names the branches whose rules want a review, below the PRs with a layer under them."""
+    def review_asked(url, branch):
+        if isinstance(asks, Exception):
+            raise asks
+        return branch in asks
+
+    return mock.Mock(**{"review_asked.side_effect": review_asked, "open_below.side_effect": lambda url: [{}] if url in below else [], "stack_base.return_value": trunk})
+
+
+class ReadyToMerge(unittest.TestCase):
+    def listed(self, tools, *args, **fields):
+        (found,) = ready_to_merge([classify(pr(*args, **fields), ME)], tools)
+        return found["move"], found["state"]
+
+    def test_your_green_pr_that_nobody_has_to_review_is_yours_to_merge(self):
+        self.assertEqual(self.listed(github()), ("you", "ready to merge"))
+
+    def test_it_stays_with_people_where_an_approval_is_asked_for(self):
+        self.assertEqual(self.listed(github(asks=["main"])), ("others", "awaiting review"))
+        tools = github()
+        self.assertEqual(self.listed(tools, decision="REVIEW_REQUIRED"), ("others", "awaiting review"))
+        tools.review_asked.assert_not_called()
+
+    def test_github_is_asked_only_about_a_pr_that_passes_every_other_test(self):
+        for fields in ({"waiting": ["them"]}, {"waiting": ["a team"]}, {"checks": "PENDING"}, {"checks": ""}, {"checks": "FAILURE"}, {"draft": True}, {"author": "them"}, {"threads": [False]}):
+            with self.subTest(fields=fields):
+                tools = github()
+                self.assertNotEqual(self.listed(tools, **fields)[1], "ready to merge")
+                self.assertEqual(tools.mock_calls, [])
+
+    def test_a_failed_read_leaves_it_with_people_and_the_rest_of_the_list_loads(self):
+        tools = github()
+        tools.review_asked.side_effect = [ToolError("HTTP 403"), False]
+        found = ready_to_merge([classify(pr(url="a"), ME), classify(pr(url="b"), ME)], tools)
+        self.assertEqual([p["state"] for p in found], ["awaiting review", "ready to merge"])
+
+    def test_a_layer_of_a_stack_is_judged_by_the_branch_under_the_stack(self):
+        self.assertEqual(self.listed(github(asks=["main"], below=["u"]), base="lower"), ("others", "awaiting review"))
+        self.assertEqual(self.listed(github(asks=["lower"], below=["u"]), base="lower"), ("you", "ready to merge"))
+
+    def test_nothing_is_ready_where_its_base_asks_for_an_approval_and_the_rest_stay_as_they_were(self):
+        made = random.Random(1221)
+        for case in range(500):
+            asks = made.choice([["main"], ["lower"], ["main", "lower"], [], ToolError("HTTP 502")])
+            stacked, own = made.random() < 0.3, made.choice(["main", "lower"])
+            judged = "main" if stacked else own
+            reviews = [review("them", made.choice(["APPROVED", "COMMENTED", "CHANGES_REQUESTED"]), made.choice(["head", "old"]))] if made.random() < 0.3 else []
+            before = classify(pr(made.choice([ME, "them"]), reviews, made.random() < 0.2, made.choice(["SUCCESS", "PENDING", ""]), made.choice([(), ["them"]]), decision=made.choice([None, "REVIEW_REQUIRED"]), base=own), ME)
+            (after,) = ready_to_merge([dict(before)], github(asks, ["u"] if stacked else []))
+            with self.subTest(case=case):
+                if after["state"] == "ready to merge":
+                    self.assertNotIsInstance(asks, Exception)
+                    self.assertNotIn(judged, asks)
+                    self.assertEqual((before["state"], before["decision"]), ("awaiting review", ""))
+                else:
+                    self.assertEqual(after, before)
 
 
 class Fetch(unittest.TestCase):

@@ -14,6 +14,7 @@ from .engine import STOPS, Engine, Park, ci_state
 from .label_check import API_WRITES, REFUSED, labels_in, proven
 from .launch import acts_of, prepare_source
 from .pipeline import RISKS, SIZES
+from .prs import review_base
 from .shell import Offline, ToolError
 from .tools import LEAD_TAB
 
@@ -107,7 +108,7 @@ def not_ready(engine: Engine, url: str, admin: bool, drafts: bool = False) -> st
         return ""
     if any(states[layer]["reviewDecision"] for layer in missing):
         return f"{missing[0]} isn't approved"
-    base = engine.tools.stack_base(url) if len(states) > 1 else states[url]["baseRefName"]
+    base = review_base(engine.tools, url, states[url]["baseRefName"], len(states) > 1)
     try:
         return f"{missing[0]} isn't approved" if engine.tools.review_asked(url, base) else ""
     except Offline:
