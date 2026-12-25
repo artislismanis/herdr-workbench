@@ -32,6 +32,8 @@ def parts_of(engine: Any, run: Run) -> list[str]:
     work = Path(run.worktree)
     if not engine.tools.checked_out(work, run.branch):
         raise ToolError(f"the checkout isn't on {run.branch}")
+    if engine.tools.merging(work) or (run.below and not engine.tools.contains(work, f"origin/{run.base}")):
+        return []
     tree = engine.tools.proof_snapshot(work)
     found = changed(work, run.base, tree=tree)
     python = pack.Tree(work, tree, (), time.monotonic() + pack.SECONDS).python(bare(part) for part in found if bare(part).lower().endswith(".py"))

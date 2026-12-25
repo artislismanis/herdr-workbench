@@ -30,6 +30,8 @@ An overlap with no PR says `no PR yet`. `--json` has the same figures under `ove
 
 - A build that edits and opens its PR between two ticks.
 - A worktree git cannot read, or one off its branch. A `check_failed` event says why.
+- A build with a merge still open. Workshop counts it after the merge commit.
+- A stack layer that lacks the newest commits below it, until it takes them in.
 
 ## Where it counts too much
 
