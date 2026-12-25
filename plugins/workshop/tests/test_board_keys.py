@@ -31,18 +31,60 @@ class Backlog(unittest.TestCase):
 
     def test_counts_by_stage_and_leaves_out_started_tickets(self):
         lines = joined(backlog(self.snapshot, {}, lambda repo, key: key == "4", WIDE))
-        self.assertIn("Queued 1", lines)
+        self.assertIn("Next, in order 1", lines)
         self.assertIn("Planned 0", lines)
         self.assertNotIn("Started", lines)
 
-    def test_a_wide_window_shows_columns_side_by_side(self):
-        lines = texts(backlog(self.snapshot, {}, lambda repo, key: False, WIDE))
-        self.assertTrue(any("r/1" in line and "r/2" in line for line in lines))
+    def listed(self, items, width=WIDE, skipped=None, **options):
+        return texts(backlog({"repos": {"r": {"error": "", "items": [{"url": "", "column": "new"} | item for item in items]}}}, skipped or {}, lambda repo, key: False, width, **options))
 
-    def test_a_narrow_one_stacks_them(self):
-        lines = texts(backlog(self.snapshot, {}, lambda repo, key: False, 60))
-        self.assertFalse(any("r/1" in line and "r/2" in line for line in lines))
-        self.assertTrue(any("r/2" in line and "Ready" in line for line in lines))
+    def test_each_ticket_has_its_own_row_under_the_queue_first(self):
+        for width in (WIDE, 60):
+            lines = texts(backlog(self.snapshot, {}, lambda repo, key: False, width))
+            self.assertEqual([line.strip("─ ") for line in lines if line.startswith("─ ")], ["Next, in order 2", "Designed 1", "Planned 0", "New 1"])
+            self.assertEqual([line.split()[-2:] for line in lines if "r/" in line], [["r/3", "Queued"], ["r/4", "Started"], ["r/2", "Ready"], ["New", "one"]])
+
+    def test_a_title_of_a_hundred_characters_is_whole_on_a_wide_window(self):
+        title = "x" * 100
+        self.assertIn(title, "\n".join(self.listed([{"key": "1", "title": title}])))
+        self.assertIn(title, "\n".join(self.listed([{"key": "1", "title": title}], skipped={"r/1": "blocked " * 20})))
+
+    def test_a_long_title_is_cut_and_the_number_size_and_risk_stay(self):
+        items = [{"key": "1160", "title": "A long title " * 20, "column": "queued", "size": "M", "risk": "medium"}]
+        for width in (80, 56):
+            for skipped in ({}, {"r/1160": "blocked by another ticket " * 10}):
+                with self.subTest(width=width, skipped=bool(skipped)):
+                    row = self.listed(items, width, skipped)[1]
+                    self.assertRegex(row, r"^ 1  r/1160  A long.*…  M  medium$")
+                    self.assertLess(columns(row), width)
+                    self.assertEqual("  skipped" in row, bool(skipped))
+
+    def test_a_wide_letter_leaves_the_size_and_risk_in_line(self):
+        rows = self.listed([{"key": "1", "title": "漢字" * 60, "size": "S", "risk": "low"}, {"key": "2", "title": "short", "size": "L", "risk": "high"}], 80)
+        found = [row for row in rows if "r/" in row]
+        self.assertEqual(columns(found[0]), columns(found[1]))
+
+    def test_a_ticket_saved_without_a_size_or_risk_leaves_them_blank(self):
+        rows = self.listed([{"key": "1", "title": "one"}, {"key": "2", "title": "two", "risk": "low"}])
+        self.assertEqual([row.split() for row in rows if "r/" in row], [["r/1", "one"], ["r/2", "two", "low"]])
+
+    def test_the_queue_is_in_the_order_work_starts(self):
+        """Every repo's priority tickets first, then repo by repo, each by its queue. Those with no place yet go last, lowest number first."""
+        queue = {"a": ["3", "1", "2"], "b": ["7"]}
+        item = lambda key, **more: {"key": key, "title": f"t{key}", "url": "", "column": "queued"} | more  # noqa: E731
+        snapshot = {"repos": {"a": {"error": "", "items": [item("10"), item("9"), item("2", priority=True), item("1"), item("3")]}, "b": {"error": "", "items": [item("8", priority=True), item("7")]}}}
+        place = lambda repo, key: queue[repo].index(key) if key in queue[repo] else len(queue[repo])  # noqa: E731
+        rows = [line.split()[:2] for line in texts(backlog(snapshot, {}, lambda repo, key: False, WIDE, place)) if "/" in line]
+        self.assertEqual(rows, [[str(n), ticket] for n, ticket in enumerate(("a/2", "b/8", "a/3", "a/1", "a/9", "a/10", "b/7"), 1)])
+
+    def test_a_filter_keeps_a_queued_tickets_number(self):
+        items = [{"key": key, "title": f"title {key}", "column": "queued"} for key in ("1", "2", "3")]
+        lines = self.listed(items, keep="title 3")
+        self.assertEqual((lines[0].strip("─ "), lines[1].split()[:2]), ("Next, in order 1", ["3", "r/3"]))
+
+    def test_a_ticket_in_a_talk_that_was_skipped_says_both(self):
+        text = joined(backlog(self.snapshot, {"r/3": "held"}, lambda repo, key: False, WIDE, preparing={"r/3": run("prep-3", preparing=True, your_turn=True)}))
+        self.assertIn("Queued  decide  skipped: held", text)
 
     def test_shows_why_a_queued_ticket_was_skipped(self):
         for width in (WIDE, 60):
@@ -65,15 +107,16 @@ class Backlog(unittest.TestCase):
     def test_says_so_before_the_first_poll(self):
         self.assertIn("Press r", backlog({}, {}, lambda repo, key: False)[0].text)
 
-    def test_each_card_can_be_selected_wide_or_narrow(self):
+    def test_each_row_can_be_selected_wide_or_narrow(self):
         for width in (WIDE, 60):
             found = {ref for line in backlog(self.snapshot, {}, lambda repo, key: False, width) for _, ref in refs(line)}
             self.assertEqual(found, {("#ticket", f"r/{n}") for n in "1234"})
 
-    def test_a_filter_keeps_matching_cards(self):
+    def test_a_filter_keeps_matching_rows(self):
         lines = joined(backlog(self.snapshot, {}, lambda repo, key: False, WIDE, keep="read"))
         self.assertIn("Ready", lines)
         self.assertNotIn("New one", lines)
+
 
 class Screen:
     """Enough of a curses window to draw on."""
@@ -1235,7 +1278,7 @@ class Keys(unittest.TestCase):
         self.type_in("7")
         self.assertEqual(self.sent(), ("size", "two/7"))
 
-    def test_q_queues_a_designed_card_at_once_and_no_other(self):
+    def test_q_queues_a_designed_row_at_once_and_no_other(self):
         self.on_backlog()
         for ticket, column in (("b/1", "new"), ("b/2", "designed"), ("b/3", "queued")):
             with self.subTest(column=column):
@@ -1247,28 +1290,52 @@ class Keys(unittest.TestCase):
                 self.assertIsNone(self.board.asking)
 
     def on_backlog(self):
-        self.store.write(SNAPSHOT, {"repos": {"b": Backlog.snapshot["repos"]["r"]}})  # r has runs 1 and 2, so its cards would be started
+        self.store.write(SNAPSHOT, {"repos": {"b": Backlog.snapshot["repos"]["r"]}})  # r has runs 1 and 2, so its tickets would be started
         self.board.cfg = {"repos": {"b": {}}}
         self.board.seen = None
         self.board.reload()
         self.board.tab = BACKLOG
 
-    def test_backlog_cards_are_chosen_down_each_column_then_across(self):
+    def test_backlog_rows_go_up_and_down_across_sections_and_left_and_right_by_section(self):
         self.on_backlog()
         lines = self.board.lines(WIDE)
-        self.assertEqual(self.board.choices(lines), [("#ticket", f"b/{n}") for n in "1234"])
+        self.assertEqual(self.board.choices(lines), [("#ticket", f"b/{n}") for n in "3421"])
         at = lambda: self.board.selected(self.board.lines(WIDE))[1]  # noqa: E731
-        self.board.press(curses.KEY_DOWN, WIDE)
-        self.assertEqual(at(), "b/1")  # New has one card, so down stays
-        self.board.press(curses.KEY_RIGHT, WIDE)
-        self.assertEqual(at(), "b/2")  # Planned is empty, so right goes on to Designed
-        self.board.press(curses.KEY_RIGHT, WIDE)
-        self.board.press(curses.KEY_DOWN, WIDE)
-        self.assertEqual(at(), "b/4")
-        self.board.press(curses.KEY_UP, WIDE)
-        self.assertEqual(at(), "b/3")
+        def walk(*keys):
+            seen = []
+            for key in keys:
+                self.board.press(key, WIDE)
+                seen.append(at())
+            return seen
 
-    def test_enter_opens_a_card_and_p_prepares_it(self):
+        down, up, left, right = curses.KEY_DOWN, curses.KEY_UP, curses.KEY_LEFT, curses.KEY_RIGHT
+        self.assertEqual(walk(down, down, down, down), ["b/4", "b/2", "b/1", "b/1"])
+        self.assertEqual(walk(up, up, up, up), ["b/2", "b/4", "b/3", "b/3"])
+        self.assertEqual(walk(down, right, right, right), ["b/4", "b/2", "b/1", "b/1"])  # Planned is empty, so right goes on to New
+        self.assertEqual(walk(left, left, down, left), ["b/2", "b/3", "b/4", "b/4"])
+        self.assertEqual(walk(*map(ord, "jlhk")), ["b/2", "b/1", "b/2", "b/4"])
+
+    def test_the_whole_backlog_row_takes_a_click(self):
+        self.on_backlog()
+        self.board.picked = ("#ticket", "b/2")
+        self.board.draw(Screen(WIDE + 1), collections.defaultdict(int))
+        y = next(y for y, spans in self.board.painted.items() if any("b/2" in text for _, text in spans))
+        ends = [(left, right) for top, left, right, action in self.board.regions if top == y and action == ("#ticket", "b/2")]
+        self.assertEqual((min(ends)[0], max(ends)[1]), (0, WIDE - 2))
+        self.assertTrue(all(left == right for (_, right), (left, _) in zip(ends, ends[1:])))
+        for x in (0, WIDE // 2, WIDE - 3):
+            self.board.open = None
+            self.board.click(x, y, WIDE + 1)
+            self.assertEqual(self.board.open, ("#ticket", "b/2"))
+
+    def test_o_opens_the_ticket_of_the_row(self):
+        self.on_backlog()
+        self.board.snapshot["repos"]["b"]["items"][2]["url"] = "https://x.test/3"
+        with mock.patch.object(self.board, "open_link") as opened:
+            self.board.press(ord("o"), WIDE)
+        opened.assert_called_once_with("https://x.test/3")
+
+    def test_enter_opens_a_row_and_p_prepares_it(self):
         self.on_backlog()
         self.board.press(curses.KEY_RIGHT, WIDE)
         self.board.press(10, WIDE)
@@ -1277,8 +1344,9 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.asking.options[0][0], "b/2  Ready")
         self.assertEqual(self.sent(), ("size", "b/2"))
 
-    def test_a_new_card_says_p_asks_its_size_first(self):
+    def test_a_new_ticket_says_p_asks_its_size_first(self):
         self.on_backlog()
+        self.board.picked = ("#ticket", "b/1")
         self.board.press(10, WIDE)
         self.assertIn("p asks its size first", joined(self.board.lines(WIDE)))
 
@@ -1412,7 +1480,7 @@ class Keys(unittest.TestCase):
         self.board.carry_on()
         self.assertEqual((self.board.asking, self.board.sizing), (None, []))
 
-    def test_p_on_a_card_still_takes_an_idea(self):
+    def test_p_on_a_row_still_takes_an_idea(self):
         self.on_backlog()
         self.board.press(ord("p"), WIDE)
         self.type_in("a dark mode")

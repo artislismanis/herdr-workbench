@@ -14,7 +14,7 @@ status: draft
 | Step | One piece of work in a pipeline, by an agent, a person or workshop |
 | Round | One attempt at a step. A failed review sends the work round again |
 | Status | One word per row. Waiting on you, what you do: `fix`, `decide`, `check`, `merge`, `respond` or `review`. Otherwise `working` with an agent, `waiting` on people, or how it ended: `merged`, `closed`, `dropped` or `done` |
-| Column | Where a ticket sits on Backlog: New, Planned, Designed or Queued |
+| Column | How far a ticket on the Backlog has got: `new`, `planned`, `designed` or `queued`. Each is a section of the list, and `queued` has the heading `Next, in order` |
 | Move | What workshop does to the ticket as a run goes on: `working`, `blocked`, `review`, `approved` or `merged` |
 | Self-review | You reading the change in hunk, before anyone else sees it |
 | Peer review | Other people reviewing the PR |

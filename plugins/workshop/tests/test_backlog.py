@@ -72,6 +72,15 @@ class Poll(unittest.TestCase):
         saved = json.loads((self.store.root / SNAPSHOT).read_text(encoding="utf-8"))
         self.assertEqual(saved["repos"]["a"], {"polled_at": 100.0, "error": "", "items": [{"key": "1", "title": "A ticket", "url": "", "column": "planned"}]})
 
+    def test_saves_the_one_size_and_risk_each_ticket_is_labelled(self):
+        self.lists["a"] = [item("size-m", "Risk-Low"), item("size-s", "size-l", "risk-high"), item("huge", "scary")]
+        self.cfg["backlog"] = {"large": "huge", "high_risk": "scary"}
+        found = [(i.get("size"), i.get("risk")) for i in self.poll()["repos"]["a"]["items"]]
+        self.assertEqual(found, [("M", "low"), ("S", None), ("L", "high")])
+        self.cfg["backlog"] = {}
+        found = [(i.get("size"), i.get("risk")) for i in self.poll()["repos"]["a"]["items"]]
+        self.assertEqual(found, [("M", "low"), (None, "high"), (None, None)])
+
     def test_a_failed_repo_keeps_its_last_list_and_says_why(self):
         self.poll()
         self.lists["a"] = ToolError("gh issue failed")

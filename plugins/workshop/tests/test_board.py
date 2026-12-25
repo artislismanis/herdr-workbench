@@ -768,7 +768,7 @@ class PRs(unittest.TestCase):
     def test_queued_tickets_show_first_to_go_at_the_top(self):
         items = [{"key": key, "title": key, "column": "queued"} for key in ("1", "2")]
         lines = backlog({"repos": {"r": {"error": "", "items": items}}}, {}, lambda repo, key: False, 60, lambda repo, key: -int(key))
-        rows = [line.text for line in lines if line.text.strip().startswith("r/")]
+        rows = [line.text for line in lines if "r/" in line.text]
         self.assertIn("r/2", rows[0])
 
     def test_usage_keeps_totals_and_has_no_hourly_table(self):
