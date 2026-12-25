@@ -115,13 +115,19 @@ def rewrite(engine: Any, run: Run, step: dict[str, Any], wrong: dict[int, tuple[
     run.step, run.phase, run.next_prompt, run.sent_back = run.index_of(hidden.STEP), "", "", ""
 
 
-def repeated(folder: Path, report: str) -> list[str]:
-    """A problem where the writer's report, which the builder can read, has a reason of the check."""
+def repeated(folder: Path, report: str, public: str) -> list[str]:
+    """A problem for each text of the writer, which the builder can read, that gives away a test or a reason of the check."""
     path = folder / REASONS
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    if any(line.startswith(SAYS) and line.split(": ", 1)[1] in report for line in lines):
-        return [f"The report repeats a reason from `{path}`. The builder reads the report, so take it out."]
-    return []
+    reasons = [line.split(": ", 1)[1] for line in lines if line.startswith(SAYS)]
+    found = []
+    if any(reason in report for reason in reasons):
+        found.append(f"The report repeats a reason from `{path}`. The builder reads the report, so take it out.")
+    entries = hidden.entries(folder) or []
+    for entry in entries:
+        if (own := entry.get("reason")) and (any(reason in own for reason in reasons) or hidden.quotes(folder, own, entries, public)):
+            found.append(f"The reason for done line {entry['line']} in `{folder / hidden.MANIFEST}` quotes `{REASONS}`, a test or its output, or names one. The builder reads it, so take that out.")
+    return found
 
 
 def forget(run: Run) -> None:

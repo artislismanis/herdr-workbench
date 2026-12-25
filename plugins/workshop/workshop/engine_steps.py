@@ -310,7 +310,7 @@ class Steps:
             return wrong
         from .features import hidden_check  # here, as `workshop update` loads no feature file
 
-        return hidden.moved(files / hidden.FOLDER, tasks, run.hidden_rewriting) + hidden_check.repeated(files / hidden.FOLDER, said)
+        return hidden.moved(files / hidden.FOLDER, tasks, run.hidden_rewriting) + hidden_check.repeated(files / hidden.FOLDER, said, hidden.public_text(tasks, brief))
 
     def _criteria(self, run: Run) -> list[str]:
         tasks = self.store.files(run) / "tasks.md"
@@ -1071,7 +1071,7 @@ class Steps:
             if run.hidden_rewriting:
                 from .features.hidden_check import REASONS  # here, as `workshop update` loads no feature file
 
-                said += f"\n\nSome of the last tests are wrong. Their done lines are in `{files / hidden.FOLDER / REASONS}`, with why each test is wrong. The last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, with a new test for each done line in that file. Each other done line keeps its entry and its files, byte for byte. Where one file serves both, put the new test in a file of its own. Your report quotes nothing from that file."
+                said += f"\n\nSome of the last tests are wrong. Their done lines are in `{files / hidden.FOLDER / REASONS}`, with why each test is wrong. The last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, with a new test for each done line in that file. Each other done line keeps its entry and its files, byte for byte. Where one file serves both, put the new test in a file of its own. Your report and each `reason` in the manifest quote nothing from that file, a test or its output. They name no test."
             else:
                 said += f"\n\nThe last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, and copy a test unchanged where neither the plan nor a person's note changes its line."
         return said

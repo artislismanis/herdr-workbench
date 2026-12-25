@@ -255,10 +255,12 @@ def names_one(folder: Path, text: str, entries: list[dict[str, Any]]) -> bool:
 
 
 def quotes(folder: Path, text: str, entries: list[dict[str, Any]], public: str) -> bool:
-    """Whether this holds a line of a hidden test or of its output, a long piece of one, or a path or id of one. Spaces are evened out first."""
+    """Whether this holds a line of a hidden test or of its output, a long piece of one, or a path, an id or a word of one. Spaces are evened out first."""
     names = _names(folder, entries)
     ends = {end for name in names for end in (name.rsplit("/", 1)[-1], name.rsplit("::", 1)[-1]) if len(end) >= SHORT_LINE}
-    if any(name in text for name in names | ends):
+    folders = {path.name for tree in trees(folder) for path in tree.rglob("*") if path.is_dir()}
+    words = {word for name in names for word in re.findall(r"\w+", name) if len(word) >= SHORT_LINE} - folders - set(re.findall(r"\w+", public))
+    if any(name in text for name in names | ends) or words & set(re.findall(r"\w+", text)):
         return True
     said, public = " ".join(text.split()), " ".join(public.split())
     pieces = {piece for at in range(len(said) - CODE_LINE + 1) if (piece := said[at : at + CODE_LINE]) not in public}

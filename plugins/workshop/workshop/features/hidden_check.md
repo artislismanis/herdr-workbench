@@ -37,7 +37,11 @@ A second `test` or `test setup` answer for that line stops the run at `proof`. T
 
 ## Reasons that quote a test
 
-The check can quote a test or its log in a reason. It can name a path or an id. Workshop leaves such a reason out. `proof.md` then says the hidden test fails, as usual.
+The check can quote a test or its log in a reason. It can name a path, an id or a word of one. Workshop leaves such a reason out. `proof.md` then says the hidden test fails, as usual.
+
+A word of a name matters where it has 8 characters or more. A folder name doesn't. Nor does a word from the ticket or the plan.
+
+In a rewrite, the writer can give a done line a `reason` in place of a test. That `reason` must not quote or name a test. Nor may it repeat what the check said. Workshop tells the writer once of a `reason` that does. If it still does, the run stops.
 
 ## What gets counted
 

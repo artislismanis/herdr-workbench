@@ -392,6 +392,7 @@ class Interventions:
                 run.reads.pop(run.pipeline["steps"][to]["id"], None)  # it reads afresh, so an older verdict holds nothing
             run.sent_to(to)
             run.step, run.phase = to, ""
+            run.hidden_rewriting, run.hidden_owed = [], False
             self.store.event(run, "sent_to", step=run.current["id"], by=self.answered_by(), sender=step["id"], verdict="PASSED")
         elif agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
             report, verdict = agreed

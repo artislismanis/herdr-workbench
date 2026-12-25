@@ -44,14 +44,17 @@ class Checked(Hidden):
     def answers(self):
         return [(e["line"], e["answer"]) for e in self.events()]
 
-    def write_again(self, run, changed="test_lock.py", report="VERDICT: READY\n"):
+    def write_again(self, run, changed="test_lock.py", report="VERDICT: READY\n", dropped=""):
         folder = self.kept() / "hidden-tests"
         previous = hidden.earlier(folder)[-1]
         (folder / "tree" / "tests").mkdir(parents=True, exist_ok=True)
         for path in (previous / "tree" / "tests").iterdir():
             text = f"def test_again():\n    assert login('sam').refused_until_reset\n" if path.name == changed else path.read_text(encoding="utf-8")
             (folder / "tree" / "tests" / path.name).write_text(text, encoding="utf-8")
-        (folder / "manifest.json").write_text((previous / "manifest.json").read_text(encoding="utf-8"), encoding="utf-8")
+        manifest = json.loads((previous / "manifest.json").read_text(encoding="utf-8"))
+        if dropped:  # done line 1 gets this reason in place of a test
+            manifest["lines"][0] = {"line": 1, "reason": dropped}
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return self.finish_agent(run, run.step_agent, "acceptance-tests", report)
 
     def saved_prompt(self, step):
@@ -173,6 +176,17 @@ class TwiceRed(Checked):
         self.assertEqual((run.status, run.current["id"]), ("running", "acceptance-tests"))
         self.assertIn("The report repeats a reason", self.tools.prompts[-1][1])
 
+    def test_a_writer_whose_reason_in_the_manifest_gives_a_test_away_is_told(self):
+        for reason in ("Left out, as it wants more than the line.", "test_locks wants a refusal"):
+            self.setUp()
+            run = self.write_again(self.twice("1 | test | it wants more than the line"), dropped=reason)
+            self.assertEqual((run.status, run.current["id"]), ("running", "acceptance-tests"), reason)
+            self.assertIn("The reason for done line 1", self.tools.prompts[-1][1])
+
+    def test_a_clean_reason_in_the_manifest_of_a_rewrite_is_taken(self):
+        run = self.write_again(self.twice("1 | test | too much"), dropped="No test can see this.")
+        self.assertEqual(run.current["id"], "proof")
+
     def test_the_event_holds_the_line_and_the_answer_alone_and_stats_counts_them(self):
         self.twice("1 | code | no lock here")
         [event] = self.events()
@@ -286,6 +300,21 @@ class NothingOfATestReachesTheBuilder(Checked):
             said = " ".join([*pick.sample(words, pick.randrange(4)), secret, *pick.sample(words, pick.randrange(4))])
             self.assertTrue(hidden.quotes(folder, said, run.hidden_entries, public), said)
         self.assertFalse(hidden.quotes(folder, "the build never locks the account", run.hidden_entries, public))
+
+    def test_each_part_of_a_test_name_is_held_back_bar_folders_and_words_of_the_plan(self):
+        folder = self.kept() / "hidden-tests"
+        (folder / "tree" / "integration").mkdir(parents=True)
+        (folder / "tree" / "integration" / "test_lock.py").write_text("class LockTest:\n", encoding="utf-8")
+        for test, said in (
+            ("integration/test_lock.py::test_locks[sam]", "test_locks wants a refusal"),
+            ("integration/test_lock.py -k test_locks", "test_locks wants a refusal"),
+            ("integration/test_lock.py::LockTest::test_locks", "LockTest wants a refusal"),
+            ("integration/test_lock.py::LockTest::test_locks", "test_lock wants a refusal"),
+        ):
+            entries = [{"line": 1, "files": ["integration/test_lock.py"], "test": test}]
+            self.assertTrue(hidden.quotes(folder, said, entries, ""), test)
+            self.assertFalse(hidden.quotes(folder, "the integration is down", entries, ""), test)
+        self.assertFalse(hidden.quotes(folder, "no LockTest yet", entries, "Add a `LockTest`."))
 
     def test_a_quoting_reason_reaches_no_report_prompt_ticket_or_event(self):
         for secret in (CODE.strip(), LOG, "tests/test_lock.py::test_locks", "test_lock.py"):
