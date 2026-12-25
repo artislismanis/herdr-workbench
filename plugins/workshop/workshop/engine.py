@@ -694,6 +694,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_github_wait(run)
         run.ci_owed = owed  # its push is out, so your answer still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.restarted = []  # so your retry is never taken for the rule's: docs/reference/lead-agent.md
         run.stopped_by(code)
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)

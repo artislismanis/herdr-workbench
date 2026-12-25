@@ -160,7 +160,7 @@ class PlainStops(Case):
                 self.assertEqual(self.overruns(run).status, "parked")
 
     def test_a_step_parks_where_a_call_was_denied_in_its_round(self):
-        for step, how, begun, status in (("tasks", self.ends, False, "parked"), ("implement", self.ends, False, "parked"), ("implement", self.overruns, True, "parked"), ("implement", self.overruns, False, "running")):
+        for step, how, begun in (("tasks", self.ends, False), ("implement", self.ends, False), ("implement", self.overruns, True), ("implement", self.overruns, False)):
             with self.subTest(step, how=how.__name__, begun=begun):
                 self.setUp()
                 run = self.begin(step)
@@ -168,8 +168,8 @@ class PlainStops(Case):
                 if begun:
                     (self.kept() / "implement.md").write_text("Half done.", encoding="utf-8")
                 run = how(run)
-                self.assertEqual((run.status, len(self.ruled())), (status, int(status == "running")), run.reason)
-                self.assertRegex(run.reason, "^$" if status == "running" else "finished without writing|ran past its time limit")
+                self.assertEqual((run.status, self.ruled()), ("parked", []))
+                self.assertRegex(run.reason, "finished without writing|ran past its time limit")
 
     def test_a_step_the_usage_limit_ended_with_no_reset_to_read_parks(self):
         run, self.tools.hit_limit = self.begin(), True

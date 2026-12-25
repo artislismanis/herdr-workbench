@@ -25,7 +25,7 @@ class Rules:
             _, name, first = run.restarted
             logged = run.ruled.pop(f"{step['id']}:{name}", None)
             self.store.event(run, "check_failed", reason=f"{name} rule: {reason}", rule=name if logged else "")
-            run.restarted, reason, code = [], first, RETRIES[name][0]
+            reason, code = first, RETRIES[name][0]
         elif rule := self._rule_for(run, step, reason, code):
             try:
                 self._apply_rule(run, step, rule, reason)
@@ -46,8 +46,8 @@ class Rules:
         # A command may leave work half done when it's stopped, and only qa is checked for what it changed.
         if rule == TIME and step["kind"] == "command" and step["id"] != "qa":
             return None
-        # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it, but for a builder, whose next agent starts from it.
-        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists() and (step["id"] != "implement" or self._was_denied(run, step))):
+        # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it, but for a builder, whose next agent starts from it. One that was denied a call would meet the same refusal.
+        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or step["id"] != "implement" and self._report(run, step).exists() or self._was_denied(run, step)):
             return None
         # A new agent would meet the same refusal, or the same usage limit.
         if rule == MISSING and (run.cut_step == step["id"] or self.tools.limited(Path(run.worktree), run.started_at) or self._was_denied(run, step)):
