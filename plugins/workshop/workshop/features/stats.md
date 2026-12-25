@@ -71,6 +71,7 @@ These features add their own lines:
 
 ### Figures from other features
 
+- `week_figures`: a list of `question`, `row`, `figure`, `now`, `before` and `state`. Each entry is a row of the Six questions page ([week figures](week_figures.md)).
 - `free_slots`: day to `empty`, in minutes, and `held`, a reason to its minutes ([free slots](slots.md)).
 - `denied`: a list of `kind`, `tool`, `step` and `calls`, most first ([denied calls](denied.md)).
 - `lead_cost_per_merged`: week to `merged`, `usd` and `per_ticket` ([lead cost](lead_cost.md)).

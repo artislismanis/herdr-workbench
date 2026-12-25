@@ -15,11 +15,12 @@ SMALL = 0.2  # a gap below this share of the main arm is too small to act on
 SURE = NormalDist().inv_cdf(0.975)  # for a 95% range
 KEEP, DROP, SAME, EARLY = "keep the trial", "keep main", "no difference", "too early"
 ARMS = ("main", "trial")
+PAIRED = ("cost", "minutes", "rounds", "later_bugs", "ci_failures")  # the figures the event has for both arms
 SAID = {"cost": "cost of the run", "minutes": "minutes of the run", "rounds": "rounds of the step", "stops": "stops for you", "later_bugs": "later bugs a checked PR", "ci_failures": "CI failures a PR"}
 EVENTS = {
     "trial_verdict": Event(
         "2026-12-25",
-        "`workshop stats --by-arm` gave a trial its verdict, which is logged under `workshop` and `trial`.",
+        "`workshop stats --by-arm` or the first tick of a UTC day gave a trial its verdict, which is logged under `workshop` and `trial`.",
         {
             "step": Field("the step on trial", mark=ID),
             "trial": Field("a short hash of the settings of the trial, empty for one from before the hash", mark=ID),
@@ -31,6 +32,11 @@ EVENTS = {
             "main_runs": Field("the ended runs in the main arm", mark=NUMBER),
             "trial_runs": Field("the ended runs in the trial arm", mark=NUMBER),
             "runs_to_come": Field("with `too early`, about how many more runs it needs, and 0 with any other verdict", mark=NUMBER),
+        },
+        {
+            "trial_name": Field("the step and the hash, to pick the trial from a list", "2026-12-25", mark=ID),
+            "rank": Field("1 for the trial with the newest run, 2 for the next and so on", "2026-12-25", mark=NUMBER),
+            **{f"{arm}_{name}": Field(f"the mean {SAID[name]} on the {arm} arm, null with no value", "2026-12-25", mark=NUMBER) for name in PAIRED for arm in ARMS},
         },
     )
 }
@@ -47,6 +53,7 @@ class Trial:
     runs: dict[str, int] = field(default_factory=lambda: dict.fromkeys(ARMS, 0))
     values: dict[str, dict[str, list[float]]] = field(default_factory=lambda: {arm: defaultdict(list) for arm in ARMS})
     moved: int = 0  # runs with rounds in both arms
+    rank: int = 0  # 1 has the newest run
 
 
 def trials(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -73,6 +80,8 @@ def trials(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 mine.moved += 1
                 continue
             _add(mine, one, lines[-1], bugs[number])
+    for rank, name in enumerate(sorted(newest, key=lambda name: newest[name], reverse=True), 1):
+        held[name].rank = rank
     return [_judged(one) for one in sorted(held.values(), key=lambda one: one.step)]
 
 
@@ -121,11 +130,11 @@ def _gap(main: list[float], other: list[float]) -> dict[str, Any]:
 def _judged(one: Trial) -> dict[str, Any]:
     decides = one.line.get("decides", trial.DECIDES)
     guards = list(one.line.get("guards", trial.GUARDS))
-    figures = {name: _gap(one.values["main"][name], one.values["trial"][name]) for name in dict.fromkeys([decides, *guards, *trial.GUARDS])}
+    figures = {name: _gap(one.values["main"][name], one.values["trial"][name]) for name in dict.fromkeys([decides, *guards, *trial.GUARDS, *PAIRED])}
     no_value = [name for name in guards if any(one.runs.values()) and not any(one.values[arm][name] for arm in ARMS)]
     verdict, more = _verdict(one, figures, decides, guards)
     return {
-        "step": one.step, "trial": one.id, "verdict": verdict, "decides": decides, **{key: figures[decides][key] for key in ("gap", "low", "high")},
+        "step": one.step, "trial": one.id, "trial_name": f"{one.step} {one.id}" if one.id else f"{one.step}, no hash", "rank": one.rank, "verdict": verdict, "decides": decides, **{key: figures[decides][key] for key in ("gap", "low", "high")},
         "main_runs": one.runs["main"], "trial_runs": one.runs["trial"], "runs_to_come": more,
         "guards": guards, "no_value": no_value, "arms": {arm: list(one.arms[arm]) for arm in ARMS}, "figures": figures,
         "no_price": sum(one.runs[arm] - len(one.values[arm]["cost"]) for arm in ARMS), "moved": one.moved,
@@ -168,7 +177,9 @@ def _to_settle(figure: dict[str, Any], runs: int) -> int:
 
 def logged(found: dict[str, Any]) -> dict[str, Any]:
     """The fields of a trial that its event takes."""
-    return {name: found[name] for name in EVENTS["trial_verdict"].required}
+    flat = found | {f"{arm}_{name}": found["figures"][name][arm] for name in PAIRED for arm in ARMS}
+    event = EVENTS["trial_verdict"]
+    return {name: flat[name] for name in (*event.required, *event.optional)}
 
 
 def _said(name: str, value: float | None, sign: str = "") -> str:

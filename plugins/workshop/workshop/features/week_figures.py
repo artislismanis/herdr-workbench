@@ -1,0 +1,160 @@
+"""The last 7 whole days beside the 7 before, as the rows of the questions page in Grafana: week_figures.md."""
+
+import fcntl
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from math import isclose
+from pathlib import Path
+from statistics import median
+from typing import Any
+
+from ..boardview import Work
+from ..engine import Engine
+from ..events import NAME, NUMBER, Event, Field, ended_as
+from ..launch import work_of
+from ..outcomes import DAY
+from ..share import NOT_A_TICKET
+from ..stats import _by, _causes, _machine_send_backs, _merges, _step_of, _stops, _ticket_of, _totals, _waits
+from ..store import read_state
+from ..usage import spent_at
+from . import verdict
+
+STATE, LOCK = "week-figures.json", "week-figures.lock"  # the state is the UTC day the last whole set was logged on
+WEEK = 7 * DAY
+LEAST = 10  # merged tickets each week needs before a figure is judged
+QUARTER = 0.25  # how much worse than the week before turns a figure amber
+TOP = 3
+WAITS = "waits on you"  # no step has a space in its id
+WORSE, HELD, FEW, UNJUDGED = "worse", "not worse", "too few merges to judge", "not judged"
+NO_MERGE = re.compile(rf"{NOT_A_TICKET.pattern}|rev-\d+|check-.+")  # runs that never have a merge of their own
+EVENTS = {
+    "week_figure": Event(
+        "2026-12-25",
+        "The first tick of a UTC day worked out one row of the questions page. All rows are logged together, under `workshop` and `week`.",
+        {
+            "question": Field("the panel: `finish`, `time`, `rework`, `stops` or `cost`", mark=NAME),
+            "row": Field("its place in the panel, from 1", mark=NUMBER),
+            "figure": Field("what it counts, which can be a step, a cause or a kind of stop, or `none` for a row with nothing to list", mark=NAME),
+            "now": Field("the figure over the last 7 whole UTC days, null with no value", mark=NUMBER),
+            "before": Field("the same over the 7 days before those", mark=NUMBER),
+            "state": Field(f"`{WORSE}`, `{HELD}`, `{FEW}` or `{UNJUDGED}`", mark=NAME),
+        },
+    )
+}
+
+
+@dataclass
+class Week:
+    """The totals of 7 days, from the helpers behind `workshop stats`."""
+
+    merged: int
+    hours: float | None
+    rounds: int
+    unset: int  # send-backs with no cause
+    unpriced: int
+    paid: float  # on merged tickets
+    lost: float  # on runs that never merged
+    minutes: dict[str, float]
+    causes: dict[str, float]
+    stops: dict[str, float]
+    usd: dict[str, float]  # on merged tickets, by step
+
+    def each(self, total: float) -> float | None:
+        return total / self.merged if self.merged else None
+
+    def share_lost(self) -> float | None:
+        return 100 * self.lost / (self.paid + self.lost) if self.paid + self.lost else None
+
+
+def _week(events: list[dict[str, Any]], claimed: dict[tuple[str, str], float], work: Work) -> Week:
+    merges = _merges(events)
+    first = {(m.repo, m.key): m.at for m in reversed(merges)}
+    hours = [(at - claimed[ticket]) / 3600 for ticket, at in first.items() if ticket in claimed]
+    spent = [e for e in events if e["type"] == "spent"]
+    causes = _causes(events)
+    paid = [e for m in merges for e in m.spent]
+    dropped = {_ticket_of(e) for e in events if ended_as(e) == "dropped" and not NO_MERGE.fullmatch(e["key"])} - {f"{repo}/{key}" for repo, key in first}
+    lost = [e for e in spent if _ticket_of(e) in dropped]
+    return Week(
+        merged=len(first),
+        hours=median(hours) if hours else None,
+        rounds=len(_machine_send_backs(events)),
+        unset=sum(counts.get("unset", 0) for counts in causes.values()),
+        unpriced=sum(e["usd"] is None for e in paid + lost),
+        paid=_totals(paid)["usd"],
+        lost=_totals(lost)["usd"],
+        minutes={step: _totals(some)["minutes"] for step, some in _by(spent, _step_of).items()} | {WAITS: sum(waited for waited, _ in _waits(events, work)) / 60},
+        causes={f"{source}: {cause}": n for source, counts in causes.items() for cause, n in counts.items() if cause != "unset"},
+        stops=_stops(events),
+        usd={step: _totals(some)["usd"] for step, some in _by(paid, _step_of).items()},
+    )
+
+
+def _rounded(found: float | None) -> float | None:
+    return None if found is None else round(found, 4)
+
+
+def _worse(now: float, before: float, fewer: bool) -> bool:
+    """Whether it is a quarter worse, or more. Any rise from 0 is."""
+    limit = before * (1 - QUARTER if fewer else 1 + QUARTER)
+    past = now < limit if fewer else now > limit
+    return now != before and (past or isclose(now, limit))
+
+
+def rows(events: list[dict[str, Any]], now: float, work: Work) -> list[dict[str, Any]]:
+    """Each panel has the same rows whatever the log holds, so a new set takes the place of a whole old one."""
+    midnight = now // DAY * DAY
+    claimed: dict[tuple[str, str], float] = {}
+    for e in events:
+        if e["type"] == "claimed":
+            claimed.setdefault((e["repo"], e["key"]), spent_at(e))
+    weeks = this, last = [_week([e for e in events if end - WEEK <= spent_at(e) < end], claimed, work) for end in (midnight, midnight - WEEK)]
+    few = min(this.merged, last.merged) < LEAST
+
+    def row(figure: str, value: Callable[[Week], float | None], judge: bool = False, fewer: bool = False) -> dict[str, Any]:
+        new, old = map(value, weeks)
+        state = FEW if few else UNJUDGED if new is None or old is None else WORSE if _worse(new, old, fewer) else HELD
+        return {"figure": figure, "now": _rounded(new), "before": _rounded(old), "state": state if judge else UNJUDGED}
+
+    nothing = row("none", lambda _: None)
+
+    def top(table: Callable[[Week], dict[str, float]], each: bool = False) -> list[dict[str, Any]]:
+        found = table(this)
+        names = sorted((name for name in found if found[name]), key=lambda name: (-found[name], name))[:TOP]
+        listed = [row(name, lambda week: week.each(table(week).get(name, 0)) if each else table(week).get(name, 0), judge=each and not n) for n, name in enumerate(names)]
+        return listed + [nothing] * (TOP - len(listed))
+
+    dearest = max(sorted(this.usd), key=lambda step: this.usd[step], default="")
+    panels = {
+        "finish": [row("Merges a day", lambda week: week.merged / 7, True, fewer=True), row("Median hours to merge", lambda week: week.hours, True)],
+        "time": top(lambda week: week.minutes, each=True),
+        "rework": [row("Rounds for each merge", lambda week: week.each(week.rounds), True), *top(lambda week: week.causes), row("Rounds with no cause", lambda week: week.unset)],
+        "stops": [row("Stops for each merge", lambda week: week.each(sum(week.stops.values())), True), *top(lambda week: week.stops)],
+        "cost": [
+            row("Spend for each merge", lambda week: week.each(week.paid), True),
+            row("Share on runs with no merge", Week.share_lost, True),
+            row(f"Dearest step: {dearest}", lambda week: week.each(week.usd.get(dearest, 0))) if dearest else nothing,
+            row("Rounds with no price", lambda week: week.unpriced),
+        ],
+    }
+    return [{"question": question, "row": n, **one} for question, some in panels.items() for n, one in enumerate(some, 1)]
+
+
+def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
+    """Reads the whole log, so once a UTC day. Marks the day as done last, so a tick killed halfway logs the whole set again."""
+    now = engine.clock()
+    today = {"day": datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d")}
+    with (engine.store.root / LOCK).open("a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return  # another tick is at it, and would log the same set
+        if read_state(engine.store, STATE) == today or not (events := engine.store.history()):
+            return
+        for one in rows(events, now, work_of(cfg)):
+            engine.store.note("workshop", "week", "week_figure", **one)
+        for one in verdict.trials(events):
+            engine.store.note("workshop", "trial", "trial_verdict", **verdict.logged(one))
+        engine.store.write(STATE, today)
