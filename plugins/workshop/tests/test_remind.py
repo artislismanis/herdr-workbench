@@ -14,7 +14,7 @@ from workshop.boardview import Waiting  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.remind import remind  # noqa: E402
 from workshop.settle import SNOOZED  # noqa: E402
-from workshop.store import FOCUS, Store, stamp  # noqa: E402
+from workshop.store import FOCUS, Store, stamp, utc  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from test_board_regression import make  # noqa: E402
 
@@ -23,6 +23,11 @@ MONDAY_NINE = datetime(2026, 11, 9, 9).timestamp()
 
 def item(since, ref=("r", "1")):
     return Waiting(ref, "r/1", "fix", datetime.fromtimestamp(since, UTC).isoformat(), "Delivery", "r")
+
+
+def logged(at):
+    """Stamps each event logged inside with this time."""
+    return mock.patch("workshop.store.now", return_value=utc(at))
 
 
 class Reminders(unittest.TestCase):
@@ -83,10 +88,11 @@ class Notices(unittest.TestCase):
         tools.notify = lambda title, body: self.sent.append((title, body))
         self.engine = Engine(tools, self.store, lambda run: None, FakeThrottle())
 
-    def stop(self, status="parked", reason="It broke."):
+    def stop(self, status="parked", reason="It broke.", at=MONDAY_NINE):
         run = make("7", status, reason=reason)
         self.store.save(run)
-        self.store.event(run, status, reason=reason)
+        with logged(at):
+            self.store.event(run, status, reason=reason)
         return run, stamp(self.store.history()[-1]["at"])
 
     def look(self, now):
@@ -106,7 +112,7 @@ class Notices(unittest.TestCase):
 
     def test_a_later_event_does_not_put_it_off(self):
         run, at = self.stop()
-        with mock.patch("workshop.store.now", return_value=datetime.fromtimestamp(at + 1200, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")):
+        with logged(at + 1200):
             self.store.event(run, "lead_left", suggest="")
         self.look(at + 1800)
         self.assertEqual(len(self.sent), 1)
@@ -137,8 +143,7 @@ class Notices(unittest.TestCase):
             with self.subTest(stopped=stopped):
                 self.setUp()
                 monday = datetime(2026, 11, 9, stopped)
-                with mock.patch("workshop.store.now", return_value=monday.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")):
-                    self.stop()
+                self.stop(at=monday.timestamp())
                 self.look(monday.timestamp() + 1800)
                 self.look(monday.replace(hour=16).timestamp())
                 self.assertEqual(len(self.sent), 1 + again)
@@ -162,7 +167,8 @@ class Notices(unittest.TestCase):
     def done(self, **fields):
         run = make("7", "done", pr=self.PR, **fields)
         self.store.save(run)
-        self.store.event(run, "finished", pr=run.pr)
+        with logged(MONDAY_NINE):
+            self.store.event(run, "finished", pr=run.pr)
         return run, stamp(self.store.history()[-1]["at"])
 
     def test_a_talk_on_your_turn_sends_one_that_names_its_step(self):
@@ -210,6 +216,21 @@ class Notices(unittest.TestCase):
         self.store.save(run)
         self.look(at + 2700)
         self.assertEqual(len(self.notices()), 1)
+
+    def test_the_hour_of_the_run_changes_nothing(self):
+        for hour, minute in ((7, 27), (12, 0)):
+            with self.subTest(hour=hour):
+                clock = datetime(2026, 11, 9, hour, minute).timestamp()
+
+                class Clock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return datetime.fromtimestamp(clock, tz)
+
+                with mock.patch("workshop.store.datetime", Clock), mock.patch.object(tick.time, "time", return_value=clock):
+                    self.test_one_notice_after_half_an_hour()
+                    self.setUp()
+                    self.assertEqual((self.stop()[1], self.done()[1]), (MONDAY_NINE, MONDAY_NINE))
 
 
 if __name__ == "__main__":
