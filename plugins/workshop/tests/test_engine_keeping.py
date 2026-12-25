@@ -346,10 +346,11 @@ class FixingCi(OnAPr):
         self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
         return self.later(run)
 
-    def test_answer_goes_on_from_the_prs_head(self):
+    def test_retry_goes_on_from_the_prs_head(self):
         run = self.stopped()
-        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["answer", "pass"])
-        run = self.engine.answer(run, "That was me")
+        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry", "pass"])
+        run = self.engine.retry(run, "That was me")
+        self.assertEqual(acted(self.engine), [("retry", "ci")])
         self.assertEqual((run.status, self.tools.head(self.tools.work)), ("running", "theirs1"))
         self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
         self.assertEqual(self.later(run).status, "done")
@@ -359,10 +360,12 @@ class FixingCi(OnAPr):
         self.assertEqual(run.status, "done")
         self.assertIn(("pass", "ci"), acted(self.engine))
 
-    def test_the_lead_agent_cant_answer_it(self):
+    def test_the_lead_agent_cant_clear_it(self):
         run = self.stopped()
         with self.assertRaises(KeyError):
             self.engine.answer(run, "Carry on", who="The lead agent", person=False)
+        self.assertEqual(self.later(self.engine.retry(run, "Carry on", person=False)).status, "parked")
+        self.assertNotEqual(self.tools.head(self.tools.work), "theirs1")
 
     def test_a_checkout_that_cant_move_stops_with_why(self):
         run = self.pushed()
@@ -804,11 +807,11 @@ class FixingConflicts(OnAPr):
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
 
-    def answered(self, run, text):
-        """`workshop answer`, run through the CLI's main against this engine."""
+    def commanded(self, run, command, *words):
+        """One command, run through the CLI's main against this engine."""
         with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root / "xdg")}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):
             (self.root / "config.toml").write_text("[repos]\n", encoding="utf-8")
-            code = main(["answer", run.key, text])
+            code = main([command, run.key, *words])
         self.assertEqual(code, 0)
         return self.engine.store.find(run.key)
 
@@ -825,17 +828,17 @@ class FixingConflicts(OnAPr):
                 self.assertEqual(self.engine.approve(run).status, status)
                 self.assertEqual([(e["act"], e["answer"]) for e in answers.entries(self.engine.store)], [("approve", "approve")])
 
-    def test_answering_push_it_pushes_the_conflict_fix_once(self):
-        run = self.answered(self.waiting_for_your_go(), " push IT ")
+    def test_approve_pushes_the_conflict_fix_once(self):
+        run = self.commanded(self.waiting_for_your_go(), "approve")
         self.assertEqual(self.tools.pushes, 1)
         self.assertNotEqual(run.status, "waiting")
         self.assertEqual(acted(self.engine), [("approve", "ci")])
 
-    def test_any_other_answer_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
+    def test_send_to_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
         for text in ("push", "yes"):
             with self.subTest(text=text):
                 self.setUp()
-                run = self.answered(self.waiting_for_your_go(), text)
+                run = self.commanded(self.waiting_for_your_go(), "send-to", "fix-conflict", text)
                 self.assertEqual((self.tools.pushes, run.current["id"]), (0, "fix-conflict"))
                 self.assertIn(text, (self.engine.store.files(run) / "feedback.md").read_text())
                 self.assertEqual(acted(self.engine), [("reject", "ci")])
@@ -975,29 +978,29 @@ class MovedBeforeThePush(OnAPr):
 
     def test_only_you_can_clear_that_stop(self):
         run = self.foreign()
-        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["answer", "pass"])
+        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry", "pass"])
         self.assertEqual(lead.stopped(run), "")
         with self.assertRaises(KeyError):
             self.engine.answer(run, "Carry on", who="The lead agent", person=False)
 
-    def test_answer_merges_the_prs_head_in_pushes_and_watches(self):
+    def test_retry_merges_the_prs_head_in_pushes_and_watches(self):
         for branch in self.BRANCHES:
             with self.subTest(branch):
                 run = self.foreign(branch)
-                run = self.engine.answer(run, "That was me")
+                run = self.engine.retry(run, "That was me")
                 self.assertEqual((run.status, run.phase, *self.sent()), ("running", "pushed", ["theirs1"], 1, []))
                 self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
 
-    def test_answer_where_you_pushed_the_fix_yourself_follows_the_head(self):
+    def test_retry_where_you_pushed_the_fix_yourself_follows_the_head(self):
         run = self.foreign()
         self.tools.behind, self.tools.ci_head = 0, "theirs1"
-        run = self.engine.answer(run, "I pushed both")
+        run = self.engine.retry(run, "I pushed both")
         self.assertEqual((run.status, run.phase, self.tools.head(self.tools.work), self.tools.pushes), ("running", "pushed", "theirs1", 0))
 
-    def test_an_answer_that_cant_merge_stops_again_with_only_a_retry(self):
+    def test_a_retry_that_cant_merge_stops_again_with_only_a_retry(self):
         run = self.foreign()
         self.tools.merge_fails = True
-        run = self.engine.answer(run, "That was me")
+        run = self.engine.retry(run, "That was me")
         self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
         self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry"])
 

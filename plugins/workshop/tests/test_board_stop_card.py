@@ -142,7 +142,7 @@ class LeadCard(Keys):
         self.assertIn("Why now: Two tables could hold them.", self.board.asking.context)
         self.assertTrue(self.board.asking.options[0][0].startswith("Use the existing table."))
         sent = self.sent()
-        self.assertEqual(sent[:2], ("retry", "r/1"))
+        self.assertEqual(sent[:2], ("answer", "r/1"))
         self.assertTrue(sent[2].startswith("Use the existing table. No migration"))
         self.assertIn("Store widgets in the existing table?", found.reason)
 

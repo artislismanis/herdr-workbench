@@ -1009,14 +1009,20 @@ class JsonOutput(unittest.TestCase):
         engine.wait_on_data.assert_called_once_with(engine.store.find.return_value)
         engine.reject.assert_not_called()
 
-    def test_answering_an_agent_step_looks_the_run_up_again_once_the_lock_is_held(self):
+    def test_answering_an_agent_step_looks_the_run_up_once_the_lock_is_held(self):
         engine = mock.Mock()
+        engine.store.root = self.config.parent
         before, after = a_run("1", status="waiting"), a_run("1", status="done")
-        engine.store.find.side_effect = [before, after]
-        with cli_patch("waited", side_effect=lambda root, work: work()):
+        engine.store.find.return_value = before
+
+        def turn(root, work, what=""):
+            engine.store.find.return_value = after
+            work()
+
+        with cli_patch("take_turn", side_effect=turn):
             code, _, _ = self.run_main("answer", "1", "go on", engine=engine)
         self.assertEqual(code, 0)
-        engine.answer.assert_called_once_with(after, "go on")
+        engine.answer.assert_called_once_with(after, "go on", where="with workshop answer")
 
     def test_send_to_takes_the_step_then_the_note(self):
         engine = mock.Mock()

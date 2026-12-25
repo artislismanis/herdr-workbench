@@ -168,10 +168,12 @@ On a `fix` or an agent's question, a plain comment of your own on the ticket cou
 
 | Key | Terminal | On the ticket |
 |---|---|---|
-| Enter on `a` | `workshop retry <key>`, or `workshop approve <key>` at a gate | `/ai retry` |
-| Words on `a` | `workshop retry <key> <note>`, or `workshop answer <key> <note>` at a gate. A pick marked as a fix at a [stopped review](../how-to/send-work-back.md#answering-a-stopped-review) goes to the build. `workshop send-to <key> <step> <note>` moves the run to a step you name, and the board can send a stopped run back. The board needs an earlier step to send back to. The one way on must be to run the step again. The board offers no send back while changed hooks wait for a yes. A stop for a committed secret has none either. A stop whose reason or report holds a card [never gets one](../how-to/send-work-back.md#sending-work-back) | Any comment, or `/ai send-to <step> <note>` on a stopped run |
+| Enter on `a` | `workshop retry <key>` on a failure, or `workshop approve <key>` at a gate. On a question it sends the picked option with `workshop answer <key> <text>` | `/ai retry`, or `/ai answer <text>` |
+| Words on `a` | `workshop answer <key> <text>` on a question and `workshop retry <key> <note>` on a failure. At a gate that names a step for a change, your words run `workshop send-to <key> <step> <note>`. At one that names none, they run `workshop answer <key> <text>`. A pick marked as a fix at a [stopped review](../how-to/send-work-back.md#answering-a-stopped-review) goes to the build. `workshop send-to <key> <step> <note>` moves the run to a step you name, and the board can send a stopped run back. The board needs an earlier step to send back to. The one way on must be to run the step again. The board offers no send back while changed hooks wait for a yes. A stop for a committed secret has none either. A stop whose reason or report holds a card [never gets one](../how-to/send-work-back.md#sending-work-back) | Any comment, or `/ai send-to <step> <note>` on a stopped run |
 | Not on the board, unless a fix stopped on someone else's push | `workshop pass <key>` | `/ai pass` |
 | `d` | `workshop drop <key> [reason]` | `/ai drop`, or close the ticket |
+
+Each stop takes only [the commands that fit it](commands.md#answering-a-stop). Workshop refuses one that doesn't, changes nothing and prints those that do. A refused comment gets one reply on the ticket.
 
 Gates are the exception: they're answered only from the board or the terminal, never from the ticket.
 

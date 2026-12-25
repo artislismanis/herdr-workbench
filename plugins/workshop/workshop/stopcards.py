@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+from . import stops
 from .boardview import EDIT_HALF, edit_counts, files_name
 from .card import Card, parse, shaped
 from .engine import Engine
@@ -121,7 +122,7 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
     options, typed, command = engine.choices(run)
     if run.edit_digest:  # the diff and its yes are in a terminal: see features/protected_edit.md
         asked, *reasons = run.reason.splitlines()
-        rows = ((f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, ""), ("Drop it", DROP_IT, ""))
+        rows = (*[(f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, "")] * stops.fits(run, APPLY_EDIT), ("Drop it", DROP_IT, ""))
         return [Ask(named(run), asked, (*edit_counts(run), *reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
     merge, own = [], options
     if (engine.store.files(run) / MERGES).exists():
@@ -155,7 +156,7 @@ def stop_card(engine: Engine, run: Run, fits: list[str], options: list[tuple[str
     if reading := suggestion(engine, run):
         why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The lead agent: {reading}"]
     if options == [("Run it again", "retry", "")]:
-        options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
+        options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if stops.fits(run, "send-to") and engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
     mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
     rows = [*mine[:1], *merge, *mine[1:]]
     rows += [("Drop it", DROP_IT, "")] * bool(rows)
@@ -188,7 +189,7 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
     if problems:
         title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
         return [Ask(named(run), title, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]
-    fix = fix_step(run)
+    fix = fix_step(run) if stops.fits(run, "send-to") else ""
     asks, lead = [], lead_cards(engine, run, found) if agent and question(run) else []
     for n, card in enumerate(found, 1):
         first = card.picked()

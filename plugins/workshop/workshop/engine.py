@@ -628,7 +628,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self._ticket(run)[0].url
         places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
         self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""), "gate")
-        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
+        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, type `places:` then the places, split by `;`. Anything else you type sends it back to write-up."
 
     def _post_report(self, run: Run) -> bool:
         """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done. False where it waits for the Lead to publish first."""
@@ -700,7 +700,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_wait(run)
         owed = run.ci_owed
         self._end_github_wait(run)
-        run.ci_owed = owed  # its push is out, so your answer still runs it: features/github_limit.md
+        run.ci_owed = owed  # its push is out, so your retry still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.restarted = []  # so your retry is never taken for the rule's: docs/reference/lead-agent.md
         run.stopped_by(code)

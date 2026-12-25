@@ -22,7 +22,7 @@ Use a plain note where the agent can take it and carry on. Use `--stop` where th
 
 `--stop` ends the agent or command at work, and the run stops for you. Edits with no commit stay in the worktree. `proof` can swap in old files for a test. Workshop first puts the new ones back. The reason for the stop then has each done line that a pass would waive.
 
-Workshop treats this as a stop you made. It starts no agent and retries nothing. Carry on with `workshop answer` at an agent step and `workshop retry` at any other. The next build prompt holds the note.
+Workshop treats this as a stop you made. It starts no agent and retries nothing. Carry on with `workshop retry`, at any step. The next build prompt holds the note.
 
 ## `--stop` ends a check or a review
 
