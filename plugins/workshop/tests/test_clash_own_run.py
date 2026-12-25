@@ -18,6 +18,7 @@ from workshop.merging import finish_merges, fix_first  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.store import Run  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 
@@ -108,6 +109,14 @@ class Command(OwnRunCase):
                     code, said = self.fix_conflict()
                 self.assertEqual((code, self.fixes()), (1, []) if refused else (0, ["conflict-9"]), said)
                 self.assertEqual(self.tools.find_pr.called, there != "o/other")
+
+    def test_a_pr_from_a_fork_with_the_same_branch_name_doesnt_hide_the_run(self):
+        self.tools.find_pr = Tools().find_pr
+        self.save(pr="", branch="workshop/DE-1")
+        with mock.patch("workshop.tools.run_json", return_value=[{"url": OTHER, "isCrossRepository": True}, {"url": URL, "isCrossRepository": False}]):
+            code, said = self.fix_conflict()
+        self.assertEqual((code, self.fixes()), (1, []), said)
+        self.assertIn("fixes the clash itself", said)
 
     def test_no_fix_starts_where_github_cannot_say_which_pr_a_branch_has(self):
         self.tools.find_pr = mock.Mock(side_effect=ToolError("no answer"))
