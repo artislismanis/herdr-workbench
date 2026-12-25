@@ -515,9 +515,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _overwrites(self, run: Run, work: Path, tip: str) -> bool:
         """Whether a push from here drops `tip`, the commit on origin. It stops where someone else pushed that."""
-        if not tip or self.tools.contains(work, tip):
+        if not tip:
             return False
-        if tip != run.pushed and not self.tools.made_here(work, tip):
+        if self.tools.contains(work, tip):
+            run.origin_held = tip  # kept, as a rebase rewrites the commits you merged: docs/reference/safety.md
+            return False
+        if tip not in (run.pushed, run.origin_held) and not self.tools.made_here(work, tip):
             raise Park(f"{PUSHED_OVER} {run.branch}, so workshop won't replace it. Look before going on.", "changed")
         return True
 

@@ -156,6 +156,7 @@ class Run:
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
     pushed: str = ""  # the head workshop last pushed, so it only ever replaces its own push
+    origin_held: str = ""  # the last commit on origin it saw the checkout hold, which a push may replace too
     start: str = ""  # the commit its checkout held when it began, which a go on its PR must have seen
     self_reviewed: bool = False  # your look at this handover is counted
     handed_at: float = 0.0  # when a draft came to you: your talk with its agent runs outside any step, so it's costed when the draft leaves you

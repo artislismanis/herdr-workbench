@@ -2358,6 +2358,25 @@ class Stacked(Case):
         (body,) = [b for b in self.tools.bodies if "Someone else pushed to" in b]
         self.assertIn(run.branch, body)
 
+    def refused_after_your_merge(self, **changes):
+        """A stacked PR whose checkout holds `theirs`, the tip on origin, when its forced push fails. The move has then written your merge again."""
+        run = self.stacked(pr="https://example.test/pr/1", **changes)
+        self.tools.tips = {"workshop/de-0": "new", run.branch: "theirs"}
+        with mock.patch.object(self.tools, "force_push", side_effect=ToolError("GitHub is down")):
+            self.engine.restack(run)
+        self.tools.ancestor = False
+        return self.engine.store.load(run.repo, run.key)
+
+    def test_a_forced_push_that_failed_is_tried_again_after_your_merge(self):
+        run = self.engine.restack(self.refused_after_your_merge())
+        self.assertEqual((run.status, self.tools.leases), ("done", ["theirs"]))
+
+    def test_a_commit_pushed_after_your_merge_still_stops_the_move(self):
+        run = self.refused_after_your_merge(status="waiting")
+        self.tools.tips[run.branch] = "newer"
+        run = self.engine.restack(run)
+        self.assertEqual((run.status, hasattr(self.tools, "forced")), ("parked", False))
+
     def test_nothing_moves_while_the_pr_below_stays_put(self):
         run = self.stacked()
         self.tools.tips = {"workshop/de-0": "abc123"}
