@@ -16,11 +16,11 @@ from workshop import board as boards
 from workshop import launch
 from workshop.board import DELIVERY, Board
 from workshop.boardview import Landing, Standing
-from workshop.engine_base import BASES, CANCELLED, CI_SETTLE, DROPPED, MERGING
+from workshop.engine_base import BASES, CANCELLED, CI_SETTLE, DROPPED, MERGING, UPDATES_POLL
 from workshop.features import asks, merge_wait
 from workshop.finishing import on_its_own
 from workshop.launch import HOLDING, locked
-from workshop.merging import Updating, cancel, finish_merges, merge, merge_listed
+from workshop.merging import Updating, cancel, finish_merges, forget_updates, merge, merge_listed
 from workshop.shell import Offline, ToolError
 from workshop.tools import HeadMoved, refuses_words
 from board_fakes import run
@@ -115,7 +115,7 @@ class Command(Waits):
         self.assertIn("The merge waits for its checks", said)
         self.engine.wait.assert_not_called()
         self.assertEqual((self.merged, self.tools.pr["isDraft"]), ([], False))
-        self.assertEqual(self.saved(), {"approved": "a1", "from": "a1", "base": "base1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "", "ready": True, "drafted": True})
+        self.assertEqual(self.saved(), {"approved": "a1", "from": "a1", "base": "base1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "", "ready": True, "drafted": True, "onto": "main"})
         self.assertEqual(self.started, [("merge-wait", URL, str(self.now))])
 
     def test_few_calls_follow_leaving_draft_also_where_a_review_is_asked_for(self):
@@ -316,6 +316,84 @@ class Background(Waits):
         self.background()
         self.assertEqual((self.merged, self.saved()), ([], None))
         self.assertIn("#9 at b2", "\n".join(path.read_text() for path in self.engine.store.files(lister).iterdir() if path.is_file()) + str(self.engine.store.find("repo/DE-0").__dict__))
+
+
+class Ends(Waits):
+    """A go that ends unmerged for what happened to the PR itself."""
+
+    def onto(self, branch):
+        self.tools.pr["baseRefName"] = branch
+        self.tools.against_base = lambda url, head: {"behind": self.tools.stale, "base": "base1", "branch": self.tools.pr["baseRefName"], "mergeable": "MERGEABLE"}
+
+    def test_a_closed_pr_keeps_its_reason_past_the_next_tick(self):
+        self.go()
+        self.tools.pr["state"] = "CLOSED"
+        self.background()
+        with contextlib.redirect_stdout(io.StringIO()):
+            forget_updates(self.engine)
+        self.assertIn("someone closed the PR", self.notice())
+        self.assertEqual(self.tools.drafted, "")
+        self.now += UPDATES_POLL
+        forget_updates(self.engine)
+        self.assertEqual(self.notice(), "")
+
+    def test_a_pr_someone_else_merged_leaves_no_notice(self):
+        self.go()
+        self.tools.pr["state"] = "MERGED"
+        self.background()
+        self.assertEqual((self.merged, self.saved(), self.notice()), ([], None, ""))
+
+    def test_a_listed_pr_closed_gives_its_run_the_reason(self):
+        self.lister()
+        self.tools.pr["state"] = "CLOSED"
+        self.background()
+        self.assertIn("someone closed the PR", self.engine.answer.call_args.args[1])
+
+    def test_a_layer_whose_lower_pr_merges_keeps_its_go(self):
+        self.tools.stacked = True
+        self.onto("layer1")
+        self.go()
+        self.assertEqual((self.saved()["branch"], self.saved()["onto"]), ("layer1", "main"))
+        self.onto("main")
+        self.background()
+        self.assertEqual((self.merged, self.notice()), (["a1"], ""))
+
+    def test_a_stack_moved_to_another_base_ends_the_go_of_a_layer(self):
+        self.tools.stacked = True
+        self.onto("layer1")
+        self.go()
+        self.tools.stack_base = lambda url: "release"
+        self.background()
+        self.assertIn("a merge into main and the PR now goes into release", self.notice())
+        self.assertEqual((self.merged, self.saved(), self.tools.drafted), ([], None, URL))
+
+    def test_a_base_changed_as_it_merges_ends_the_go_too(self):
+        self.go()
+        self.tools.open_threads = lambda url: self.onto("release") or 0
+        self.background()
+        self.assertIn("now goes into release", self.notice())
+        self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_a_base_changed_while_an_update_waits_ends_the_go(self):
+        self.tools.stale = 1
+        self.go()
+        self.assertEqual((self.saved()["rounds"], self.saved()["onto"]), (1, "main"))
+        self.onto("release")
+        self.tick()
+        self.assertIn("now goes into release", self.notice())
+        self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_a_merge_saved_with_no_onto_is_held_to_its_base(self):
+        for branch, merged in (("main", ["a1"]), ("release", [])):
+            with self.subTest(branch=branch):
+                self.fresh()
+                self.merged.clear()
+                self.onto("main")
+                self.go()
+                self.engine.store.write(MERGING, {URL: {field: value for field, value in self.saved().items() if field != "onto"}})
+                self.onto(branch)
+                self.background()
+                self.assertEqual((self.merged, self.saved()), (merged, None))
 
 
 class Process(Waits):

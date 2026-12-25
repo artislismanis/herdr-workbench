@@ -533,6 +533,7 @@ class Stop(Base):
         self.engine.store.write(MERGING, {TWO: {"approved": "old", "from": "old", "base": "base", "branch": "layer1", "checks": ["ci"], "since": self.now - CI_SETTLE, "rounds": 1, "run": ""}})
         tools.parents.return_value = ["old", "base"]
         tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
+        tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "layer1", "mergeCommit": None}
         tools.in_stack.return_value, tools.stack_base.return_value, tools.open_below.return_value = True, "main", []
         tools.required_checks.side_effect = lambda url, branch: ["test"] if branch == "main" else []
         tools.checks.side_effect = lambda url: ("head2", found)
