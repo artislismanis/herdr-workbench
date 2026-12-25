@@ -56,9 +56,22 @@ One such file stops each command that reads, starts, merges or changes a run. So
 - The install at the end of a tick, where `[lead] act` lists `install`
 - `workshop doctor`, `workshop help` and `workshop events`
 
-Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning.
+Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning. A rename with a row in [the table of saved names](#the-names-in-the-saved-files) needs no raise.
 
 A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
+
+## The names in the saved files
+
+The files keep the old names until the last item of #843 lands. That work gives each idea one word. `plugins/workshop/workshop/saved_names.py` maps them to the names in the code. An older workshop can then read what a newer one writes.
+
+A rename in the code adds a row to `ROWS` in that file:
+
+- `Row(EVENTS, "type=landed", "ended")` maps the type of an event, or any other value of a field.
+- `Row(EVENTS, "ticket", "work_item")` maps a field of an event. With `RUNS` it maps a field of a run.
+- `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` maps a key deep in a state file. Its path is made of saved names.
+- With `read_only=True`, workshop reads an old name and never writes it. Use it where two old names become one. The other old name needs a row too, as workshop writes that one.
+
+The rows for events hold for `audit.jsonl` too. Code that opens a saved file without the `Store` has to call `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
 
 ## Moving saved runs to the new names
 

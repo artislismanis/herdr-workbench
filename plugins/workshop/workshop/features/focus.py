@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .. import transcripts, updates
+from .. import saved_names, transcripts, updates
 from ..backlog import github_repo, slug_of
 from ..basewatch import BASE_RED
 from ..boardview import change_of, moved_at
@@ -63,7 +63,7 @@ def sound(source: object, build: Callable[[], Any]) -> Any:
 
 def loaded(path: Path, shape: Callable[[Any], Any] = lambda found: dict(found.items())) -> Any:
     """A JSON file in the shape asked for. An object by default."""
-    return sound(path, lambda: shape(json.loads(path.read_text(encoding="utf-8"))))
+    return sound(path, lambda: shape(saved_names.reader(path.name)(json.loads(path.read_text(encoding="utf-8")))))
 
 
 def if_written(path: Path, shape: Callable[[Any], Any] = lambda found: dict(found.items())) -> Any:

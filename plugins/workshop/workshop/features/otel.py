@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from .. import events
+from .. import events, saved_names
 from ..doctor import Result
 from ..engine import Engine
 from ..pipeline import state_root
@@ -161,14 +161,14 @@ def _batch(log: Path, start: int, end: int, size: int) -> tuple[int, list[dict[s
 
     Gives the offset after them, their records and the last event read. A line that isn't an event is passed over.
     """
-    table, records, last = events.table(), [], {}
+    table, named, records, last = events.table(), saved_names.reader(log.name), [], {}
     with log.open("rb") as lines:
         lines.seek(start)
         for _ in range(size):
             if start >= end or not (raw := lines.readline()).endswith(b"\n"):
                 break
             with contextlib.suppress(ValueError, KeyError, TypeError):
-                line = json.loads(raw)
+                line = named(json.loads(raw))
                 records.append(record(line, table, start))
                 last = line
             start += len(raw)
