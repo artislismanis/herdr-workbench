@@ -886,8 +886,9 @@ class Interventions:
         asked = self._for_builder(run, run.reason)
         if who == "A person" and run.plan_clash.get("asked"):  # one answer of the person holds, whichever came last
             run.plan_clash["by"] = self._by() and run.plan_clash.get("by", PRINCIPAL)
-        if who == "A person":  # any other `who` is workshop's own words
-            who, text = said_by({"by": self._by()}, who), self._said(text)
+        by = self._by() if who == "A person" else ""  # any other `who` is workshop's own words
+        if by:
+            who, text = said_by({"by": by}, who), self._said(text)
             who = who[0].upper() + who[1:]
         if left := self._leave_edit(run):
             text = f"{text}\n\n{left}"
@@ -899,7 +900,7 @@ class Interventions:
         if run.current:
             run.loops.pop(f"{run.current['id']}!!", None)  # the next ask in the step is checked too
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
-        self.store.event(run, "answered")
+        self.store.event(run, "answered", by=by)
         prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
         if self.full() and not self._open_to_a_note(run, step):  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
             run.queued_at, run.queued_prompt = self.clock(), prompt
@@ -958,7 +959,7 @@ class Interventions:
         self._keep_guidance(run, text)
         self._fresh_rounds(run)
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
-        self.store.event(run, "answered")
+        self.store.event(run, "answered", by=self._by())
         self._move(run, "working")
         try:
             self._look_alikes(run)

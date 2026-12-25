@@ -237,6 +237,16 @@ class Readers(Sent):
                 retried, _ = catch_up.retries_and_answers(self.engine.store.history())
                 self.assertEqual([(one["by"], one["why"]) for one in retried][-1], (who, SAID))
 
+    def test_catch_up_says_who_answered(self):
+        for by, who in (("principal", "the Principal, an agent"), ("terminal", "workshop"), ("old", "workshop")):
+            with self.subTest(by=by):
+                self.setUp()
+                self.command("answer", SAID, "principal" if by == "principal" else "terminal")
+                if by == "old":
+                    self.forget_senders()
+                _, answered = catch_up.retries_and_answers(self.engine.store.history())
+                self.assertEqual([one["via"] for one in answered], [who])
+
     def test_the_work_item_says_the_principal_sent_the_words(self):
         for command in ("override", "send-to", "rethink"):
             for by in ("principal", "terminal"):

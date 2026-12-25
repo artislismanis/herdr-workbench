@@ -18,7 +18,7 @@ With no typed message to count from, it covers the last 24 hours. It says so.
 |---|---|
 | Merged | Each merged PR |
 | Retried | Each retry with its reason and source: `rule`, `Operator`, `the Principal, an agent` or `person or lead`. A retry rule that reruns red checks counts too |
-| Answered | Each answer and how it came: from you, the Operator or workshop. Follow-up work items make one line of counts |
+| Answered | Each answer and how it came: from you, the Principal, the Operator or workshop. Follow-up work items make one line of counts |
 | Still stuck | Each run stopped for you or held on shared files, however old. It gives why and since when |
 
 Where the Operator has a suggestion for a stopped run, `stuck` gives it. The board shows the same one. Words from an agent or a person are on one line, in quotes.

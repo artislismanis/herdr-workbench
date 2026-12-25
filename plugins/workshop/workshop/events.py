@@ -57,12 +57,12 @@ ENDED = {"outcome": Field("how the run ended, on the event that ended it: `merge
 MOVE = {name: Field(meaning, "2026-12-17", mark) for name, mark, meaning in (("below", ID, "the key of the layer it sat on"), ("was", ID, "the commit of that layer it sat on"), ("now", ID, "the commit it moved, or tried to move, onto"), ("merged", NUMBER, "whether that layer had merged"))}
 ONTO = Field("the branch it moved onto, or tried to", mark=ID)
 PROPOSAL = Field("the proposal's number in its run, from 1", mark=NUMBER)
-BY = {"by": Field("`principal` where the Principal did it, else empty", "2026-12-25", mark=NAME)}  # on each event with a NOTE, for said.py
+BY = {"by": Field("`principal` where the Principal did it, else empty", "2026-12-25", mark=NAME)}  # on `answered` and each event with a NOTE, for said.py
 
 EVENTS = {
     "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a work item's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
-    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the work item or the Operator.", optional={"where": Field("`pane` when you answered in the agent's pane", mark=NAME), **ENDED}),
+    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the work item or the Operator.", optional={"where": Field("`pane` when you answered in the agent's pane", mark=NAME), **BY, **ENDED}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL", mark=ID), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "auto_approved": Event(

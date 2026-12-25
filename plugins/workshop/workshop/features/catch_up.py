@@ -135,7 +135,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
             if event.get("where") == "pane":
                 answer(event, "pane")
             else:
-                answer(event, "workshop", takes=True, by_hand=ref in by_hand)
+                answer(event, said_by(event, "workshop").rstrip(","), takes=True, by_hand=ref in by_hand)
         elif kind == "decided":
             entry = {"ref": ref, "at": event["at"], "ask": str(event.get("ask") or ""), "choice": str(event.get("choice") or ""), "via": str(event.get("via") or "")}
             answered.append(entry)

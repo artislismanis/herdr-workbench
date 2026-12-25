@@ -30,13 +30,13 @@ Workshop marks the text of six commands run from the tab of the Principal. They 
 
 ## Workshop saves who sent the words
 
-Workshop saves the sender next to the words, as `by`. That goes for `answers.jsonl` and for the events `retried`, `overridden`, `rejected` and `budget`. A comment on the work item has the line above instead. An old entry with no `by` reads as the word of the person.
+Workshop saves the sender next to the words, as `by`. That goes for `answers.jsonl` and for the events `answered`, `retried`, `overridden`, `rejected` and `budget`. A comment on the work item has no `by`. Where the Principal sent the words, [its line](#text-the-principal-sends-on-its-own) comes before them. An old entry with no `by` reads as before.
 
-- `workshop answers`, `workshop catch-up`, the board and the `learn` sweep say where the Principal sent the words.
+- `workshop answers`, `workshop catch-up` and the `learn` sweep name the Principal. The board marks such a file `some not yours`.
 - The Operator proposes standing decisions from the answers of the person alone.
-- The `learn` sweep cuts a denied command from words of the Principal. It cuts none from words of the person.
+- The `learn` sweep cuts a denied command from words of the Principal. In `feedback.md` it also cuts from all that follows them.
 
-Code that reads such words takes the label from `said.py`. `test_saved_words.py` lists each place that writes or reads them. It fails on a place it doesn't know.
+Code that reads such words takes the label from `said.py`. `test_saved_words.py` lists each place that writes or reads them. It fails on a new place that uses one of the names it looks for.
 
 ## `--stop` ends the step
 
