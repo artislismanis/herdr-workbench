@@ -23,7 +23,7 @@ TEST, PATH = "tests/test_old.py::test_rows", "tests/test_old.py"
 COPY = "def test_rows(): assert rows() == 3\n"
 LOST = "E  AssertionError: 2 rows, not 3"
 SAME = "SAME | both lose a row"
-REAL = ("proof_snapshot", "with_files", "lay_tree", "file_at", "in_the_way", "kept_edits", "fork_point", "blamed", "read_file")
+REAL = ("proof_snapshot", "with_files", "lay_tree", "file_at", "in_the_way", "kept_edits", "fork_point", "blamed", "read_file", "changes", "discard", "head")
 
 
 def proven(breaks="none", id="F1", path=PATH, test=TEST, **more):
@@ -312,6 +312,43 @@ class Tests(Old):
         self.assertEqual((self.run_.status, (self.work / "left.txt").exists()), ("parked", True))
         self.assertIn("The proof's old-base-F1 run changed files", self.run_.reason)
 
+    def test_a_new_file_from_the_time_of_the_review_stops_no_run_of_its_test(self):
+        """In a checkout workshop did not make the file stays, and in its own it goes before the first run."""
+        for owned in (True, False):
+            for staged in (True, False):
+                with self.subTest(owned=owned, staged=staged):
+                    self.setUp()
+                    self.start()
+                    (self.work / "late.txt").write_text("late\n", encoding="utf-8")
+                    if staged:
+                        self.git("add", "late.txt")
+                    want = self.change if owned else self.files()
+                    with mock.patch.object(self.engine, "_owned", return_value=owned):
+                        self.raised()
+                        self.assertEqual((self.run_.phase, (self.work / "a.py").read_text()), ("proof-old-base-F1", "a\nb\nc\n"))
+                        self.ran(0)
+                        self.assertEqual((self.run_.phase, (self.work / "a.py").read_text()), ("proof-old-head-F1", "a\nB\nc\n"))
+                        self.ran(1)
+                        self.assertEqual((self.kind(), self.by(), self.files()), ("blocking", [{"by_test": ["F1"]}], want))
+                        self.raised()  # the reviewer writes its report again
+                    self.assertEqual((self.run_.status, self.run_.reason), ("running", "") if owned else ("parked", "ai-review is read-only but changed files."))
+
+    def test_an_edit_or_a_commit_by_the_review_keeps_its_test_from_running(self):
+        def edit():
+            (self.work / "a.py").write_text("A\nB\nc\n", encoding="utf-8")  # not the line of the finding
+
+        def commit():
+            self.git("commit", "-q", "--allow-empty", "-m", "by the review")
+
+        for name, act in (("edit", edit), ("commit", commit)):
+            with self.subTest(name):
+                self.setUp()
+                self.start()
+                act()
+                with mock.patch.object(self.engine, "_owned", return_value=False):
+                    self.raised()
+                self.assertEqual((self.tools.commands, self.run_.status, self.run_.reason), ([], "parked", "ai-review is read-only but changed files."))
+
     def test_a_test_that_commits_stops_the_run_before_the_branch_side(self):
         self.start().raised()
         with mock.patch.object(self.tools, "head", return_value="another"):
@@ -332,6 +369,8 @@ class Tests(Old):
             self.folder = self.engine.store.files(self.run_)
             self.run_.step, self.run_.phase = self.run_.index_of("ai-review"), ""
             self.run_ = self.engine.advance(self.run_)
+            (self.work / "late.txt").write_text("late\n", encoding="utf-8")  # such as one of the person's, as the checkout is theirs
+            self.change = self.files()
             self.raised()
             self.assertEqual((self.run_.phase, (self.work / "a.py").read_text()), ("proof-old-base-F1", "a\nb\nc\n"))  # not the PR branch on origin
             self.ran(0)
@@ -591,7 +630,15 @@ class Always(Old):
             head = self.git("rev-parse", "HEAD")
             key = "security:F1" if step == "security" else "F1"
             self.tools.replies[:] = [rng.choice([SAME, "DIFFERENT | no"]), rng.choice([json.dumps(self.drafts_of(key)), "nothing", ToolError("down")])]
+            owned, want = rng.random() < 0.5, self.change
+            patched = mock.patch.object(type(self.engine), "_owned", return_value=owned)
+            patched.start()
+            self.addCleanup(patched.stop)
+            if rng.random() < 0.5:  # a file from the time of the review
+                (self.work / "late.txt").write_text("late\n", encoding="utf-8")
+                want = want if owned else self.files()
             self.raised(place=f"(a.py:{rng.randint(1, 3)}) ")
+            self.assertTrue(self.run_.phase.startswith("proof-old-base-"), (case, self.run_.phase))
             results, did = [], []
             with self.subTest(case=case, step=step, did=did, results=results):
                 while self.run_.phase.startswith("proof-"):
@@ -611,7 +658,7 @@ class Always(Old):
                     else:
                         results.append(rng.choice(["0", "1", "1", "1"]))
                         self.ran(results[-1])
-                self.assertEqual(self.files(), self.change)
+                self.assertEqual(self.files(), want)
                 if results == ["1", "1"] and did[-1] == "end":
                     ticket = followups.old_faults(self.engine, self.run_)
                     self.assertTrue(self.kind(step) == "blocking" or ticket or self.by()[0].keys() <= {"old", "touched", "unchecked"})

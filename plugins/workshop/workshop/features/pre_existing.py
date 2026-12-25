@@ -192,11 +192,18 @@ def begins(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
     due = [f for f in findings(text) or [] if f["id"] in named and (f["id"], f["summary"]) not in answered and not _breaks(blocks[f["id"]])]
     public = _exposed(run, step, due)
     due = [f for f in due if not (public and _is_fault(step, f)) and not _ticket(engine, run, step, f, blocks[f["id"]])]
-    if not due or step.get("read_only") and engine._kept_edits(run, step):
+    if not due or step.get("read_only") and engine._kept_edits(run, step) and not _only_new_files(engine, run):
         return False
     started: list[bool] = []
     engine._guarded(run, lambda: started.append(any(_started(engine, run, step, f, *named[f["id"]], saved, path) for f in due)))
     return started[0]
+
+
+def _only_new_files(engine: Engine, run: Run) -> bool:
+    """Whether new files are all that differs from what the review read. A run puts them back as it found them."""
+    work, before = Path(run.worktree), set(run.baseline)
+    now = set(engine.tools.changes(work))
+    return engine.tools.head(work) == run.read_head and before <= now and all(line.startswith(("??", "A ")) for line in now - before)
 
 
 def _started(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, str], test: str, paths: list[str], saved: list[dict[str, Any]], path: Path) -> bool:
