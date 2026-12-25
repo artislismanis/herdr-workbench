@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property, lru_cache
-from itertools import groupby, zip_longest
+from itertools import groupby
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -51,7 +51,6 @@ CI_DOTS = {"SUCCESS": "green", "FAILURE": "red", "ERROR": "red", "PENDING": "yel
 PACE_AMBER, PACE_RED = 10, 25  # points ahead of an even pace, so a busy start isn't an alarm
 MACHINE_AMBER, MACHINE_RED = 75, 90
 COLUMN_COLOURS = {"new": "others", "planned": "mine", "designed": "yellow", "queued": "green"}  # never grey, which is the selection
-COLUMN_GAP = 3
 REVIEW_MARKS = {"APPROVED": ("✓", "green"), "CHANGES_REQUESTED": ("✗", "red")}
 MAX_LINES = 2000
 APPLY = "apply"  # as good as a yes to a diff to a protected file, in the terminal that shows it
@@ -67,7 +66,8 @@ FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "p
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
-KANBAN_WIDTH = 80
+KEY_WIDTH = 24  # of a ticket on the Backlog, as a Markdown ticket's key can be as long as its title
+NOTE_WIDTH = 18  # a long title leaves a skip or a talk this much of its Backlog row
 WHY_WIDTH = 40  # what a merge waits for or a hold says, cut here so the title keeps its room
 WHO_WIDTH = 100  # narrower than this, the who column goes, as the title says more. By width, so every tab drops it together
 STALE_AMBER = 3600  # working seconds waiting on you
@@ -107,7 +107,7 @@ class Line:
 
 
 def refs(line: Line) -> list[tuple[int, tuple[str, str]]]:
-    """What a line lets you select, with its column. A Backlog row holds a card from each column."""
+    """What a line lets you select, with its column."""
     if line.ref:
         return [(0, line.ref)]
     found, x = [], 0
@@ -530,46 +530,52 @@ def sweep_row(item: dict[str, Any], now: float) -> Line:
     return Line([Span(f"  {cell(item['repo'], 22)} {cell(item['sweep'], 9)} {cell(cadence, 9)} {cell(last, 16)} {then}".rstrip(), "", ("#sweep", f"{item['repo']}/{item['sweep']}"))])
 
 
-def card(ticket: str, item: dict[str, Any], skipped: dict[str, str], talk: Run | None = None, asking: Callable[[Run], bool] = lambda run: heading(run) == "Needs you") -> list[tuple[str, str, tuple[str, str] | str]]:
-    """A ticket being prepared is that run's card: it says what the talk needs, and opens the run to answer it."""
-    ref = (talk.repo, talk.key) if talk else ("#ticket", ticket)
-    found: list[tuple[str, str, tuple[str, str] | str]] = [(ticket, "dim", ref), (item["title"], "", ref)]
-    if talk:
-        found.append((doing(talk), "yellow" if asking(talk) else "dim", ref))
-    if ticket in skipped:
-        found.append((f"skipped: {skipped[ticket]}", "yellow", ref))
-    return [*found, ("", "", "")]
-
-
 def backlog(snapshot: dict[str, Any], skipped: dict[str, str], started: Callable[[str, str], bool], width: int = 120, place: Callable[[str, str], int] = lambda repo, key: 0, keep: str = "", preparing: dict[str, Run] | None = None, asking: Callable[[Run], bool] = lambda run: heading(run) == "Needs you") -> list[Line]:
+    """One list, the queue first. A queued ticket keeps its number in the whole queue under a filter."""
     repos = snapshot.get("repos", {})
     if not repos:
         return [plain("Nothing saved yet. Press r, or wait for the next tick.")]
     limited = any("rate limit" in r["error"] for r in repos.values())
     lines = [plain(LIMITED, "yellow")] if limited else [plain(f"{repo}: couldn't update: {first_line(r['error'])}", "red") for repo, r in repos.items() if r["error"]]
-    found = {column: [(f"{repo}/{i['key']}", i) for repo, r in repos.items() for i in r["items"] if i["column"] == column and not started(repo, i["key"]) and keep.lower() in f"{repo}/{i['key']} {i['title']}".lower()] for column in COLUMNS}
-    found["queued"].sort(key=lambda pair: place(*pair[0].split("/", 1)))  # first to go at the top
-    if width < KANBAN_WIDTH:
-        for column, items in found.items():
-            lines.append(rule(f"{column.title()} {len(items)}", width))
-            for ticket, item in items:
-                talk = (preparing or {}).get(ticket)
-                why = f"  skipped: {skipped[ticket]}" if ticket in skipped else f"  {doing(talk)}" if talk else ""
-                lines.append(Line([Span(f"  {cell(ticket, 22)} {clean(item['title'])}{clean(why)}", "yellow" if why else "", (talk.repo, talk.key) if talk else ("#ticket", ticket))]))
-        return lines
-    size = (width - 1) // len(COLUMNS) - COLUMN_GAP
-    gap = Span(" " * COLUMN_GAP)
-    heads = [(f" {column.title()} {len(items)} ", COLUMN_COLOURS[column]) for column, items in found.items()]
-    lines.append(Line([part for title, colour in heads for part in (Span(title, f"on-{colour}"), Span(" " + "─" * max(size - columns(title) - 1, 0), "dim"), gap)]))
-    lines.append(plain())
-    cards = [[row for ticket, item in items for row in card(ticket, item, skipped, (preparing or {}).get(ticket), asking)] for items in found.values()]
-    for row in zip_longest(*cards, fillvalue=("", "", "")):
-        lines.append(Line([part for text, style, ref in row for part in (Span(cell(text, size), style, ref), gap)]))
+    found: dict[str, list[tuple[str, dict[str, Any]]]] = {column: [] for column in reversed(COLUMNS)}
+    for repo, r in repos.items():
+        items = [i for i in r["items"] if not started(repo, i["key"])]
+        for item in sorted(items, key=lambda i: place(repo, i["key"]) if i["column"] == "queued" else 0):
+            found[item["column"]].append((f"{repo}/{item['key']}", item))
+    found["queued"].sort(key=lambda pair: not pair[1].get("priority"))  # a priority ticket in any repo starts before the rest
+    numbered = {column: [(n if column == "queued" else 0, ticket, item) for n, (ticket, item) in enumerate(pairs, 1) if keep.lower() in f"{ticket} {item['title']}".lower()] for column, pairs in found.items()}
+    shown = [row for rows in numbered.values() for row in rows]
+    sizes = max((len(str(n)) for n, _, _ in shown if n), default=0), min(max((columns(ticket) for _, ticket, _ in shown), default=0), KEY_WIDTH)
+    for column, rows in numbered.items():
+        lines.append(rule(f"{'Next, in order' if column == 'queued' else column.title()} {len(rows)}", width))
+        for n, ticket, item in rows:
+            lines.append(ticket_row(n, ticket, item, skipped.get(ticket, ""), (preparing or {}).get(ticket), asking, sizes, width))
+        lines.append(plain())
     return lines
 
 
+def ticket_cell(ticket: str, width: int) -> str:
+    """A long repo name gives way before the ticket's number. A key as long as a title is cut at its end."""
+    repo, _, key = ticket.partition("/")
+    room = width - 1 - columns(key)
+    return cell(f"{cell(repo, room)}/{key}" if 1 < room < columns(repo) else ticket, width)
+
+
+def ticket_row(number: int, ticket: str, item: dict[str, Any], skip: str, talk: Run | None, asking: Callable[[Run], bool], sizes: tuple[int, int], width: int) -> Line:
+    """The title and its note give way, so the number, size and risk stay. A ticket being prepared opens its run, where the talk is answered."""
+    ref = (talk.repo, talk.key) if talk else ("#ticket", ticket)
+    title = clean(item["title"])
+    note = clean("".join([f"  {doing(talk)}" if talk else "", f"  skipped: {skip}" if skip else ""]))
+    lead = f" {number or '':>{sizes[0]}}  " if sizes[0] else "  "
+    rated = f"  {cell(item.get('size', ''), 1)}  {cell(item.get('risk', ''), 6)}"
+    room = max(width - 2 - len(lead) - sizes[1] - 2 - len(rated), 1)
+    title = cell(title, min(columns(title), room - min(columns(note), NOTE_WIDTH, room // 2)))
+    tone = "yellow" if skip or talk and asking(talk) else "dim"
+    return Line([Span(lead, "dim", ref), Span(ticket_cell(ticket, sizes[1]) + "  ", "dim", ref), Span(title, "", ref), Span(cell(note, room - columns(title)), tone, ref), Span(rated, "", ref)])
+
+
 def ticket_view(ticket: str, item: dict[str, Any], skipped: dict[str, str], width: int) -> list[Line]:
-    """A card on the Backlog, opened: enough to decide whether to prepare it now."""
+    """A row on the Backlog, opened: enough to decide whether to prepare it now."""
     lines = [*wrapped(f"{ticket}  {item['title']}", width, "bold"), *wrapped(f"Ticket: {item['url']}", width), Line([Span(f" {item['column']} ", f"on-{COLUMN_COLOURS[item['column']]}")])]
     lines += wrapped(f"Skipped: {skipped[ticket]}", width, "yellow") if ticket in skipped else []
     steps = {"new": "p asks its size first, then starts any talk it needs, with the agent beside you.", "designed": "Q queues it. p starts a talk about its place in the queue.", "queued": "It's queued, so delivery picks it up in turn. p asks again if you want to change it."}

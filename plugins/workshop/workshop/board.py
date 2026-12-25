@@ -109,9 +109,8 @@ def shortened(words: str) -> str:
 
 
 def picks(lines: list[Line]) -> list[tuple[str, str]]:
-    """What can be selected, down a column and then on to the next, so Backlog cards go in the order they're read."""
-    found = sorted((x, y, ref) for y, line in enumerate(lines) for x, ref in refs(line))
-    return list(dict.fromkeys(ref for _, _, ref in found))
+    """What can be selected, in the order it's read."""
+    return list(dict.fromkeys(ref for line in lines for _, ref in refs(line)))
 
 
 def you_typed(words: tuple[str, ...]) -> str:
@@ -436,7 +435,7 @@ class Board:
         events = self.events_of(run)
         stopped = self.stop_report(run)
         on_it = {(r.repo, r.key) for r in self.runs if r.pr == pr["url"]}  # a fix has ended by the time you read what it pushed
-        pushed = [e for e in self.events if e["type"] == "pushed" and "commit" in e and (e["repo"], e["key"]) in on_it]
+        pushed = [e for e in self.events if e["type"] == "pushed" and "issue" in e and (e["repo"], e["key"]) in on_it]
         return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run, events), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width), self.lost(pr))
 
     def events_of(self, run: Run) -> list[dict[str, Any]]:
@@ -526,22 +525,19 @@ class Board:
         choices = self.choices(lines)
         return self.picked if self.picked in choices else choices[0] if choices else None
 
-    def grid(self, across: int, down: int, lines: list[Line]) -> None:
-        """Backlog cards sit in columns: up and down within one, left and right to the same place in the next."""
-        cards: dict[tuple[str, str], tuple[int, int]] = {}
-        for y, line in enumerate(lines):
-            for x, ref in refs(line):
-                cards.setdefault(ref, (x, y))
-        if not cards:
-            return
-        here = cards.get(self.selected(lines) or ("", ""), min(cards.values()))
-        edges = sorted({x for x, _ in cards.values()})
-        stack = [ref for ref, _ in sorted(cards.items(), key=lambda found: found[1][1]) if cards[ref][0] == here[0]]
-        place = next((n for n, ref in enumerate(stack) if cards[ref] == here), 0)
-        column = edges[max(0, min(edges.index(here[0]) + across, len(edges) - 1))]
-        stack = [ref for ref, _ in sorted(cards.items(), key=lambda found: found[1][1]) if cards[ref][0] == column] or stack
-        self.picked = stack[max(0, min(place + down, len(stack) - 1))]
-        self.viewing, self.side, self.earlier = "", 0, False
+    def to_section(self, by: int, lines: list[Line]) -> None:
+        """To the first row of the section before or after on the Backlog, past any with no rows."""
+        sections: list[list[tuple[str, str]]] = [[]]
+        for line in lines:
+            if line.text.startswith("─ "):
+                sections.append([])
+            sections[-1] += picks([line])
+        sections = [rows for rows in sections if rows]
+        chosen = self.selected(lines)
+        to = next((n for n, rows in enumerate(sections) if chosen in rows), 0) + by
+        if 0 <= to < len(sections):
+            self.picked = sections[to][0]
+            self.viewing, self.side, self.earlier = "", 0, False
 
     def move(self, by: int, lines: list[Line]) -> None:
         choices = self.choices(lines)
@@ -564,6 +560,7 @@ class Board:
         self.record.acted()
         if card := self.asking:
             if key in ENTERS and self.clock() < self.takes_enter_at:
+                self.hold_enter()
                 return True
             if self.failed:  # the card holds the message, so a key has been read past it
                 self.message, self.failed = "", False
@@ -617,7 +614,7 @@ class Board:
             return True
         if key == QUEUE_KEY and (ticket := self.queueable(lines)):
             self.send("queue", ticket)
-            self.send("refresh")  # the card moves once the backlog is read again
+            self.send("refresh")  # the row moves once the backlog is read again
             return True
         if key == PREPARE and self.tab == BACKLOG:
             self.ask_to_prepare(self.open or self.selected(lines))
@@ -634,10 +631,8 @@ class Board:
         if key == FIND and self.tab != USAGE and not self.open:
             self.finding, self.picked = True, None
             return True
-        if key in (curses.KEY_UP, ord("k"), curses.KEY_DOWN, ord("j")) and self.tab == BACKLOG and not self.open:
-            self.grid(0, -1 if key in (curses.KEY_UP, ord("k")) else 1, lines)
-        elif key in (curses.KEY_LEFT, ord("h"), curses.KEY_RIGHT, ord("l")) and self.tab == BACKLOG and not self.open:
-            self.grid(-1 if key in (curses.KEY_LEFT, ord("h")) else 1, 0, lines)
+        if key in (curses.KEY_LEFT, ord("h"), curses.KEY_RIGHT, ord("l")) and self.tab == BACKLOG and not self.open:
+            self.to_section(-1 if key in (curses.KEY_LEFT, ord("h")) else 1, lines)
         elif key in (curses.KEY_UP, ord("k"), curses.KEY_DOWN, ord("j")) and self.full(width):
             self.scroll(-1 if key in (curses.KEY_UP, ord("k")) else 1, width)
         elif key in (curses.KEY_UP, ord("k")):
@@ -926,7 +921,7 @@ class Board:
             self.hold_enter()
 
     def hold_enter(self) -> None:
-        """For a card that opened by itself, so an `enter` meant for the last one can't answer it."""
+        """For a card that opened by itself or from `Drop it`, so an `enter` meant for the last one can't answer it. Each ignored `enter` starts it again, as a held key repeats."""
         self.takes_enter_at = self.clock() + ENTER_HELD_SECONDS
 
     def say_moved(self, key: str, wrote: tuple[str, ...]) -> None:
@@ -1235,6 +1230,8 @@ class Board:
         since = self.record.card
         self.begin_note(opened)
         self.record.card = since  # `took` runs from the first card, as `workshop events` says
+        if command == DROP_IT:
+            self.hold_enter()
 
     def log_answer(self, asking: Ask, typing: bool, command: str) -> Callable[[], None]:
         """Takes the figures at the key press. Calling what it returns logs them."""

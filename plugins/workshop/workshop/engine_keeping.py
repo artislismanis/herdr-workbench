@@ -127,8 +127,18 @@ class Keeping:
             self.save(review)
             self._release(review)
             for owner in [delivery] if delivery else [r for r in self.store.all() if r.repo == repo and r.reviewed_by == review.key]:
-                owner.reviewed_by = ""
+                owner.review_head = ""
+                if delivery or not owner.of_reply:  # the cell's own review stays over, so only a reply's push gets another
+                    owner.reviewed_by, owner.of_reply = "", False
                 self.save(owner)
+
+    def replace_review(self, review: Run) -> None:
+        """A new review takes the folder of this one, so this one gives up its offer and checkout. One that left changes keeps its checkout, and the new start stops on it."""
+        self.forget_offer(review)
+        if review.worktree and not self.tools.tracked_changes(Path(review.worktree)):
+            self._let_go(review, keep=False)
+            self._end_wait(review)
+            self._release(review)
 
     def _hold_approvals(self, repo: str, key: str, pr: str) -> None:
         """Notes who approves a PR that's about to be pushed, and each one stacked above it, as GitHub may dismiss those once its base moves. A later tick compares."""

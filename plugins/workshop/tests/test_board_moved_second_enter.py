@@ -1,9 +1,11 @@
 import isolation  # noqa: F401
 import curses
+import random
 import unittest
 from unittest import mock
 
 import test_board_moved_stop as moved
+from workshop.stopcards import DROP_IT
 from workshop.store import SIZING
 
 
@@ -25,7 +27,7 @@ class SecondEnter(unittest.TestCase):
         self.board.clock = lambda: now
 
     def assert_held(self):
-        """A second `enter` does nothing until the card has been up a second."""
+        """A second `enter` does nothing until a second after the last one."""
         card, choice, picked, message = self.board.asking, self.board.choice, self.board.picked, self.board.message
         sent, logged, pending = self.tools.workshop.call_count, self.answered(), list(self.board.pending)
         self.enter()
@@ -33,7 +35,7 @@ class SecondEnter(unittest.TestCase):
         self.enter()
         self.assertEqual((self.board.asking, self.board.choice, self.board.picked, self.board.message), (card, choice, picked, message))
         self.assertEqual((self.tools.workshop.call_count, self.answered(), self.board.pending), (sent, logged, pending))
-        self.tick(0.01)
+        self.tick(1)
 
     def assert_takes_enter(self):
         card = self.board.asking
@@ -44,6 +46,88 @@ class SecondEnter(unittest.TestCase):
         self.gate()
         self.saved(step=1)
         self.enter()
+
+    def drop_it(self, after=0):
+        """The drop card that `Drop it` opens on a gate card."""
+        self.tick(0)  # stops the clock
+        self.gate()
+        self.tick(after)
+        self.board.choice = [command for _, command, _ in self.board.asking.options].index(DROP_IT)
+        self.enter()
+        self.assertEqual(self.board.asking.command, "drop")
+
+    def test_a_double_enter_on_drop_it_leaves_the_drop_card_open(self):
+        self.drop_it()
+        self.assert_held()
+        self.assert_takes_enter()
+        self.assertEqual(self.drain(), [("drop", "r/1")])
+
+    def test_an_enter_held_down_answers_no_held_card(self):
+        for name, opened in (("the drop card", self.drop_it), ("a card that opened by itself", self.stale_gate)):
+            with self.subTest(name):
+                self.tick(0)
+                opened()
+                card = self.board.asking
+                for _ in range(100):  # three seconds of a repeating key
+                    self.tick(0.03)
+                    self.enter()
+                self.assertIs(self.board.asking, card)
+                self.assertEqual(self.board.pending, [])
+                self.tick(1)
+                self.assert_takes_enter()
+                self.assertEqual(len(self.board.pending), 1)
+                self.setUp()
+
+    def test_a_held_card_sends_nothing_until_a_gap_of_a_second(self):
+        dice = random.Random(1248)
+        for turn in range(60):
+            self.setUp()
+            self.tick(0)
+            dice.choice((self.drop_it, self.stale_gate))()
+            card, gap = self.board.asking, 0.0
+            while gap < 1:
+                self.assertIs(self.board.asking, card, turn)
+                self.assertEqual((self.board.pending, self.answered()), ([], []), turn)
+                gap = dice.choice((dice.uniform(0, 0.999), dice.uniform(0, 0.999), dice.uniform(1, 3), 1))
+                self.tick(gap)
+                self.enter()
+            self.assertIsNone(self.board.asking, turn)
+            self.assertEqual(len(self.drain()), 1, turn)
+
+    def test_a_clock_that_moves_back_holds_enter_for_one_second_more(self):
+        self.drop_it()
+        self.tick(-3600)
+        self.assert_held()
+        self.assert_takes_enter()
+
+    def test_a_held_drop_card_drops_nothing_once_the_run_moved(self):
+        self.drop_it()
+        self.enter()
+        self.saved(step=1)
+        self.tick(1)
+        self.enter()
+        self.assertIn("r/1 has moved on", self.board.message)
+        self.assertEqual(self.drain(), [])
+
+    def test_a_held_drop_card_takes_a_reason_and_esc_at_once(self):
+        self.drop_it()
+        self.type_in("too big")
+        self.assertEqual(self.board.typed, "too big")
+        self.tick(1)  # typing starts no new second
+        self.assert_takes_enter()
+        self.assertEqual(self.drain(), [("drop", "r/1", "too big")])
+        self.setUp()
+        self.drop_it()
+        self.board.press(27)
+        self.assertIsNone(self.board.asking)
+
+    def test_the_time_to_drop_runs_from_the_gate_card(self):
+        self.board.record.clock = lambda: self.board.clock()
+        self.drop_it(after=5)
+        self.enter()
+        self.tick(2)
+        self.enter()
+        self.assertEqual([found["took"] for found in self.answered()], [7.0])
 
     def test_a_second_enter_at_a_moved_gate_is_held_for_a_second(self):
         self.stale_gate()

@@ -207,7 +207,7 @@ class Etags(unittest.TestCase):
     def test_the_lists_leave_out_prs_and_read_on_to_200_tickets(self):
         self.answer(f"{OPEN}1", [issue(n, **({"pull_request": {"url": "x"}} if n % 2 else {})) for n in range(500, 400, -1)])
         self.answer(f"{OPEN}2", [issue(402), issue(400)])  # 402 moved a page on between the reads
-        self.assertEqual([i.key for i in self.source.backlog()], [str(n) for n in range(500, 398, -2)])
+        self.assertEqual([i.key for i in self.source.backlog()], [str(n) for n in range(400, 502, 2)])
         for page in (2, 3):
             self.answer(f"{OPEN}{page}", [issue(n) for n in range(600 - page * 100, 500 - page * 100, -1)])
         self.assertEqual(len(self.source.backlog()), 200)

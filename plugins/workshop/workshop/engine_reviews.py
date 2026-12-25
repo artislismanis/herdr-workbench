@@ -302,10 +302,13 @@ class Reviews:
         )
         return f"{read}\n\nThat check found the faults below. Say whether each still holds.\n\n{last['findings']}" if last.get("findings") else read
 
-    def close_offer(self, run: Run, text: str) -> Run:
-        """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""
+    def forget_offer(self, run: Run) -> None:
         for name in ("ask.md", MERGES, MERGE_HEADS):
             (self.store.files(run) / name).unlink(missing_ok=True)
+
+    def close_offer(self, run: Run, text: str) -> Run:
+        """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""
+        self.forget_offer(run)
         run.reason, run.blocked_at = "", 0.0
         self.store.event(run, "answered", **run.conclude("reviewed", "You settled what the independent review asked."))
         self.save(run)
@@ -416,11 +419,11 @@ class Reviews:
                 run.push_waits = waits
                 return
             self.tools.push(work, run.branch)
-            if (tip := self.tools.remote_tip(work, run.branch)) != (head := self.tools.head(work)):
+            self.store.event(run, "pushed", commit=(head := self.tools.head(work)))  # ahead of the read back, as a retry has nothing left to log
+            if (tip := self.tools.remote_tip(work, run.branch)) != head:
                 raise Park(f"GitHub has {tip[:7] or 'no such branch'}, not {head[:7]}", "changed")
         except (Park, *STOPS) as failed:
             raise Park(f"The fixes in {work} may not be on GitHub: {str(failed).rstrip('.')}. Settle that there, then run workshop retry {run.repo}/{run.key}.", "changed") from failed
-        self.store.event(run, "pushed")
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
         protected_edit.list_files(self, run)
@@ -440,7 +443,7 @@ class Reviews:
         if self.tools.unpushed(work, run.branch):
             self._hold_reply_approvals(run)
             self.tools.push(work, run.branch)
-            self.store.event(run, "pushed")
+            self.store.event(run, "pushed", commit=self.tools.head(work))
         run.left_unpushed = 0
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
