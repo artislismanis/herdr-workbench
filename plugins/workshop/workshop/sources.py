@@ -335,13 +335,13 @@ class GitHubSource:
             blocking = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{blocker}", cwd=self.repo)["id"]
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{key}/dependencies/blocked_by", "-F", f"issue_id={blocking}", cwd=self.repo)
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), mark: str = "", **_: Any) -> str:
         """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
         dropped = {name.lower() for name in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)}
         kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name.lower() not in dropped]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
-        body = f"Taken over from #{origin}.\n\n{what}"
+        body = f"{mark}Taken over from #{origin}.\n\n{what}"
         return run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in dict.fromkeys(kept) for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
 
     def close(self, key: str, why: str) -> None:
@@ -675,7 +675,7 @@ class JiraSource:
         """As GitHub's, in wiki markup."""
         self.rewrite(key, noted(self.body(key), origin, text, "h2. ", wiki))
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = (), mark: str = "") -> str:
         """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
         f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
         dropped = (self.label, f"{self.label}-claimed", label_for(self.label), *drop)
@@ -683,7 +683,7 @@ class JiraSource:
         if repo:
             kept = [name for name in kept if name != self.repo_name] + [repo]
         kept += [name for name in labels if name not in (*kept, *dropped)]
-        fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": kept}
+        fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"{mark}Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": kept}
         if f.get("priority"):
             fields["priority"] = {"id": f["priority"]["id"]}
         if parent is None and f.get("parent"):
@@ -894,9 +894,9 @@ class MarkdownSource:
             raise ToolError(f"there's no intent named {target} to hand work to")
         self.rewrite(target, taken_over(self.body(target), origin, what))
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], **_: Any) -> str:
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], mark: str = "", **_: Any) -> str:
         """A proposal in held/, which nothing builds until you move it up."""
-        return self.create(title, f"Taken over from {origin}.\n\n{what}", hold=True)
+        return self.create(title, f"{mark}Taken over from {origin}.\n\n{what}", hold=True)
 
     def close(self, key: str, why: str) -> None:
         (self.folder / "closed").mkdir(exist_ok=True)

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 FILE = "findings.json"
+OLD_FAULTS = "old-faults.json"  # each ticket filed or linked for a `pre-existing` finding: features/pre_existing.md
 SETTLED = ("fixed", "dropped", "disputed", "accepted")
 OUTCOMES = (*SETTLED, "open")
 FINDING_CAUSES = ("plan", "build", "test", "ticket", "narrow format")  # what caused a blocking finding, as its reviewer says: features/odd_cases.md
