@@ -11,6 +11,8 @@ import test_reviews_together
 import test_send_to
 from workshop import __main__ as cli
 from workshop.engine_base import MERGING, Park
+from workshop.features import asks
+from workshop.reason_codes import COMMITTED_SECRET
 from workshop.shell import ToolError
 from workshop.sources import Comment
 from workshop.tick import advance_all, resume_answers
@@ -235,6 +237,45 @@ class PromptUp(test_send_to.Sends):
                     code, _, err = self.run_main(command, "repo/DE-1", "Use v2", **TERMINAL)
                     self.assertEqual((code, self.now_at()[0], len(self.tools.prompts)), (0, "working", before + 1), err)
                     self.assertIn("Use v2", self.tools.prompts[-1][1])
+
+    def test_each_command_a_send_to_its_own_step_names_works_there(self):
+        first, still = "Answer the prompt in the pane of its agent first. Then use", "answer it in the pane, and the run carries on by itself. Or use"
+        stands = {
+            "prompt, plan": (lambda: self.at_prompt("tasks"), "tasks", still, {"override"}), "prompt, build": (lambda: self.at_prompt("build"), "build", "runs it again", {"retry"}),
+            "deadline, plan": (lambda: self.at_prompt("tasks", 10000), "tasks", first, {"retry", "override"}), "deadline, build": (lambda: self.at_prompt("build", 10000), "build", "runs it again", {"retry"}),
+            "plan ended": (self.planned, "tasks", first, {"answer", "retry", "override"}), "review asks": (lambda: self.asking("ai-review"), "ai-review", first, {"answer"}),
+        }
+        for name, (stand, step, says, names) in stands.items():
+            for command in names:
+                with self.subTest(name=name, command=command):
+                    stand()
+                    before = self.all_of_it()
+                    code, _, err = self.run_main("send-to", "repo/DE-1", step, "Use v2", **TERMINAL)
+                    self.assertEqual((code, self.all_of_it()), (1, before), err)
+                    self.assertIn(says, err)
+                    self.assertEqual(set(re.findall(r"`workshop ([a-z-]+) ", err)), names)
+                    if says == first:
+                        self.tools.statuses[self.agent] = "idle"
+                    code, _, err = self.run_main(command, "repo/DE-1", "Use v2", **TERMINAL)
+                    self.assertEqual((code, self.now_at()[0]), (0, "working"), err)
+
+    def test_a_send_past_a_secret_says_to_answer_the_prompt_before_a_retry(self):
+        for status, said in (("blocked", "Take it out, answer the prompt in the pane of its agent, then `workshop retry"), ("idle", "Take it out, then `workshop retry")):
+            with self.subTest(status=status):
+                self.setUp()
+                self.at("build", pipeline="ticket-solo", agent="a", pane="p", reason=f"build {COMMITTED_SECRET}.", reason_code="rule")
+                self.tools.statuses["a"] = status
+                code, _, err = self.run_main("send-to", "repo/DE-1", "qa", **TERMINAL)
+                self.assertEqual((code, said in err), (1, True), err)
+
+    def test_a_decision_with_no_card_to_read_says_to_answer_the_prompt_first(self):
+        run = self.asking("build")
+        for status, said in (("blocked", "Answer the prompt in the pane of its agent first. Then run `workshop answer"), ("idle", "Run `workshop answer")):
+            with self.subTest(status=status):
+                self.tools.statuses[self.agent] = status
+                with mock.patch.object(asks, "cards", side_effect=OSError("No report.")), self.assertRaises(ToolError) as refused:
+                    asks.decide_one(self.engine, {}, "1", asks.run_row(self.engine, run, [], [run], False), "v2")
+                self.assertIn(f"card can't be read. {said}", str(refused.exception))
 
     def test_a_refusal_at_another_stop_says_to_answer_the_prompt_first(self):
         self.asking("build")

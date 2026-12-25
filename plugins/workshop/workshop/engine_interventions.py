@@ -715,7 +715,10 @@ class Interventions:
         if not gated:
             self._check(run, "retry")
             if run.current and to == run.current["id"]:
-                raise KeyError(f"{name} is stopped at {to}. " + (f"`workshop retry {name}` runs it again" if stops.fits(self, run, "retry") else f"Use {stops.ways(self, run, but='send-to')}"))
+                if stops.fits(self, run, "retry") and not self.prompt_up(run, retry=True):
+                    raise KeyError(f"{name} is stopped at {to}. `workshop retry {name}` runs it again")
+                use, but = stops.lead(self, run)
+                raise KeyError(f"{name} is stopped at {to}. {use} {stops.ways(self, run, but=('send-to', *but))}")
         valid = list(dict.fromkeys(filter(None, [own, *back, *self.ahead(run)])))
         if to not in valid:
             raise KeyError(self._no_way(run, to, valid))
@@ -726,7 +729,7 @@ class Interventions:
         if to in back:
             return self.retry(run, note, accept_hooks=accept_hooks, to=to)
         if leaked(run):
-            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out, then `workshop retry {name}`")
+            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out{', answer the prompt in the pane of its agent' if self.prompt_up(run, retry=True) else ''}, then `workshop retry {name}`")
         self._check(run, "override")
         at = next(at for at, step in enumerate(run.pipeline["steps"]) if at > run.step and step["id"] == to)
         past = self._past(run, at)

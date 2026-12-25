@@ -97,7 +97,7 @@ def reply(engine: Any, run: Run, text: str, where: str) -> tuple[str, str, Calla
     return ("approve", "", engine.approve) if command == "approve" else ("answer", words, lambda run: engine.reject(run, words))
 
 
-def ways(engine: Any, run: Run, mark: str = "", but: str = "") -> str:
+def ways(engine: Any, run: Run, mark: str = "", but: tuple[str, ...] = ()) -> str:
     """The commands that fit, as you would type them, or `drop` where none does. `mark` opens a comment on the work item."""
     if kind(run) and not takes(engine, run):
         return f"`workshop drop {run.repo}/{run.key}`"
@@ -105,18 +105,24 @@ def ways(engine: Any, run: Run, mark: str = "", but: str = "") -> str:
     for name in takes(engine, run):
         said = mark and name in IN_COMMENTS and not at_gate(run)
         words = [mark, name, TAKES[name].replace('"', "")] if said else ["workshop", name, f"{run.repo}/{run.key}", TAKES[name]]
-        found += [f"`{' '.join(filter(None, words))}`"] * (name != but)
+        found += [f"`{' '.join(filter(None, words))}`"] * (name not in but)
     return " or ".join(filter(None, [", ".join(found[:-1]), *found[-1:]]))
+
+
+def lead(engine: Any, run: Run, verb: str = "use") -> tuple[str, tuple[str, ...]]:
+    """The words a refusal puts before the commands that fit, and those to leave out, as a prompt in the pane decides both."""
+    retry = bool(kind(run)) and engine.prompt_up(run, retry=True)
+    if kind(run) == PROMPT:
+        return f"If the prompt is still up, answer it in the pane, and the run carries on by itself. Or {verb}", ("retry",) if retry else ()
+    if retry or kind(run) and engine.prompt_up(run):
+        return f"Answer the prompt in the pane of its agent first. Then {verb}", ()
+    return verb.capitalize(), ()
 
 
 def check(engine: Any, run: Run, command: str, mark: str = "") -> None:
     """Refuses a command that doesn't fit the stop. For a person's command alone, as workshop answers and retries by itself too."""
     if not fits(engine, run, command):
-        at, use, but = kind(run), "Use", ""
-        if at == PROMPT:
-            use, but = "If the prompt is still up, answer it in the pane, and the run carries on by itself. Or use", "retry" if engine.prompt_up(run, retry=True) else ""
-        elif engine.prompt_up(run) or engine.prompt_up(run, retry=True):
-            use = "Answer the prompt in the pane of its agent first. Then use"
+        at, (use, but) = kind(run), lead(engine, run)
         raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. {use} {ways(engine, run, mark, but)}.")
     if command in ("answer", "retry"):
         reach(engine, run, retry=command == "retry")
