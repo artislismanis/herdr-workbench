@@ -23,9 +23,9 @@ Workshop marks the text of six commands run from the tab of the Principal. They 
 > This is from the Principal, an agent. No person said it. It settles no review finding and accepts no risk.
 
 - Prompts repeat that no person said it. Where the text clashes with a review finding, the agent follows the finding. The answer of a person also comes first.
-- Workshop also writes down an `override` with no note. That keeps the PR text from saying a person passed the step.
+- Workshop also writes down an `override` with no note. That keeps the PR text from saying a person passed the step. Where a passed line fails again, the proof report says the Principal passed it.
 - A `workshop note` of this kind has its own heading in prompts. Its `note_left` event has `by` as `principal`.
-- Text from `decide`, the board or a terminal is the word of the person. A click of the person on a gate counts as their word too.
+- Text from `decide`, the board or a terminal is the word of the person. A click of the person on a gate counts as their word too. Text the Principal passes on for them with one of the six commands does not.
 - A Claude session that workshop can't read counts as the Principal.
 
 ## `--stop` ends the step

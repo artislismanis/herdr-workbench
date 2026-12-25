@@ -158,7 +158,7 @@ NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. The same go
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
     text = method.replace("{weakening}", WEAKENING)
-    for said, true in PRINCIPAL_OPENERS if run.principal_sent else ():
+    for said, true in PRINCIPAL_WORDING if run.principal_sent else ():
         text = text.replace(said, true)
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
@@ -183,8 +183,7 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
     text += told
     if run.heed_note and "feedback.md" not in text:
-        sent = "The Principal, an agent, sent the work back. No person did. The notes on it are" if run.principal_sent else "A person sent the work back. Their note is"
-        text += f"\n\n{sent} in `{{run}}/feedback.md`, newest last: follow {'them' if run.principal_sent else 'it'}."
+        text += f"\n\n{PRINCIPAL_SENT_BACK if run.principal_sent else SENT_BACK}"
     if holds_principal_words(fills.get("{run}", "")):
         text += f"\n\n{PRINCIPAL_ENTRIES}"
     for mark, value in fills.items():
@@ -277,9 +276,13 @@ PRINCIPAL_ENTRIES = (
     "Where a person and the Principal both answered one question, the answer of the person holds, whichever came last. "
     "Where you write who said or accepted something in it, say the Principal did, never a person."
 )
-# The prompts that open by naming a person, and how they open where the Principal sent the work there.
-PRINCIPAL_OPENERS = (
-    ("A person rejected your task list.", "The Principal, an agent, rejected your task list. No person did."),
+SENT_BACK = "A person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+# A send-back can hold no note, so this never says whose the notes in the file are.
+PRINCIPAL_SENT_BACK = "The Principal, an agent, sent the work back. No person did. `{run}/feedback.md`, where it exists, holds the notes left on this run so far, newest last: follow them."
+# What a prompt says of a person who sent the work there, and what it says where the Principal did.
+PRINCIPAL_WORDING = (
+    ("A person rejected your task list. Write it again to deal with their notes", "The Principal, an agent, rejected your task list. No person did. Write it again to deal with the notes left on it"),
+    ("and their notes are in `{run}/feedback.md`", "and the notes left so far, where there are any, are in `{run}/feedback.md`"),
     ("A person has asked you to rethink the approach:", "The Principal, an agent, has asked you to rethink the approach. No person did:"),
 )
 

@@ -15,9 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_lead_box  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
+from test_engine_proof import REVIEW  # noqa: E402
 from test_note import BLOCKS, PASS, PLAIN, Noted  # noqa: E402
 from workshop import __main__ as cli, acting, engine_base  # noqa: E402
 from workshop.features import asks, plan_clash  # noqa: E402
+from workshop.sources import Comment  # noqa: E402
 
 SAID = "Use the old parser."
 FROM_PRINCIPAL = "This is from the Principal, an agent. No person said it. It settles no review finding and accepts no risk."  # spelled out, so a change to what agents read shows here
@@ -41,7 +43,14 @@ class Sent(Noted):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def comment(self, command, _, *words):
+        run = self.load()
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", f"{self.engine.command} {command} {' '.join(words)}")]
+        self.engine.unblock(run)
+
     def send(self, *argv, by="principal"):
+        if by == "comment":
+            return self.comment(*argv)
         lead = str(self.engine.store.root / "lead")
         self.sessions = {"principal": [("lead", lead)], "unread": [("", "")], "other": [("mine", "/somewhere")]}.get(by, [])
         env = {"WORKSHOP_VIA": "board"} if by == "board" else {}
@@ -94,8 +103,22 @@ class Sent(Noted):
         return "feedback.md" if command in ("rethink", "send-to") else "answers.md"
 
 
+def some_texts(count):
+    """Texts from a fixed seed, for a rule that always holds."""
+    pick = random.Random(1259)
+    return [pick.choice(["\n", " ", "\n\n"]).join(pick.choice(WORDS) for _ in range(pick.randint(1, 6))) for _ in range(count)]
+
+
 class Files(Sent):
     COMMANDS = ("note", "override", "answer", "retry", "rethink", "send-to")
+    BY_COMMENT = ("override", "answer", "retry", "send-to")  # those a comment on the work item can send
+
+    def reads_as_a_persons(self, command, text, by):
+        name = self.command(command, text, by)
+        found = self.text(name)
+        self.assertNotIn("Principal", found)
+        wanted = f"A person's note:\n\n{text}\n\n" if command == "note" else f"{text}\n\n" if name == "feedback.md" else f"A: {text}\n\n"
+        self.assertTrue(found.endswith(wanted), found)
 
     def test_each_command_of_the_principal_is_marked_in_its_file(self):
         for command in self.COMMANDS:
@@ -111,21 +134,23 @@ class Files(Sent):
             for command in self.COMMANDS:
                 with self.subTest(command, by=by):
                     self.setUp()
-                    name = self.command(command, SAID, by)
-                    found = self.text(name)
-                    self.assertNotIn("Principal", found)
-                    wanted = f"A person's note:\n\n{SAID}\n\n" if command == "note" else f"{SAID}\n\n" if name == "feedback.md" else f"A: {SAID}\n\n"
-                    self.assertTrue(found.endswith(wanted), found)
+                    self.reads_as_a_persons(command, SAID, by)
+
+    def test_no_text_of_a_person_ever_reads_as_the_principals(self):
+        ways = [(by, command) for by in ("terminal", "board") for command in self.COMMANDS] + [("comment", command) for command in self.BY_COMMENT]
+        for number, text in enumerate(some_texts(6 * len(ways))):
+            by, command = ways[number % len(ways)]
+            with self.subTest(command, by=by, text=text):
+                self.setUp()
+                self.reads_as_a_persons(command, text, by)
 
     def test_a_session_that_cant_be_read_counts_as_the_principal(self):
         self.command("note", SAID, "unread")
         self.assertIn(FROM_PRINCIPAL, self.text("answers.md"))
 
     def test_no_text_of_the_principal_ever_reads_as_a_persons(self):
-        """A rule that always holds, on texts from a fixed seed: each one the Principal sends sits right under the line that says so."""
-        pick = random.Random(1259)
-        texts = [pick.choice(["\n", " ", "\n\n"]).join(pick.choice(WORDS) for _ in range(pick.randint(1, 6))) for _ in range(72)]
-        for number, text in enumerate(texts):
+        """Each one the Principal sends sits right under the line that says so."""
+        for number, text in enumerate(some_texts(72)):
             command = self.COMMANDS[number % len(self.COMMANDS)]
             with self.subTest(command, text=text):
                 self.setUp()
@@ -252,13 +277,26 @@ class Prompts(Sent):
         self.assertNotIn("The Principal, an agent", self.prompt("build"))
         self.assertNotIn("Entries from the Principal", self.prompt("build"))
 
-    def test_a_prompt_that_opens_by_naming_a_person_names_the_principal(self):
+    def test_a_send_back_with_no_note_gives_the_principal_no_note_of_a_person(self):
+        self.command("send-to", SAID, "terminal")
+        self.build(self.load())
+        self.park()
+        self.send("send-to", "DE-1", "build")
+        self.assertEqual(self.text("feedback.md"), f"{SAID}\n\n")
+        found = self.prompt("build")
+        self.assertIn("The Principal, an agent, sent the work back. No person did.", found)
+        self.assertIn("where it exists, holds the notes left on this run so far", found)
+        self.assertNotIn("The notes on it are", found)
+
+    def test_a_prompt_that_names_the_person_who_sent_it_back_names_the_principal(self):
         run = self.to_build(PLAIN)
         methods = [path.read_text(encoding="utf-8") for path in (Path(cli.__file__).parent / "prompts").glob("*.md")]
-        for said, true in engine_base.PRINCIPAL_OPENERS:
-            [method] = [one for one in methods if one.startswith(said)]
-            for run.principal_sent, wanted in ((True, true), (False, said)):
-                self.assertTrue(engine_base.step_prompt(run, {"id": "build", "kind": "agent"}, method, {}).startswith(wanted))
+        for said, true in engine_base.PRINCIPAL_WORDING:
+            [method] = [one for one in methods if said in one]
+            for run.principal_sent, wanted, other in ((True, true, said), (False, said, true)):
+                found = engine_base.step_prompt(run, {"id": "build", "kind": "agent"}, method, {})
+                self.assertIn(wanted, found)
+                self.assertNotIn(other, found)
 
 
 class AsThePerson(Sent):
@@ -287,14 +325,39 @@ class AsThePerson(Sent):
 
 
 class Clash(Sent):
-    def test_an_answer_of_the_principal_to_a_clash_is_not_the_persons(self):
-        for principal, why in ((True, "by the Principal, an agent, in `answers.md`"), (False, "by the person, in `answers.md`")):
-            with self.subTest(principal=principal):
+    def test_an_answer_of_the_person_to_a_clash_holds_whichever_came_last(self):
+        for order, who in ((["principal"], "the Principal, an agent,"), (["terminal"], "the person,"), (["principal", "terminal"], "the person,"), (["terminal", "principal"], "the person,")):
+            with self.subTest(order=order):
                 self.setUp()
                 run = self.to_build(PLAIN)
-                run.plan_clash = {"asked": True, "principal": principal, "open": [{"id": "c1", "ticket": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
+                run.plan_clash = {"asked": True, "open": [{"id": "c1", "ticket": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
+                self.engine.save(run)
+                for by in order:
+                    self.ask()
+                    self.send("answer", "DE-1", "DE-1 goes first.", by=by)
+                run = self.load()
                 plan_clash.by_person(self.engine, run, {})
-                self.assertEqual(run.plan_clash["settled"]["DE-2"]["why"], why)
+                self.assertEqual(run.plan_clash["settled"]["DE-2"]["why"], f"by {who} in `answers.md`")
+
+
+class PassedLine(Sent):
+    writes_notes = True
+
+    def test_the_reports_say_who_passed_a_red_done_line(self):
+        for by, who in (("principal", "the Principal, an agent,"), ("terminal", "you")):
+            with self.subTest(by=by):
+                self.setUp()
+                run = self.to_build()
+                for _ in range(3):
+                    run = self.both(self.build(run), 1, 0)
+                self.assertEqual((run.stands, run.current["id"]), ("stop", "proof"))
+                self.send("override", "DE-1", by=by)
+                self.park("The review stopped.")
+                run = self.both(self.build(self.engine.retry(self.load(), to="build")), 1, 0)
+                self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+                self.assertIn(f"## Failed on lines {who} passed by hand, which sends nothing back\n\n- Done line 1", self.text("proof.md"))
+                self.assertIn(f" {who[0].upper()}{who[1:]} passed that line by hand", self.text("ai-review.md"))
+                self.assertEqual("you passed" in (self.text("proof.md") + self.text("ai-review.md")).lower(), by == "terminal")
 
 
 class Events(Sent):

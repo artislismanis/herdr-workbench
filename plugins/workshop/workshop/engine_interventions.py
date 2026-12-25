@@ -314,7 +314,7 @@ class Interventions:
         if step["kind"] == "proof":
             run.hidden_rewriting, run.hidden_owed = [], False  # a pass on past here leaves nothing to come back for
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
-            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": self._said(note)} for red in run.hidden_red]
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": self._said(note), "by": "principal" if self.principal else ""} for red in run.hidden_red]
             run.hidden_red = []
             try:
                 self._take_out_hidden(run)
@@ -871,10 +871,10 @@ class Interventions:
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = self._for_builder(run, run.reason)
+        if who == "A person" and run.plan_clash.get("asked"):  # one answer of the person holds, whichever came last
+            run.plan_clash["principal"] = self.principal and run.plan_clash.get("principal", True)
         if who == "A person" and self.principal:  # any other `who` is workshop's own words
             who, text = "The Principal, an agent,", self._said(text)
-            if run.plan_clash.get("asked"):
-                run.plan_clash["principal"] = True
         if left := self._leave_edit(run):
             text = f"{text}\n\n{left}"
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
