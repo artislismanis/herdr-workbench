@@ -1063,6 +1063,7 @@ class Interventions:
             "passed_lines": [{"line": line["line"], "note": line["note"]} for line in run.passed_lines],
             "left_out": list(run.left_out),
             "own_rework": run.own_rework,
+            "second_check_waits": self.check_waits(run),
             "design_note": run.noted,
             "pane": run.pane,
             "agent": run.agent,
@@ -1108,6 +1109,8 @@ class Interventions:
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         if facts["own_rework"]:
             lines.append(f"Rework started without your yes, as {facts['own_rework']}.")
+        if facts["second_check_waits"]:
+            lines.append(f"Second check: {facts['second_check_waits']}")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         why = {"listed": "it is on `never_holds`", "new": "that run only adds it to a class or dict", "stopped": "that run was stopped for you for an hour"}
         lines += [f"Held nothing: `{one['path']}`, shared with {one['run']}, as {why[one['why']]}." for one in facts["left_out"]]

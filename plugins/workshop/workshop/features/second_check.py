@@ -20,6 +20,7 @@ RISKS_LISTED = ("medium", "high")
 SENDER = "second-check"  # who a send-back is from, which is no step of the pipeline it goes back into
 BROKEN_SAID = "second-checks-broken.json"  # why the records last couldn't be read, so it's said once
 NOT_SAFE = "its second check says not safe"
+FIX_WAIT = "waits for the conflict fix to pass its checks and reviews."
 YOURS = "Press M on the board, or run workshop merge in your own terminal"
 
 
@@ -276,19 +277,35 @@ def _past_reviews(run: Run) -> bool:
     return run.status == "done" or run.step > last
 
 
+def _fixing_conflict(run: Run) -> bool:
+    """Whether the run has a conflict fix that isn't pushed yet, or an agent on a restack. A finished run can still carry `base_tip`."""
+    return run.status != "done" and (bool(run.base_tip) or run.current is not None and run.current["id"] == "restack")
+
+
+def waits_for(engine: Engine, cfg: Mapping[str, Any], run: Run) -> str:
+    """What `explain` says the second check of the run waits for, or nothing. It asks GitHub nothing."""
+    return FIX_WAIT if _delivers(run) and _fixing_conflict(run) and covers(engine, cfg, run) else ""
+
+
+def _read_before_push(engine: Engine, run: Run, head: str) -> bool:
+    """Whether GitHub's answer is from before the push of a conflict fix, as the tick reads PRs in a batch before it moves the runs on."""
+    work = Path(run.worktree)
+    return bool(run.clashes) and head != run.pushed == engine.tools.head(work) and engine.tools.made_here(work, head)
+
+
 def _due(engine: Engine, run: Run) -> str:
     """The commit a check would read now: the PR's head once it's pushed, else the branch with everything committed."""
     steps = run.pipeline["steps"]
     drafted = next((at for at, step in enumerate(steps) if step["kind"] == "draft_pr"), len(steps))
     if run.pr and (run.status == "done" or run.step > drafted):
         health = engine.tools.health(run.pr)
-        return health["head"] if health["state"] == "OPEN" else ""
+        return health["head"] if health["state"] == "OPEN" and not _read_before_push(engine, run, health["head"]) else ""
     work = Path(run.worktree)
     return "" if run.proof_laid or engine.tools.changes(work) else engine.tools.head(work)
 
 
 def _start(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
-    if run.hold_reason or run.status not in ("running", "done") or not _past_reviews(run) or not (head := _due(engine, run)) or head == run.check_tried == _named(engine, run):
+    if run.hold_reason or run.status not in ("running", "done") or not _past_reviews(run) or _fixing_conflict(run) or not (head := _due(engine, run)) or head == run.check_tried == _named(engine, run):
         return
     pending = engine.store.read(MERGING).get(run.pr)
     if pending and head != (pending.get("fixed") or pending["approved"]):  # the waiting merge brought the base in, and its check still holds
