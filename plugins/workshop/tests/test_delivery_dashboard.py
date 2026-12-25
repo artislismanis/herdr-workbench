@@ -12,7 +12,8 @@ DASHBOARD = ROOT / "telemetry" / "delivery-dashboard.json"
 SPEND = ROOT / "telemetry" / "claude-code-dashboard.json"
 DOC = ROOT / "docs" / "how-to" / "see-delivery-over-time.md"
 QUESTIONS = ["Are we faster?", "Where does the time go?", "Is the quality holding?", "What does it cost?", "What changed?"]
-FILTER = re.compile(r'\| (\w+)(=~|!=|!~|=)"([^"]*)"')
+FILTER = re.compile(r'(\w+)(=~|!=|!~|=)"([^"]*)"')
+STAGE = re.compile(r'\| (\w+(?:=~|!=|!~|=)"[^"]*"(?: or \w+(?:=~|!=|!~|=)"[^"]*")*)')
 DAY = 86400
 
 
@@ -31,12 +32,12 @@ def queries():
 
 def passes(expr, event):
     """Whether the query's label filters keep this made-up event. A label it lacks reads as empty, as in Loki."""
-    for name, op, wanted in FILTER.findall(expr):
+    def keeps(name, op, wanted):
         found = str(event.get(name, "")).lower() if isinstance(event.get(name), bool) else str(event.get(name, ""))
         hit = bool(re.fullmatch(".*" if wanted == "$host" else wanted, found)) if "~" in op else found == wanted
-        if hit == op.startswith("!"):
-            return False
-    return True
+        return hit != op.startswith("!")
+
+    return all(any(keeps(*one) for one in FILTER.findall(stage)) for stage in STAGE.findall(expr))
 
 
 def frame(expr, events, value=lambda found: len(found)):
@@ -143,6 +144,13 @@ class Time(unittest.TestCase):
             [{"time": 0, "kind": "Held", "Minutes": 10}, {"time": 0, "kind": "Stopped", "Minutes": 15}, {"time": DAY * 1000, "kind": "Stopped", "Minutes": 30}],
         )
 
+    def test_old_lines_and_new_ones_give_the_same_minutes(self):
+        old = lambda type, *rest, **more: event(type, *rest, **more) | {"type": type}  # noqa: E731
+        stop, wait, *_, past, _ = "parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked".split("|")  # in one text, as in the query, or the swap changes them
+        moves = [old(stop, 1, 0), old(past, 1, 60), old(wait, 2, 0), old("intervened", 2, 30, what="self-review|your-review".split("|")[0]), old("answered", 2, 120), event("stop", 3, 0), event("overridden", 3, 60)]
+        limits = [old("held", 4, 0), old("held", 4, 60), event("limit", 5, 0), event("limit", 5, 60)]
+        self.assertEqual(figures("Minutes held or stopped", moves + limits, moves + limits), [{"time": 0, "kind": "Held", "Minutes": 2}, {"time": 0, "kind": "Stopped", "Minutes": 4}])
+
     def test_a_hold_with_no_end_yet_runs_to_the_last_event(self):
         held = [event("limit", 4, 0), event("limit", 4, 60), event("limit", 4, 600)]
         self.assertEqual(figures("Minutes held or stopped", [event("claimed", 3, 900)], held), [{"time": 0, "kind": "Held", "Minutes": 6}])
@@ -172,6 +180,9 @@ class Quality(unittest.TestCase):
     def test_rounds_per_merged_work_item_leave_out_your_own_rejection(self):
         sent = [event("sent_to", 1, 10, verdict="CHANGES_NEEDED"), event("sent_to", 1, 20, verdict="FAILED"), event("sent_to", 1, 30, verdict="REJECTED"), event("sent_to", 9, 40, verdict="FAILED")]
         self.assertEqual(figures("Rounds per merged work item", work_items((1, 100), (2, 200)), sent), [{"time": 0, "Rounds": 1}])
+        before = re.search(r'type=~"(\w+)\|sent_to"', panels()["Rounds per merged work item"]["targets"][1]["expr"])[1]
+        old = [one | {"type": before} for one in sent]  # a line sent before the swap
+        self.assertEqual(figures("Rounds per merged work item", work_items((1, 100), (2, 200)), sent + old), [{"time": 0, "Rounds": 2}])
 
 
 class Cost(unittest.TestCase):
