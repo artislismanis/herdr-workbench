@@ -1540,7 +1540,7 @@ class Board:
                 continue
             if isinstance(action, tuple):
                 if self.panelled(width) and action[0] != "#file":
-                    self.peek(action)
+                    self.peek(action, width)
                     self.picked, self.viewing, self.side, self.earlier = action, "", 0, False  # the panel shows it, so there's nothing to open
                 else:
                     self.enter(action)
@@ -1548,11 +1548,11 @@ class Board:
             return self.click_action(action, width)
         return True
 
-    def peek(self, ref: tuple[str, str]) -> None:
+    def peek(self, ref: tuple[str, str], width: int) -> None:
         """A click that picks another row counts for the run whose question it brings up."""
         from .features import question_first  # here, as `workshop update` loads no feature file
 
-        one = question_first.asked(self.standing(), ref) if ref != self.picked else None
+        one = question_first.asked(self.standing(), ref) if ref != self.selected(self.lines(width)) else None
         if one and one.run and ANSWER in self.run_actions(one.run):
             self.record.peeked(one.run)
 

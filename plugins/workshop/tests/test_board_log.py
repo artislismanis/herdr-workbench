@@ -138,6 +138,14 @@ class Logged(unittest.TestCase):
                 self.click(("r", key))
                 self.assertEqual(self.peeked(), wanted)
 
+    def test_a_click_on_the_row_on_show_as_the_board_opens_never_counts(self):
+        self.stop("2")
+        self.drawn(170)
+        first = self.board.selected(self.board.lines(169))
+        self.assertIsNone(self.board.picked)
+        self.click(first)
+        self.assertEqual((self.board.picked, self.peeked()), (first, []))
+
     def test_a_click_on_a_pr_counts_for_the_run_that_asks(self):
         url = "https://github.com/o/r/pull/7"
         self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 1.0, "error": "", "items": [pr(url, mine=True, state="open"), pr(url[:-1] + "8", number=8)]}})

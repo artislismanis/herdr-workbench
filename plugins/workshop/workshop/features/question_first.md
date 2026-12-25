@@ -53,6 +53,7 @@ To go on is to accept what the guard found. That has to be your own call.
 - No row has the `(recommended)` mark. The card says what you accept if you go on.
 - The question is the reason of the stop. The card leaves out what any agent wrote.
 - `workshop needs-you` gives no recommended option. `workshop decide <number> yes` is refused.
+- One stop accepts nothing: `Someone else pushed to` the branch. A retry there stops the run again until you merge their commits into the worktree.
 
 ## A card the board can't read
 
@@ -60,6 +61,8 @@ You get the reason of the stop, then what went wrong. The board still draws. `a`
 
 ## Clicks that count
 
-On a wide window, a click can pick another row. Where its run has a question, the board logs a `board_ask` event with `peeked`. A click on the row already picked logs nothing. A move by key logs nothing either.
+On a wide window, a click can pick another row. Where its run has a question, the board logs a `board_ask` event with `peeked`.
+
+A click on the row shown on the right logs nothing. As the board opens, that is the top row. A move by key logs nothing either.
 
 `workshop events` lists the fields.
