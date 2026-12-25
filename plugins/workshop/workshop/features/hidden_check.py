@@ -34,8 +34,8 @@ def judge(engine: Any, run: Run, step: dict[str, Any], failed: dict[int, str]) -
             wrong[number] = (answer, reason)
             continue
         if answer == "code":
-            tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := engine.store.files(run) / name).exists() else "" for name in ("tasks.md", "work-item.md"))
-            if not hidden.quotes(folder, reason, run.hidden_entries, hidden.public_text(tasks, brief)):
+            tasks, work_item = (path.read_text(encoding="utf-8", errors="replace") if (path := engine.store.files(run) / name).exists() else "" for name in ("tasks.md", "work-item.md"))
+            if not hidden.quotes(folder, reason, run.hidden_entries, hidden.public_text(tasks, work_item)):
                 problem = f"{problem} The fault is in the code: {reason}"
         problems.append(problem)
     return problems, wrong

@@ -25,7 +25,7 @@ from workshop.tools import Tools, hide_hooks  # noqa: E402
 from workshop.without_me import adds_label, by_person, start_check  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
-from test_lead_tickets import opened  # noqa: E402
+from test_lead_work_items import opened  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
