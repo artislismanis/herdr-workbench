@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import uuid
 import urllib.error
 import urllib.parse
@@ -291,7 +292,8 @@ class GitHubSource:
 
     def backlog(self, *, stored: bool = True) -> list[Item]:
         items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(ISSUES, stored=stored)]
-        return [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
+        found = [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
+        return sorted(found, key=lambda i: (not i.queued, int(i.key) if i.queued else 0))  # queued ones as `ready` has them
 
     def body(self, key: str) -> str:
         return run_json("gh", "issue", "view", key, "--json", "body", cwd=self.repo)["body"]
@@ -529,9 +531,12 @@ class JiraSource:
     def backlog(self) -> list[Item]:
         # The repo's label is the scope, so new tickets show before anyone is assigned.
         jql = f'labels = "{self.repo_name}" AND labels != "{self.label}-claimed" AND statusCategory != Done ORDER BY updated DESC'
-        query = urllib.parse.urlencode({"jql": jql, "fields": "summary,labels", "maxResults": 100})
+        query = urllib.parse.urlencode({"jql": jql, "fields": "summary,labels,priority", "maxResults": 100})
         issues = self._call("GET", f"search/jql?{query}")["issues"]
-        return [Item(i["key"], i["fields"]["summary"], i["fields"]["labels"], self.label in i["fields"]["labels"], f"{self.base}/browse/{i['key']}") for i in issues]
+        items = [Item(i["key"], i["fields"]["summary"], i["fields"]["labels"], self.label in i["fields"]["labels"], f"{self.base}/browse/{i['key']}") for i in issues]
+        ranks = {i["key"]: int((i["fields"].get("priority") or {}).get("id", sys.maxsize)) for i in issues}
+        # Queued ones as `ready` has them. Jira gives its own priorities ids from 1, the highest.
+        return sorted((i for i in reversed(items) if i.queued), key=lambda i: ranks[i.key]) + [i for i in items if not i.queued]
 
     def body(self, key: str) -> str:
         return self._call("GET", f"issue/{key}?fields=description")["fields"].get("description") or ""

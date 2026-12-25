@@ -72,6 +72,15 @@ class Poll(unittest.TestCase):
         saved = json.loads((self.store.root / SNAPSHOT).read_text(encoding="utf-8"))
         self.assertEqual(saved["repos"]["a"], {"polled_at": 100.0, "error": "", "items": [{"key": "1", "title": "A ticket", "url": "", "column": "planned"}]})
 
+    def test_saves_the_one_size_and_risk_each_ticket_is_labelled(self):
+        self.lists["a"] = [item("size-m", "Risk-Low"), item("size-s", "size-l", "risk-high"), item("huge", "scary")]
+        self.cfg["backlog"] = {"large": "huge", "high_risk": "scary"}
+        found = [(i.get("size"), i.get("risk")) for i in self.poll()["repos"]["a"]["items"]]
+        self.assertEqual(found, [("M", "low"), ("S", None), ("L", "high")])
+        self.cfg["backlog"] = {}
+        found = [(i.get("size"), i.get("risk")) for i in self.poll()["repos"]["a"]["items"]]
+        self.assertEqual(found, [("M", "low"), (None, "high"), (None, None)])
+
     def test_a_failed_repo_keeps_its_last_list_and_says_why(self):
         self.poll()
         self.lists["a"] = ToolError("gh issue failed")
@@ -126,6 +135,16 @@ class Jira(unittest.TestCase):
         self.assertIn("labels+%3D+%22etl%22", call.call_args.args[1])
         self.assertNotIn("assignee", call.call_args.args[1])
         self.assertEqual((found[0].key, found[0].queued, found[0].url), ("DE-1", True, "https://x.test/browse/DE-1"))
+
+    def test_queued_tickets_go_by_priority_then_oldest_update_and_the_rest_stay_newest_first(self):
+        source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
+        newest_first = [("DE-1", "3", ["ai"]), ("DE-2", "", []), ("DE-3", "10001", ["ai"]), ("DE-4", "", ["ai"]), ("DE-5", "3", ["ai"]), ("DE-6", "1", []), ("DE-7", "2", ["ai"])]
+        issues = [{"key": key, "fields": {"summary": key, "labels": labels, "priority": {"id": rank} if rank else None}} for key, rank, labels in newest_first]
+        with mock.patch.object(source, "_call", return_value={"issues": issues}) as call:
+            found = source.backlog()
+        self.assertEqual([i.key for i in found], ["DE-7", "DE-5", "DE-1", "DE-3", "DE-4", "DE-2", "DE-6"])
+        self.assertIn("priority", call.call_args.args[1])
+        call.assert_called_once()
 
 
 class Tick(unittest.TestCase):
