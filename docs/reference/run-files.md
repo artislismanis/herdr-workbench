@@ -88,6 +88,8 @@ The events `parked` and `waiting` become `held`. A new field on each moved line,
 | `wait` | `waiting`, where it stopped for you as planned |
 | `limit` | `held`, where a usage limit began or ended |
 
+The field `brief_changed` of a run becomes `work_item_changed`. In an event, `ticket` becomes `work_item` and `tickets` becomes `work_items`. The name of the pipeline `ticket` stays the same.
+
 A `rejected` event keeps its name. The script lists the other state files that hold an old name, and leaves them alone.
 
 ## Send-backs in a move

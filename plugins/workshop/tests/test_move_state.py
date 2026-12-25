@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import contextlib
+import dataclasses
 import errno
 import fcntl
 import importlib.util
@@ -16,6 +17,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from workshop import events, store
+
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 
 
@@ -27,6 +30,7 @@ def script(name):
 
 
 move_state = script("move_state")
+IN_EVENTS = {kind: [*one.required, *one.optional, *one.retired] for kind, one in events.table().items()}
 CAP = "implement still says FAILED after 2 rounds."
 
 
@@ -239,6 +243,28 @@ class Moves(State):
         self.apply()
         self.assertEqual(self.read("events.jsonl"), [old | new for old, new in pairs])
 
+    def test_a_field_for_the_unit_of_work_moves_in_its_place_with_its_value(self):
+        for changed in (True, False):
+            self.fresh()
+            found = self.one_run(brief_changed=changed, sent_back="implement", extra={"brief_changed": 1})
+            self.assertEqual(list(found.items())[-3:], [("work_item_changed", changed), ("sent_back", "build"), ("extra", {"brief_changed": 1})])
+        self.fresh()
+        pairs = [(event("created", ticket="K-2", title="ticket"), event("created", work_item="K-2", title="ticket")), (event("left_alone", ticket="", why="ticket"), event("left_alone", work_item="", why="ticket")),
+                 (event("follow_up_filed", ticket="K-3"), event("follow_up_filed", work_item="K-3")), (event("board_ask", tickets=2, waited=1.5), event("board_ask", work_items=2, waited=1.5)),
+                 (event("finished", pipeline="ticket"), event("finished", pipeline="ticket"))]
+        self.write("events.jsonl", [old for old, _ in pairs])
+        self.apply()
+        self.assertEqual([list(line.items()) for line in self.read("events.jsonl")], [list(new.items()) for _, new in pairs])
+
+    def test_no_field_with_ticket_or_brief_in_its_name_is_left(self):
+        old = lambda names: [name for name in names if "ticket" in name or "brief" in name]
+        in_run = {"brief_changed", *old(field.name for field in dataclasses.fields(store.Run))}
+        lines = [event(kind, **dict.fromkeys(old(names), "x")) for kind, names in IN_EVENTS.items() if old([kind, *names])]
+        self.write("events.jsonl", [event("created", ticket="K-2"), event("board_ask", tickets=1), *lines])
+        found = self.one_run(pipeline={"name": "ticket", "ticket_stage": "Plan", "steps": []}, **dict.fromkeys(in_run, True))
+        self.assertEqual(old([*found, *found["pipeline"]]), [])
+        self.assertEqual([left for line in self.read("events.jsonl") if (left := old([*line, line["type"]]))], [])
+
     def test_the_line_of_a_stop_with_no_code_moves_as_unknown_with_its_text(self):
         cases = [
             (event("parked", reason="Broke."), "unknown"),
@@ -309,6 +335,14 @@ class Writes(State):
         self.assertEqual(self.put_back(), before)
         self.assertEqual(json.loads((self.backup() / "list.json").read_text())["events_size"], (self.root / "events.jsonl").stat().st_size)
         self.assertEqual(self.backup().stat().st_mode & 0o777, 0o700)
+
+    def test_the_list_has_the_size_of_events_that_dont_change(self):
+        for lines in ([event("ready")], None):
+            self.fresh()
+            if lines:
+                self.write("events.jsonl", lines)
+            backup = self.backup_after_apply()
+            self.assertEqual(json.loads((backup / "list.json").read_text())["events_size"], (self.root / "events.jsonl").stat().st_size if lines else 0)
 
     def backup_after_apply(self):
         self.apply()
@@ -441,6 +475,8 @@ class Refusals(State):
             ("runs/shop--K-2.json", run("K-2", "odd"), "it has the status 'odd'"),
             ("runs/shop--K-2.json", run("K-2", "running", state="x"), "two keys become one: status"),
             ("runs/shop--K-2.json", run("K-2", "running", loops={"grill-plan": 1, "interview-work-item": 2}), "two keys become one: grill-plan"),
+            ("runs/shop--K-2.json", run("K-2", "running", brief_changed=True, work_item_changed=False), "two keys become one: brief_changed"),
+            ("events.jsonl", json.dumps(event("created", ticket="K-2", work_item="K-3")), "line 1: two keys become one: ticket"),
             ("events.jsonl", '{"type": "ready"}\n{"type":\n', "events.jsonl: can't be read: line 2: "),
             ("events.jsonl", "[]\n", "events.jsonl: can't be read: line 1: it isn't an event"),
             ("events.jsonl", json.dumps(event("held", held_as="x")), "line 1: it has a `held_as` already"),
@@ -571,13 +607,13 @@ class Named(State):
 
     def test_each_other_state_file_with_an_old_name_is_printed_and_stays(self):
         self.small()
-        others = {"audit.jsonl": [{"step": "implement"}], "asks.json": {"loop": "implement#"}, "queue.json": {"file": self.at("brief.md")}, "runs/shop--K-1/x.json": {"by": "self-review"},
+        others = {"audit.jsonl": [{"step": "implement"}], "filed.json": {"ticket": "K-2"}, "asks.json": {"loop": "implement#"}, "queue.json": {"file": self.at("brief.md")}, "runs/shop--K-1/x.json": {"by": "self-review"},
                   "sizes.json": {"x": "implementer", "note": "implement it"}}
         for name, content in others.items():
             self.write(name, content)
         before = self.tree()
         said = [line for line in self.apply().splitlines() if line.startswith("Left as it is")]
-        self.assertEqual(said, [f"Left as it is: {name}: it holds an old name" for name in ("asks.json", "audit.jsonl", "queue.json", "runs/shop--K-1/x.json")])
+        self.assertEqual(said, [f"Left as it is: {name}: it holds an old name" for name in ("asks.json", "audit.jsonl", "filed.json", "queue.json", "runs/shop--K-1/x.json")])
         self.assertEqual({name: data for name, data in self.tree().items() if name in others}, {name: before[name] for name in others})
 
     def test_a_control_in_text_of_other_people_never_reaches_the_terminal(self):
@@ -612,7 +648,7 @@ class Loads(State):
             path.write_text(text, encoding="utf-8")
             if path.stem in tables["files"]:
                 path.rename(path.with_stem(tables["files"][path.stem][0]))
-        more = {"loops": {"implement#": 1}, "sent_back": "implement", "prompted_with": ["", "self-review", self.at("implement.md")], "held": "", "hold_reason": "", "landed": "", "outcome": ""}
+        more = {"loops": {"implement#": 1}, "brief_changed": True, "sent_back": "implement", "prompted_with": ["", "self-review", self.at("implement.md")], "held": "", "hold_reason": "", "landed": "", "outcome": ""}
         states = {"K-1": run("K-1", "running"), "K-2": run("K-2", "parked", reason=CAP), "K-3": run("K-3", "waiting", reason="Which?", reason_code="question"),
                   "K-4": run("K-4", "running", your_turn=True), "K-5": run("K-5", "done", landed="merged", outcome="merged")}
         for key, one in states.items():
@@ -628,13 +664,13 @@ from workshop.store import Run, Store, run_from
 known = {field.name for field in fields(Run)} | {"format"}
 for path in sorted(Path(sys.argv[2], "runs").glob("*.json")):
     saved, run = json.loads(path.read_text()), run_from(path.read_text(), path)
-    print(json.dumps([sorted(set(saved) - known), run.state == saved["state"], saved["state"], saved["reason_code"], run.your_turn, run.current["id"]]))
+    print(json.dumps([sorted(set(saved) - known), run.state == saved["state"], saved["state"], saved["reason_code"], run.your_turn, run.current["id"], run.work_item_changed]))
 """
         said = subprocess.run([sys.executable, "-B", "-c", load, str(package.parent), str(self.root)], capture_output=True, text=True)
         self.assertEqual(said.returncode, 0, said.stderr)
         self.assertEqual([json.loads(line) for line in said.stdout.splitlines()], [
-            [[], True, "working", "", False, "build"], [[], True, "held", "unknown", False, "build"], [[], True, "held", "question", False, "build"],
-            [[], True, "held", "unknown", True, "build"], [[], True, "finished", "", False, "build"]])
+            [[], True, "working", "", False, "build", True], [[], True, "held", "unknown", False, "build", True], [[], True, "held", "question", False, "build", True],
+            [[], True, "held", "unknown", True, "build", True], [[], True, "finished", "", False, "build", True]])
         self.assertEqual(self.put_back(), before)
 
 

@@ -21,7 +21,7 @@ from collections import Counter
 from pathlib import Path, PurePath
 
 TABLES = Path(__file__).resolve().parent / "rename"
-SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "roles", "config")
+SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "roles", "config")
 PROC = Path("/proc")
 TIMERS = ("workshop-tick.timer", "workshop-sample.timer")
 OLD_FORMAT, NEW_FORMAT = 1, 2
@@ -86,7 +86,8 @@ def rekeyed(found, name):
     """The same dict with each key renamed, in its old place."""
     new = {name(key): value for key, value in found.items()}
     if len(new) != len(found):
-        raise Fault(f"two keys become one: {', '.join(key for key in found if name(key) != key)}")
+        taken = Counter(map(name, found))
+        raise Fault(f"two keys become one: {', '.join(key for key in found if name(key) != key and taken[name(key)] > 1)}")
     return new
 
 
@@ -138,7 +139,7 @@ class Names:
             raise Fault("it isn't a run")
         if type(known := old.get("format", OLD_FORMAT)) is not int or known != OLD_FORMAT:
             raise Fault(f"it has run format {known!r}, which this script doesn't know")
-        (field, new_field), = self.tables["state"].items()
+        (field,), fields = self.tables["state"], self.tables["state"] | self.tables["run_fields"]
         new = {"format": NEW_FORMAT}
         for key, value in old.items():
             if key == "pipeline":
@@ -156,7 +157,7 @@ class Names:
             new[field] = turn.get(was) or self.tables["states"][was]
             if (was in turn or was in self.tables["marks"]) and not new.get("reason_code"):
                 new["reason_code"] = self.tables["added"]["no_code"]
-        return rekeyed(new, lambda key: new_field if key == field else key)
+        return rekeyed(new, lambda key: fields.get(key, key))
 
     def event(self, old):
         kind, new = old.get("type"), {}
@@ -183,7 +184,7 @@ class Names:
             if (mark := self.tables["added"]["mark"]) in old:
                 raise Fault(f"it has a `{mark}` already")
             new[mark] = self.tables["marks"][kind]
-        return new
+        return rekeyed(new, lambda key: self.tables["event_fields"].get(key, key))
 
     def events(self, data):
         lines = data.split(b"\n")
@@ -355,7 +356,8 @@ def back_up(root, backup, entries):
             raise Fault(f"{entry['old']}: changed while the script ran")
         put(backup / entry["old"], data, source)
     os.sync()
-    size = next((entry["new_size"] for entry in entries if entry["old"] == EVENTS), 0)
+    log = root / EVENTS
+    size = next((entry["new_size"] for entry in entries if entry["old"] == EVENTS), log.stat().st_size if log.exists() else 0)
     put(backup / LIST, json.dumps({"events_size": size, "files": entries}, indent=2).encode())
     os.sync()
 
@@ -405,7 +407,7 @@ def print_config(tables):
 def print_others(root, names):
     """Each other state file that holds an old name, which stays as it is."""
     tables = names.tables
-    words = {old for section in ("state", "states", "events", "steps", "files") for old in tables[section]}
+    words = {old for section in ("state", "states", "events", "steps", "files", "run_fields", "event_fields") for old in tables[section]}
     old = re.compile(rf'"(?:{either(words)})["#:|]')
     found = [path for path in root.rglob("*.json*") if path.relative_to(root).parts[0] != "runs" and not path.relative_to(root).parts[0].startswith(BACKUP)]
     for path in sorted([*found, *(root / "runs").glob("*/*.json*")]):
