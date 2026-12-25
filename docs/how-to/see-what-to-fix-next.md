@@ -53,6 +53,7 @@ The spend comes from the events of workshop. The other two dashboards add up wha
 - A round with no price counts as $0. With many of them, the real spend is higher.
 - A try still going is in no spend figure.
 - Stopping the checks after a merge adds no lost spend.
+- Once you start the build, dropping its preparing run adds no lost spend.
 - Reviews, analysis runs and runs on an unmerged PR are not lost spend.
 
 ## Compare the arms of one trial

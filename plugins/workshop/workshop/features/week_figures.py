@@ -73,7 +73,9 @@ class Try:
     """One go at a ticket: week_figures.md."""
 
     spent: list[dict[str, Any]] = field(default_factory=list)
-    end: dict[str, Any] | None = None  # its merge, or else its drop
+    end: dict[str, Any] | None = None  # its merge, or else its drop or report
+    built: bool = False  # claimed under the ticket key, so a `prep-` drop says nothing of it
+    analysis: bool = False  # it delivers no PR, so no drop loses it
 
 
 def _tries(log: list[dict[str, Any]], before: float) -> list[Try]:
@@ -81,12 +83,16 @@ def _tries(log: list[dict[str, Any]], before: float) -> list[Try]:
     found: dict[str, list[Try]] = {}
     for e in log:
         tries = found.setdefault(_ticket_of(e), [Try()])
-        last = tries[-1]
-        if e["type"] == "claimed" and last.end:
-            tries.append(Try())
+        last, preparing = tries[-1], e["key"].startswith("prep-")
+        if e["type"] == "claimed":
+            if last.end:
+                tries.append(last := Try())
+            last.built = last.built or not preparing
+        elif e["type"] == "profiled":
+            last.analysis = e["cell"].startswith("analysis-")
         elif e["type"] == "spent" and spent_at(e) < before and not PR_RUN.fullmatch(e["key"]):  # `_merges` gives those to a merge by PR number
             last.spent.append(e)
-        elif e["type"] == "merged" or ended_as(e) == "dropped" and not last.end:
+        elif e["type"] == "merged" or not last.end and (ended_as(e) == "analysed" or ended_as(e) == "dropped" and not (preparing and last.built)):
             last.end = e
     return [one for tries in found.values() for one in tries]
 
@@ -103,7 +109,7 @@ def _week(log: list[dict[str, Any]], end: float, claimed: dict[tuple[str, str], 
     on_pr = {id(m.event): [e for e in m.spent if PR_RUN.fullmatch(e["key"])] for m in merges}
     ended = [one for one in _tries(log, end) if one.end and end - WEEK <= spent_at(one.end) < end]
     paid = [e for one in ended if one.end["type"] == "merged" for e in one.spent + on_pr[id(one.end)]]
-    lost = [e for one in ended if one.end["type"] != "merged" and not NO_MERGE.fullmatch(one.end["key"]) for e in one.spent]
+    lost = [e for one in ended if ended_as(one.end) == "dropped" and not one.analysis and not NO_MERGE.fullmatch(one.end["key"]) for e in one.spent]
     return Week(
         merged=len(first),
         hours=median(hours) if hours else None,

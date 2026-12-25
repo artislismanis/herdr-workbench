@@ -159,6 +159,22 @@ class Figures(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(rows(log + more)["cost", 2]["now"], wanted)
 
+    def test_an_analysis_is_in_neither_spend_figure(self):
+        at, log = MONDAY - DAY, weeks(3, 0)
+
+        def go(begun, cell, usd):
+            return [ev(begun, "claimed", "50"), ev(begun + 1, "profiled", "50", cell=cell), spent(begun + 2, "50", usd)]
+
+        def analysis(end, **fields):
+            return [spent(at, "prep-50", 2.0), *go(at + 10, "analysis-M", 3.0), ev(at + 20, end, "50", **fields)]
+
+        report = analysis("finished", pr="", pipeline="analysis")
+        build = [*go(at + 30, "S-low", 1.0), ev(at + 40, "dropped", "50", reason="")]
+        for name, more, share in (("dropped", analysis("dropped", reason=""), 0), ("reported", report, 0), ("dropped, then built and dropped", [*analysis("dropped", reason=""), *build], 25.0), ("reported, then built and dropped", [*report, *build], 25.0)):
+            with self.subTest(name):
+                found = rows(log + more)
+                self.assertEqual((found["cost", 1]["now"], found["cost", 2]["now"]), (1.0, share))
+
     def test_a_ticket_brings_what_it_spent_before_the_week_it_ended_in(self):
         start = MONDAY - 7 * DAY
         ahead = [ev(start - DAY, "claimed", "50"), spent(start - DAY + 1, "prep-50", 2.0), spent(start - DAY + 2, "50", 5.0), ev(start - DAY + 3, "finished", "50", pr="https://github.com/o/r/pull/12"), spent(start - DAY + 4, "ci-12", 3.0)]
