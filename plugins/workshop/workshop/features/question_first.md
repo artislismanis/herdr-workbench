@@ -16,6 +16,14 @@ A stop can have more than one question. They come in order, each with its option
 
 A row under `Parked` or `Merging by itself` asks nothing. Its detail has no question.
 
+## Two runs on one PR
+
+More than one run on a PR can wait for you. The keys pick one of them. A fix, reply or review comes before the ticket. You see the question of that run. Its row under `Needs you` has the same number.
+
+That run can have no question, as when it is at work. You then see the question of another run that waits. It has no keys under it.
+
+A drafted reply has a question and no keys.
+
 ## Its keys
 
 Each key works by a click too. `v` shows where there is a report. `ctrl+d` shows where the run has a workspace.

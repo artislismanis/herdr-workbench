@@ -124,6 +124,57 @@ class Side(World):
         self.assertIn("#7  Change 7", "\n".join(self.shown(board)))
         self.assertEqual(self.question(board, ("#pr", url(7))).splitlines()[0], board.detail(("r", "1"), 90)[0].text)
 
+    def test_the_list_the_right_side_and_a_agree_with_many_runs_on_one_pr(self):
+        """Any mix of a delivery, a fix, a reply and a review, each at any place."""
+        rng = random.Random(1158)
+        stops = (dict(status="parked", step=1), dict(status="waiting"), dict(status="running"), dict(status="running", your_turn=True), dict(status="done"))
+        kinds = {"1": {"opened": True}, "ci-7": {"fixing": True}, "reply-7": {"replying": True}, "review-7": {"reviewing": True}}
+        opened = 0
+        for n in range(60):
+            chosen = rng.sample(sorted(kinds), rng.randint(2, 4))
+            for run in self.store.all():
+                self.store.path("r", run.key).unlink()
+            for key in chosen:
+                self.add(key, pr=url(7), reason=f"{key} broke.", **rng.choice(stops), **kinds[key])
+            self.pr(7, mine=True, state="open")
+            board = self.board()
+            for row in [row for row in board.standing().rows if row.asked]:
+                with self.subTest(n, runs=[(run.key, run.status, run.your_turn) for run in board.runs], ref=row.ref):
+                    self.assertTrue(self.question(board, row.ref).startswith(f"{row.asked.number}  "))
+                    text = self.question(board)
+                    board.press(ord("a"), WIDE)
+                    if board.asking:
+                        opened += 1
+                        self.assertIn(board.asking.question, text)
+                        self.assertIn(" a answer", text)
+                        board.press(27, WIDE)
+                    else:
+                        self.assertNotIn(" a answer", text)
+        self.assertGreater(opened, 20)
+
+    def test_a_drafted_reply_comes_before_the_stop_of_its_ticket(self):
+        self.add("1", status="parked", reason="The delivery broke.", opened=True, pr=url(7))
+        self.add("reply-7", status="done", replying=True, pr=url(7))
+        self.pr(7, mine=True, state="open")
+        board = self.board()
+        self.assertEqual(board.run_of(("#pr", url(7))).key, "reply-7")
+        self.assertIn("reply-7 has a draft waiting for you to post", self.question(board, ("#pr", url(7))))
+
+    def test_a_card_that_did_not_parse_points_to_the_report_below(self):
+        run = self.add("1", status="parked", step=1, reason="It broke.")
+        self.report(run, "## Decision\n\n" + GOOD.replace("Recommendation: 1,", "Recommendation: 7,"))
+        board = self.board()
+        self.assertIn("The card didn't parse, so read the full report below.", self.question(board, ("r", "1")))
+        self.assertIn(BELOW, "\n".join(self.shown(board)))
+
+    def test_the_question_your_answer_goes_to_comes_under_the_options(self):
+        reason = "tasks asks: " + GOOD
+        run = self.add("1", status="waiting", reason=reason)
+        (self.store.files(run) / "lead.json").write_text(json.dumps({"question": reason, "answer": "", "rule": "", "suggest": "", "card": LEAD.replace("Holds up: r/1 waits.\n", "").replace("Recommendation: 2,", "Recommendation: 1,")}), encoding="utf-8")
+        text = " ".join(self.question(self.board(), ("r", "1")).split())
+        self.assertIn("Which table holds widgets?", text)
+        self.assertLess(text.index("2. Add a new table."), text.index("Your answer goes to: Store widgets in the existing table?"))
+
     def test_a_question_from_the_lead_keeps_its_holds_up_line(self):
         self.ask_lead()
         board = self.board()

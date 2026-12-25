@@ -149,6 +149,15 @@ class Logged(unittest.TestCase):
         self.click(("#pr", url))
         self.assertEqual(self.peeked(), ["1"])
 
+    def test_a_click_on_a_run_that_waits_for_a_talk_never_counts(self):
+        """Its row has a question, but `a` has no answer to take."""
+        self.store.save(run("2", "running", your_turn=True))
+        self.board.seen = None
+        self.board.reload()
+        self.click(("r", "2"))
+        self.assertIn("2 waits for you to talk", self.board.panel(169)[0].text)
+        self.assertEqual(self.peeked(), [])
+
     def test_esc_on_the_card_is_a_peek(self):
         self.board.press(ANSWER)
         self.board.press(27)

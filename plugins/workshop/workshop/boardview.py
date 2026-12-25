@@ -935,7 +935,8 @@ class Standing:
         urls = {url: one for one in sorted(found, key=lambda one: not one.run) for url in one.names}
         for row in self.rows:
             if row.group in ("Needs you", "Snoozed"):
-                row.asked = runs.get((row.run.repo, row.run.key)) if row.run and heading(row.run) == "Needs you" else urls.get(row.url)
+                both = [runs.get((run.repo, run.key)) for run in (run_for(row.people, row.ref), row.run) if run]  # the run the keys act on first: features/question_first.md
+                row.asked = next(filter(None, both), None) if row.run and heading(row.run) == "Needs you" else urls.get(row.url)
         for one in (one for one in found if one.kind == "lead"):
             entry = self.hold.snoozed.get(one.ident)
             aside = bool(entry) and asleep(entry, one.ident, self.now)
