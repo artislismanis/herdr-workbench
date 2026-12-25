@@ -511,7 +511,7 @@ class Reviews:
         for e in events:
             if e["type"] != "step" or e["key"] not in keys:
                 continue
-            if e["step"] in ("restack", "fix-conflict"):
+            if e.get("conflict") or e["step"] in ("restack", "fix-conflict"):
                 unread.add(e["key"])
             elif e["step"] == "ai-review" and e.get("verdict") == "PASS":
                 unread = set() if e["key"] in whole else unread - {e["key"]}

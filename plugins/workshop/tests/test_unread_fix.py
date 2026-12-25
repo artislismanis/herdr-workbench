@@ -16,6 +16,7 @@ import test_engine_reviews as approvals  # noqa: E402
 import test_land as lands  # noqa: E402
 from fakes import Case, stacked_on_a_conflict, to_draft  # noqa: E402
 from workshop.engine_base import VERDICTS  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.without_me import review_hold  # noqa: E402
 
@@ -178,6 +179,52 @@ class ClashAtCi(unittest.TestCase):
         run = self.clashed()
         self.assertEqual(run.current["id"], "qa")
         self.assertNotIn(LINE, self.case.engine.handover(run))
+
+
+OWN_FIX = """steps = ["resolve", "qa", "ci"]
+
+[step.resolve]
+stage = "Fix"
+kind = "agent"
+prompt = "fix-conflict.md"
+verdict = ["FIXED", "NEEDS_YOU"]
+then.NEEDS_YOU = { park = "A conflict needs your call." }
+
+[step.qa]
+stage = "Fix"
+then.FAILED = { goto = "resolve", max = 2, prompt = "fix-conflict.md" }
+
+[step.ci]
+stage = "Fix"
+then.FAILED = { goto = "resolve", max = 2, prompt = "fix-conflict.md" }
+"""
+
+
+def own_fix(root, name):
+    path = root / ".workshop" / "pipelines" / f"{name}.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(OWN_FIX, encoding="utf-8")
+
+
+class OwnStepName(unittest.TestCase):
+    def test_a_clash_fixed_at_ci_under_the_repos_own_name_is_told(self):
+        case = keeping.TicketCi("test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh")
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        own_fix(case.root, "fix-conflict")
+        run = case.clashing()
+        case.tools.clashes = ("a.py",)
+        run = case.later(run)
+        self.assertEqual(run.current["id"], "resolve")
+        self.assertIn(LINE, case.engine.handover(run))
+
+    def test_a_conflict_run_on_the_repos_own_pipeline_is_unread(self):
+        case = keeping.FixingConflicts("test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes")
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        own_fix(case.root, "mine")
+        run = case.engine.start("r", "conflict-7", case.root, "main", load("mine", case.root, "r"), case.source, pr=case.URL, fixing=True, resolving=True)
+        self.assertTrue(case.engine.unread_fix([run], case.engine.store.events(run)))
 
 
 class GaveUp(unittest.TestCase):

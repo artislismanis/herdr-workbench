@@ -24,7 +24,7 @@ class Keeping:
     """The part of the engine that looks after an open PR."""
 
     def restack(self, run: Run) -> Run:
-        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, another run is live on its PR, such as a fix, a restack agent has yet to start, or a step has yet to end clean."""
+        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, another run is live on its PR, such as a fix, a restack step onto the same branch has yet to end, or a step has yet to end clean."""
         if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or run.unvetted or self.other_run(run) or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
@@ -33,10 +33,10 @@ class Keeping:
                 self._park(run, f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.", "changed")
                 self.save(run)
             return run
-        if not run.phase and run.current and run.current["id"] == "restack":
-            return run
         merged = bool(below.merged_by)
         onto = below.base if merged else below.branch
+        if not run.phase and run.current and run.current["id"] == "restack" and shlex.quote(tracking_refspec(onto)) in (self.store.files(run) / "onto.md").read_text(encoding="utf-8"):
+            return run
         work = Path(run.worktree)
         layer, was = run.below, run.below_head  # kept for the reconcile look, as a merge replaces `below`
         try:

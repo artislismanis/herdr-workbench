@@ -418,6 +418,10 @@ class Run:
         """A step workshop adds is never one of the two, though it may share an `id`."""
         return not moves_branch(step) and any(step["id"] == one["id"] for one in self.reviewers() or ())
 
+    def on_conflict(self, step_id: str) -> bool:
+        """Whether this step is an agent that writes to get past a conflict, whatever a repo names it."""
+        return any(s["id"] == step_id and s["kind"] == "agent" and not s.get("read_only") and (moves_branch(s) or self.resolving) for s in self.pipeline["steps"])
+
     def read_state(self, step: dict[str, Any], said: str = "") -> str:
         """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""
         tree, verdict = ("", said) if said else self.reads.get(step["id"], ["", ""])
@@ -664,6 +668,8 @@ class Store:
             run.ended(fields["step"], fields.get("verdict") or "done")
         if kind == "step":
             fields |= run.arms.get(fields["step"], {})
+            if run.on_conflict(fields["step"]):  # logged, as `_drop_clash_fix` takes the step out of the run
+                fields["conflict"] = True
         elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
             fields["step"] = run.current["id"]  # so a stop counts against its arm
         self._log(run.worktree or run.tidied_from, run.repo, run.key, kind, fields)
