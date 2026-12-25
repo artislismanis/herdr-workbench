@@ -11,6 +11,8 @@ status = { to = "stands", except = ["response", "item", "features", "board", "re
 "done" = "finished"
 
 [code]
+'rewrite("1", status="done")' = 'rewrite("1", state="finished")'
+'status=rng.choice(("working", "ended"))' = 'state=rng.choice(("working", "ended"))'
 'stop["status"], 0' = 'stop["held_as"], 0'
 'run_from(json.dumps(saved), Path("run.json")).cell_usd' = 'run_from(json.dumps(saved | {"format": 2}), Path("run.json")).cell_usd'
 '{"format": 1, "reason_code": bad}' = '{"format": 2, "reason_code": bad}'
