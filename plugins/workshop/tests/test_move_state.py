@@ -407,6 +407,26 @@ class Writes(State):
         self.apply()
         self.assertEqual(self.put_back(), before)
 
+    def test_a_link_planted_at_a_spare_name_is_never_written_through(self):
+        self.small()
+        self.write("runs/shop--K-1/implement.md", "planted\n")
+        config = self.temp / "config.toml"
+        config.write_text("mine\n")
+        config.chmod(0o640)
+        for name in ("shop--K-1.json", "shop--K-1/build.md", "shop--K-1/work-item.md"):
+            (self.root / "runs" / f"{name}{move_state.SPARE}").symlink_to(config)
+        self.apply()
+        self.assertEqual((config.read_text(), config.stat().st_mode & 0o777), ("mine\n", 0o640))
+        self.assertEqual((self.root / "runs/shop--K-1/build.md").read_text(), "planted\n")
+        self.assertEqual([path for path in self.root.rglob("*") if path.is_symlink() or path.name.endswith(move_state.SPARE)], [])
+
+    def test_a_spare_file_is_closed_to_others_while_it_is_written(self):
+        self.small()
+        modes = []
+        with mock.patch.object(os, "fsync", lambda file: modes.append(os.fstat(file).st_mode & 0o777)):
+            self.apply()
+        self.assertEqual(set(modes), {0o600})
+
 
 class Refusals(State):
     def test_a_file_it_cant_read_is_named_and_nothing_is_written(self):
@@ -555,6 +575,24 @@ class Named(State):
         said = [line for line in self.apply().splitlines() if line.startswith("Left as it is")]
         self.assertEqual(said, [f"Left as it is: {name}: it holds an old name" for name in ("asks.json", "audit.jsonl", "queue.json", "runs/shop--K-1/x.json")])
         self.assertEqual({name: data for name, data in self.tree().items() if name in others}, {name: before[name] for name in others})
+
+    def test_a_control_in_text_of_other_people_never_reaches_the_terminal(self):
+        code, shown = "\x1b[2K\r\x9b1m\u202e\x07", "<U+001B>[2K<U+000D><U+009B>1m<U+202E><U+0007>"
+        self.small()
+        self.write("runs/shop--K-1/tasks.md", f"caf\u00e9\t{code} {self.at('brief.md')}\n")
+        self.write(f"runs/a{code}\nMoved 9 files/implement.md", "")
+        self.write(f"runs/shop--K-1/{code}.json", {"step": "implement"})
+        self.write("runs/shop--K-1.json", run("K-1", "running", ran=[{code: "implement"}]))
+        self.process(40, "claude", "--add-dir", f"{self.root}/runs/{code}")
+        for faulty in (False, True):
+            if faulty:
+                self.write(f"runs/{code}.json", "{")
+            out = self.main()[1]
+            self.assertEqual([c for c in out if c not in "\n\t" and not c.isprintable()], [])
+            self.assertNotIn("\nMoved 9 files", out)
+            for line in (f"- caf\u00e9\t{shown} {self.at('brief.md')}\n", f"runs/a{shown}<U+000A>Moved 9 files/implement.md -> ", f"an agent, {shown} (process 40)",
+                         f"runs/{shown}.json: can't be read" if faulty else f"Left as it is: runs/shop--K-1/{shown}.json: it holds"):
+                self.assertIn(line, out)
 
 
 class Loads(State):

@@ -23,7 +23,7 @@ from pathlib import Path, PurePath
 TABLES = Path(__file__).resolve().parent / "rename"
 SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "roles", "config")
 PROC = Path("/proc")
-TIMER = "workshop-tick.timer"
+TIMERS = ("workshop-tick.timer", "workshop-sample.timer")
 OLD_FORMAT, NEW_FORMAT = 1, 2
 EVENTS, LIST, MOVED, BACKUP, SPARE = "events.jsonl", "list.json", "moved.json", "before-move-", ".move-tmp"
 
@@ -39,7 +39,16 @@ AGENT_PATH = re.compile(r"/workshop/(runs|agent-settings|lead)/([^/]+)")
 
 
 class Fault(Exception):
-    """Why the move stops, in words for the person."""
+    """Why the move stops, in words for the person. Each argument is one line."""
+
+
+def said(error):
+    return error.args if isinstance(error, Fault) else (str(error),)
+
+
+def say(*lines):
+    """Prints each line. A character that doesn't print shows as a code such as <U+001B>. Reports and file names hold text that other people wrote."""
+    print(*("".join(c if c == "\t" or c.isprintable() else f"<U+{ord(c):04X}>" for c in line) for line in lines), sep="\n")
 
 
 def load(folder):
@@ -136,7 +145,7 @@ class Names:
                 new[key] = self.pipeline(value)
             elif key in BY_STEP:
                 new[key] = self.by_step(value)
-            elif key == "reason" and isinstance(value, str):
+            elif key == "reason" and isinstance(value, str) and old.get(field) in self.tables["marks"]:  # a person typed the reason of a drop, so its first word stays
                 new[key] = self.paths(self.leading(value))
             elif key != "format":
                 new[key] = leaves(value, self.name if key in OF_STEPS else self.paths)
@@ -180,7 +189,7 @@ class Names:
                 if not isinstance(old, dict):
                     raise Fault("it isn't an event")
                 new = self.event(old)
-            except (ValueError, Fault) as error:
+            except (TypeError, ValueError, Fault) as error:
                 raise Fault(f"line {number}: {error}") from error
             if new != old:
                 lines[number - 1] = json.dumps(new).encode()
@@ -194,7 +203,7 @@ class Names:
             if name.endswith(".json"):
                 return json.dumps(self.run(json.loads(data)), indent=2).encode()
             return self.paths(data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
-        except (ValueError, Fault) as error:
+        except (TypeError, ValueError, Fault) as error:
             raise Fault(f"{name}: can't be read: {error}") from error
 
 
@@ -218,10 +227,10 @@ def differences(name, old, new):
     pairs = enumerate(zip(old.split(b"\n"), new.split(b"\n")), 1) if not name.endswith(".json") else [(0, (old, new))]
     for number, (was, now) in pairs:
         if was != now:
-            print(f"{name}:{number}" if number else name)
+            say(f"{name}:{number}" if number else name)
             before, after = ([line.decode("utf-8", "replace")] if name.endswith(".md") else list(values(json.loads(line))) for line in (was, now))
             held, holds = set(before), set(after)
-            print("\n".join([*(f"- {line}" for line in before if line not in holds), *(f"+ {line}" for line in after if line not in held)]))
+            say(*(f"- {line}" for line in before if line not in holds), *(f"+ {line}" for line in after if line not in held))
 
 
 def plan(root, names):
@@ -247,24 +256,24 @@ def plan(root, names):
             entries.append({"old": name, "new": to, "old_sha256": digest(old), "new_sha256": digest(new), "new_size": len(new)})
             differences(name, old, new)
             if to != name:
-                print(f"{name} -> {to}")
+                say(f"{name} -> {to}")
     faults += [f"{to}: two files take this name" for to, count in Counter(entry["new"] for entry in entries).items() if count > 1]
     if faults:
-        raise Fault("\n".join([*faults, "Nothing is written."]))
+        raise Fault(*faults, "Nothing is written.")
     return entries
 
 
 def running(root):
     """What of workshop runs on this machine, by name, or why that can't be told."""
     found = []
-    if shutil.which("systemctl"):  # with none, no timer can run
+    for timer in TIMERS if shutil.which("systemctl") else ():  # with none, no timer can run
         try:
-            asked = subprocess.run(["systemctl", "--user", "is-active", TIMER], capture_output=True, text=True, timeout=30)
+            asked = subprocess.run(["systemctl", "--user", "is-active", timer], capture_output=True, text=True, timeout=30)
             state, error = asked.stdout.strip(), asked.stderr.strip()
         except (OSError, subprocess.TimeoutExpired) as failed:
             state, error = "", str(failed)
         if state not in ("inactive", "failed", "unknown"):  # `unknown` is a timer this machine never had
-            found.append(f"the timer, {TIMER}, is {state}" if state else f"systemctl can't say whether {TIMER} runs: {error or 'no answer'}")
+            found.append(f"the timer, {timer}, is {state}" if state else f"systemctl can't say whether {timer} runs: {error or 'no answer'}")
     pids = sorted(int(folder.name) for folder in PROC.glob("[0-9]*"))
     if not pids:
         found.append(f"{PROC} lists no process, so nothing says what runs")
@@ -317,7 +326,9 @@ def put(path, data, like=None):
     spare = path.with_name(path.name + SPARE)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with spare.open("wb") as out:
+        if os.path.lexists(spare):  # clear any old spare first: a plain "wb" open writes through a planted link
+            spare.unlink()
+        with open(spare, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
@@ -378,11 +389,11 @@ def print_config(tables):
     old = re.compile(rf"""(["'])({either(news)})(?:\.md)?\1|(?<![\w-])({either(news)})(?=\s*[\].=])""")
     for path in sorted({path for folder in config_folders() for path in folder.rglob("*") if path.suffix in (".toml", ".md") and path.is_file()}):
         if path.stem in tables["steps"]:
-            print(f"Change by hand: {path}: its name becomes {tables['steps'][path.stem]}{path.suffix}")
+            say(f"Change by hand: {path}: its name becomes {tables['steps'][path.stem]}{path.suffix}")
         for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines() if path.suffix == ".toml" else [], 1):
             if not line.lstrip().startswith("#"):
                 for word in dict.fromkeys(found[2] or found[3] for found in old.finditer(line)):
-                    print(f"Change by hand: {path}:{number}: `{word}` becomes `{news[word]}`")
+                    say(f"Change by hand: {path}:{number}: `{word}` becomes `{news[word]}`")
 
 
 def print_others(root, names):
@@ -398,17 +409,17 @@ def print_others(root, names):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as error:
-            print(f"Left as it is: {name}: can't be read, so it can hold an old name: {error.strerror}")
+            say(f"Left as it is: {name}: can't be read, so it can hold an old name: {error.strerror}")
             continue
         if old.search(text) or names.path.search(text):
-            print(f"Left as it is: {name}: it holds an old name")
+            say(f"Left as it is: {name}: it holds an old name")
 
 
 def is_moved(root):
     if not (root / MOVED).exists():
         return False
     done = json.loads((root / MOVED).read_bytes())
-    print(f"Moved at {done['at']}, so nothing changes. The old files are in {root / done['backup']}.")
+    say(f"Moved at {done['at']}, so nothing changes. The old files are in {root / done['backup']}.")
     return True
 
 
@@ -416,28 +427,28 @@ def move(root, names, apply):
     backup = next(iter(sorted(root.glob(f"{BACKUP}*"))), root / f"{BACKUP}{time.strftime('%Y%m%d-%H%M%S')}")
     begun = (backup / LIST).exists()
     if found := running(root):
-        print("\n".join(["Stop these before --apply:", *(f"  {one}" for one in found)]))
+        say("Stop these before --apply:", *(f"  {one}" for one in found))
         if apply:
             return 1
     if begun and not apply:
-        print(f"A move was cut off. Run it again with --apply to finish it. The old files are in {backup}.")
+        say(f"A move was cut off. Run it again with --apply to finish it. The old files are in {backup}.")
         return 0
     if not begun:
         entries = plan(root, names)
         print_config(names.tables)
         print_others(root, names)
         if not apply:
-            print(f"Would change {len(entries)} files.")
+            say(f"Would change {len(entries)} files.")
             return 0
         try:
             back_up(root, backup, entries)
         except (OSError, Fault) as error:
-            raise Fault(f"{error}\nNo old file has changed.") from error
+            raise Fault(*said(error), "No old file has changed.") from error
     try:
         count = finish(root, backup, names)
     except (OSError, Fault) as error:
-        raise Fault(f"{error}\nThe move isn't whole. Run it again with --apply to finish it. The old files are in {backup}.") from error
-    print(f"Moved {count} files. The old ones are in {backup}.")
+        raise Fault(*said(error), f"The move isn't whole. Run it again with --apply to finish it. The old files are in {backup}.") from error
+    say(f"Moved {count} files. The old ones are in {backup}.")
     return 0
 
 
@@ -447,7 +458,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
     if not root.is_dir():
-        print(f"No workshop state at {root}, so there is nothing to move.")
+        say(f"No workshop state at {root}, so there is nothing to move.")
         return 0
     try:
         if is_moved(root):  # ahead of the lock, which workshop takes again once it runs on the moved files
@@ -462,7 +473,7 @@ def main(argv=None):
                 raise Fault(f"Another process has the lock, {root / 'lock'}, so nothing is written.") from None
             return 0 if is_moved(root) else move(root, names, True)
     except (Fault, OSError) as stop:
-        print(stop)
+        say(*said(stop))
         return 1
 
 

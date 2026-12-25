@@ -71,13 +71,14 @@ Then do this once on each machine:
 1. Settle the merge offer of each independent review. The move changes the time on its report, so workshop would refuse the offer.
 2. Run `workshop schedule off`. Close the board, the Lead and each agent, idle ones too.
 3. Update workshop to the code with the new names.
-4. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
-5. Run it with `--apply`. After a cut-off, run it again.
-6. Change your config by that list. Then run `workshop schedule 5min`.
+4. Run `systemctl --user stop workshop-sample.timer`. The update starts that timer, and `workshop schedule` leaves it alone.
+5. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
+6. Run it with `--apply`. After a cut-off, run it again.
+7. Change your config by that list. Then run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
 
 ## Names, paths and events in a move
 
-The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. Its event does too. In `events.jsonl` each line keeps its place.
+The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. Its event does too. The reason of a drop is what a person typed, so only the paths in it change. In `events.jsonl` each line keeps its place.
 
 The events `parked` and `waiting` become `held`. A new field on each moved line, `held_as`, says what it was. The figures need it to count each kind apart.
 
