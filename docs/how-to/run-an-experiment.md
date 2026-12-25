@@ -37,9 +37,9 @@ Run both from the repo root. Use at least three runs, as one run of a case can f
 | Test | Fits | Read it with |
 | --- | --- | --- |
 | Before and after | a prompt, model or step | [`workshop stats --by-version`](../../plugins/workshop/workshop/features/versions.md) |
-| Two arms | a model or a prompt, on a step with `fresh = true` | [`workshop stats --by-arm`](../../plugins/workshop/workshop/features/trial.md) |
+| Two arms | a model, an effort or a prompt, on a step with `fresh = true` | [`workshop stats --by-arm`](../../plugins/workshop/workshop/features/trial.md) |
 
-A trial sends some runs to each arm over the same weeks.
+A trial sends some runs to each arm over the same weeks. Write your bar into the trial before the first run. `decides` names your measure, and `guards` lists what must not get worse. `--by-arm` then ends with [one verdict](../../plugins/workshop/workshop/features/trial.md#read-the-verdict). Read it seldom, as each look is one more chance of a false winner.
 
 Each run gets a version hash from its pipeline, prompts and settings. The hash leaves out the code of workshop, so `--by-version` can't compare a change to code.
 

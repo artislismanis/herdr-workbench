@@ -14,7 +14,7 @@ These features add their own lines:
 - [Effort ladder](ladder.md#what-stats-count), by rung
 - [Blocking findings by cause](odd_cases.md)
 
-`workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too.
+`workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too. It ends with [a verdict](trial.md#read-the-verdict) for each trial.
 
 `workshop stats --by-version` compares runs by their [version](versions.md).
 
@@ -30,7 +30,7 @@ These features add their own lines:
 - Skipped reviews, and files outside the plan of a split
 - Which sources can have automatic approval
 
-`workshop stats --by-arm --json` has one field, `arms`. It is a list of [the rows by arm](trial.md#read-the-result).
+`workshop stats --by-arm --json` has two lists. `arms` has [the rows by arm](trial.md#read-the-result). `trials` has [a verdict for each trial](trial.md#read-the-verdict).
 
 `workshop stats --by-version --json` has one field, `versions`. It is a list of [the rows by version](versions.md#read-the-result).
 

@@ -14,6 +14,7 @@ sys.path.insert(0, str(PLUGIN))
 
 from workshop import cost, events, features, transcripts  # noqa: E402
 from workshop.chat import Chat  # noqa: E402
+from workshop.features import verdict  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
@@ -73,14 +74,15 @@ class Events(unittest.TestCase):
                 else:
                     self.store.note("r", "1", kind, **dict.fromkeys(given))
                 logged[kind] |= set(given)
-        self.assertEqual(spread, {"spent", "finding", "step", *ending}, "log what a new ** passes here too")
+        self.assertEqual(spread, {"spent", "finding", "step", "trial_verdict", *ending}, "log what a new ** passes here too")
         for kind in ending:
             logged[kind].add("outcome")  # spread in by `Run.conclude`, only where the event ended the run
         logged["finding"].add("reason")  # spread in only where something was said
         logged["finding"].add("cause")  # spread in only on a blocking finding
         logged["step"].add("peak_context")  # spread in only where a round recorded one
         logged["step"].add("together")  # spread in only for the two reviews
-        logged["step"] |= {"arm", "model", "share"}  # the store adds these, and `step` below, for a step on trial
+        logged["step"] |= {"arm", "model", "share", "effort", "trial", "decides", "guards"}  # the store adds these, and `step` below, for a step on trial
+        logged["trial_verdict"] |= verdict.logged(verdict._judged(verdict.Trial("qa", "a1"))).keys()
         logged["parked"].add("step")
         logged["waiting"].add("step")
         logged["sent_back"] = {"step", "by", "verdict"}  # on older lines only, before `sent_to`

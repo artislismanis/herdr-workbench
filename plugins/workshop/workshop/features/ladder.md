@@ -12,7 +12,7 @@ The next rung is the first entry above the current model or effort. With none ab
 
 The agent of a CI fix can be busy when you retry. Where a rung is due, workshop closes its pane and starts a new agent.
 
-A step on a [trial](trial.md) does not climb.
+On a [trial](trial.md#trial-an-effort) that names an `effort`, both arms climb. Each starts from its own model and effort. On any other trial, neither arm climbs.
 
 ## Set a ladder
 

@@ -11,7 +11,7 @@ from ..engine import Engine
 from ..launch import state_root, work_of
 from ..share import parse, write
 from ..stats import stats, stats_data
-from . import Command, trial, versions
+from . import Command, trial, verdict, versions
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> int:
@@ -27,9 +27,11 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
     if sharing:
         print(write(state_root(), history, since))
     elif "--by-arm" in words:
-        found = trial.rows(history)
-        print(json.dumps({"arms": found}, indent=2) if as_json else trial.render(found))
+        found, judged = trial.rows(history), verdict.trials(history)
+        print(json.dumps({"arms": found, "trials": judged}, indent=2) if as_json else trial.render(found) + "\n" * bool(judged) + verdict.render(judged))
         engine.store.note("workshop", "trial", "trial_read")
+        for one in judged:
+            engine.store.note("workshop", "trial", "trial_verdict", **verdict.logged(one))
     elif "--by-version" in words:
         found = versions.rows(history)
         print(json.dumps({"versions": found}, indent=2) if as_json else versions.render(found))
