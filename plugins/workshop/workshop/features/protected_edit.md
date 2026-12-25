@@ -14,7 +14,7 @@ Type `yes` to put that diff in the worktree. `apply` does the same, and capitals
 
 - To turn the diff down, type a note on the card. The agent gets it.
 - A `yes` or `apply` typed on the card does nothing.
-- `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied.
+- `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied. `workshop answer` is refused here.
 - `workshop events` lists your yes as a `decided` event.
 
 ### The terminal lists the rights it can find

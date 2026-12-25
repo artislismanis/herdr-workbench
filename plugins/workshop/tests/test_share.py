@@ -305,6 +305,15 @@ class Arms(unittest.TestCase):
         self.assertEqual([(row["step"], row["model"], row["runs"], row["passed"], row["cost_usd"]) for row in found], [("ai-review", "sonnet", 2, 2, 1.0), ("other", "other", 1, 1, 0.5)])
         self.assertEqual(build(log, "2026-12-06", "2026-12-22", None, None)["arms"], [])
 
+    def test_an_arm_has_its_effort_beside_the_fields_it_had(self):
+        log = []
+        for key, effort in (("1", "low"), ("2", "my secret")):
+            drawn = {"step": "implement", "arm": "trial", "model": "opus", "effort": effort, "share": 30}
+            log += [ev("claimed", 5, key=key), ev("step", 5, key=key, state="running", **drawn), spent(5, key, "implement", 0.5), ev("step", 5, key=key, state="done", verdict="PASS", **drawn)]
+        first, second = build(log, "", "2026-12-22", None, None)["arms"]
+        self.assertEqual((first["effort"], second["effort"]), ("low", "other"))
+        self.assertEqual(set(first), {"step", "arm", "model", "effort", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "failed_starts", "second_checks", "second_check_bugs", "ci_failures", "follow_up_fixes", "cost_usd", "minutes", "unpriced"})
+
 
 class Versions(unittest.TestCase):
     def test_rows_keep_to_since_and_a_malformed_hash_or_unknown_cell_reads_other(self):

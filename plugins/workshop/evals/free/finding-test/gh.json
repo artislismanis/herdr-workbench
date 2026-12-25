@@ -8,8 +8,10 @@
         "workshop/de-1",
         "--state",
         "open",
+        "--limit",
+        "1000",
         "--json",
-        "url"
+        "url,isCrossRepository"
       ],
       "stdout": [],
       "code": 0

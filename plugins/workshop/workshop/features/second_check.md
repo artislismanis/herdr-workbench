@@ -134,6 +134,6 @@ The builder can leave the code as it is. No new check then starts, and the PR wa
 
 ### A stopped check
 
-A check never carries on once it stops. Run `workshop retry check-<key>` for a new one. `answer`, `pass`, `resume` and an answer in its pane do the same. The next tick then starts a new check in a fresh checkout. The new check does not see what you typed. Of the [retry rules](../../../../docs/reference/lead-agent.md), only pane busy applies to a check.
+A check never carries on once it stops. Run `workshop retry check-<key>` for a new one. `pass`, `resume` and an answer in its pane do the same. The next tick then starts a new check in a fresh checkout. The new check does not see what you typed. Of the [retry rules](../../../../docs/reference/lead-agent.md), only pane busy applies to a check.
 
 You can [stop a running check with a note](note.md#--stop-ends-a-check-or-a-review), then drop it.

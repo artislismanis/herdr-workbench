@@ -197,7 +197,7 @@ class Sends(Case):
 
     def test_words_at_a_gate_go_where_it_names_or_stop_the_run(self):
         self.at("approve", "waiting", "gated")
-        self.assertEqual(self.run_main("answer", "repo/DE-1", "Split it", **TERMINAL)[0], 0)
+        self.assertEqual(self.run_main("send-to", "repo/DE-1", "tasks", "Split it", **TERMINAL)[0], 0)
         self.assertEqual((self.now_at(), self.sent()), (("running", "tasks"), [("tasks", "terminal", "approve", "REJECTED")]))
         shadow = {"type": "shadow", "source": "ai", "step": "approve", "verdict": "APPROVE", "repo": "repo", "key": "DE-1", "at": "2026-01-01T00:00:00Z"}
         self.assertEqual(eligibility([shadow, *self.engine.store.history()], "repo", "ai", 1000.0)[2][-1], "you said no at a gate: DE-1")

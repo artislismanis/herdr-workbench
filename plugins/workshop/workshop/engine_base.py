@@ -756,9 +756,10 @@ def _risk_line(rated: dict[str, Any]) -> str:
 class Park(Exception):
     """Stop here for a person. The message says why, and the code says it for other code to read. One that refuses a command has no run to stop, so it needs none."""
 
-    def __init__(self, message: str, code: str = UNKNOWN) -> None:
+    def __init__(self, message: str, code: str = UNKNOWN, denied: bool = False) -> None:
         super().__init__(message)
         self.reason_code = checked(code)
+        self.denied = denied  # a call was denied in this round, which the run no longer holds
 
 
 ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels

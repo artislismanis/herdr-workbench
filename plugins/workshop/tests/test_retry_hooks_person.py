@@ -118,8 +118,8 @@ class Stopped(Case):
     def test_the_leads_answer_accepts_nothing(self):
         self.stopped()
         code, _, err = self.run_main("answer", "repo/DE-1", "Run it again")
-        self.assertEqual(code, 0, err)
-        self.assertEqual((self.now_at().status, self.accepted(), self.tools.started), ("parked", [], []))
+        self.assertEqual((code, "takes no `answer`" in err), (1, True), err)
+        self.assert_nothing_accepted()
 
     def test_the_leads_pass_accepts_nothing(self):
         self.stopped()

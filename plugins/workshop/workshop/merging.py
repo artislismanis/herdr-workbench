@@ -742,7 +742,7 @@ def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: 
     """With `fix` and `merge` in `[lead] act`, a conflict starts workshop's own fix, and your go waits for it."""
     name, number = repo_of(cfg, url)
     key = f"conflict-{number}"
-    before = engine.store.read(MERGING).get(url)
+    before, cancelled = engine.store.read(MERGING).get(url), engine.store.read(CANCELLED)
     wait_for(engine, url, {"approved": pending["approved"] if pending else head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": pending["checks"] if pending else [c["name"] for c in checks], "since": engine.clock(), "rounds": pending["rounds"] if pending else 0, "run": run, "fixing": key, "fixed": ""} | go_of(engine, pending))
     if not (engine.store.exists(name, key) and (fixer := engine.store.load(name, key)).status != "done" and not fixer.landed):
         try:
@@ -752,6 +752,8 @@ def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: 
                 wait_for(engine, url, before)
             else:
                 drop(engine, url)
+            if url in cancelled:
+                engine.store.write(CANCELLED, engine.store.read(CANCELLED) | {url: cancelled[url]})
             raise
     if url not in engine.store.read(MERGING):
         return Updating(f"#{number} conflicts with {gap['branch']}, so {key} fixes it. Your go ended, as {key} started from a commit you didn't see.")

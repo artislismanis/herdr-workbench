@@ -32,6 +32,7 @@ class Silent(unittest.TestCase):
     def test_a_refused_model_counts_once_while_herdr_is_silent(self):
         run = self.case.to_review("trial")
         self.case.tools.refused_model = "There's an issue with the selected model (sonnet)."
+        self.case.tools.api_failed = (self.case.tools.refused_model, False)  # as it ends the turn
         self.case.tools.statuses[run.step_agent] = "idle"
         run = self.case.engine.advance(run)
         self.case.tools.refused_model = ""

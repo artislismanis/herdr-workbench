@@ -294,9 +294,10 @@ class Review(Case):
                 report.write_text(CLEAN, encoding="utf-8")
                 run = way(run)
                 self.assertIn("Workshop set your report aside as", self.tools.prompts[-1][1])
-                self.tools.statuses[run.step_agent] = "idle"  # it replies and leaves the file alone
-                run = self.engine.advance(run)
-                self.assertEqual((run.status, run.offered), ("parked", False))
+                for status in ("running", "parked"):  # the first time, a new reviewer starts
+                    self.tools.statuses[run.step_agent] = "idle"  # it replies and leaves the file alone
+                    run = self.engine.advance(run)
+                    self.assertEqual((run.status, run.offered, report.exists()), (status, False, False))
                 self.assertIn("finished without writing independent-review.md", run.reason)
 
     def test_a_reviewer_sent_back_to_its_report_writes_it_again(self):

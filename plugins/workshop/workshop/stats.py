@@ -584,7 +584,8 @@ def _stops(events: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _rules(events: list[dict[str, Any]]) -> dict[str, int]:
-    return dict(Counter(e["rule"] for e in events if e["type"] == "rule_retried").most_common())
+    unused = Counter(e["rule"] for e in events if e["type"] == "check_failed" and e.get("rule"))
+    return dict((Counter(e["rule"] for e in events if e["type"] == "rule_retried") - unused).most_common())
 
 
 def _unapproved(events: list[dict[str, Any]]) -> dict[str, int]:

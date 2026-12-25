@@ -53,6 +53,28 @@ class Approvals(unittest.TestCase):
         self.assertEqual(run.call_args.args[-1], "ana,cy")
 
 
+class FindPr(unittest.TestCase):
+    OWN = {"url": "https://github.com/o/r/pull/9", "isCrossRepository": False}
+    FORK = {"url": "https://github.com/o/r/pull/66", "isCrossRepository": True}
+
+    def found(self, *prs):
+        """What `find_pr` makes of these open PRs. As gh does, it gets the fields it asks for, and 30 PRs unless it asks for more."""
+        def listed(*args, cwd):
+            asked = dict(zip(args[3::2], args[4::2]))
+            return [{field: pr[field] for field in asked["--json"].split(",")} for pr in prs[: int(asked.get("--limit", 30))]]
+
+        with mock.patch("workshop.tools.run_json", side_effect=listed):
+            return Tools().find_pr(Path("."), "workshop/de-1")
+
+    def test_a_pr_from_a_fork_never_passes_for_the_pr_of_the_branch(self):
+        for name, prs, url in (("fork first", [self.FORK, self.OWN], self.OWN["url"]), ("own first", [self.OWN, self.FORK], self.OWN["url"]), ("fork alone", [self.FORK], ""), ("none", [], "")):
+            with self.subTest(name):
+                self.assertEqual(self.found(*prs), url)
+
+    def test_many_prs_from_forks_dont_push_the_real_one_off_the_list(self):
+        self.assertEqual(self.found(*[self.FORK] * 40, self.OWN), self.OWN["url"])
+
+
 class WarmedReads(unittest.TestCase):
     def test_a_warmed_read_is_used_once_then_read_live(self):
         tools = Tools()

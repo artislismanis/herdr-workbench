@@ -48,7 +48,7 @@ class PrRunTags(Case):
 
     def delivery(self):
         run = self.start()
-        run.pr = URL
+        run.pr, run.status = URL, "done"  # no clash fix starts while it is at work
         self.engine.save(run)
         return run
 

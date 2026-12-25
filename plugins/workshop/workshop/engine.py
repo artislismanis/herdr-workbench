@@ -93,9 +93,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
-        from .features.versions import digest  # here, as `workshop update` loads no feature file
+        from .features.versions import digest, parts_of  # here, as `workshop update` loads no feature file
 
-        version = digest(pipeline, cell, settings or {}, repo_path, repo)  # what the run starts with: features/versions.md
+        made = pipeline, cell, settings or {}, repo_path, repo  # what the run starts with: features/versions.md
+        version, parts = digest(*made), parts_of(*made)
         kinds = {s["id"]: s["kind"] for s in pipeline["steps"]}
         if (commands or {}).get("touched") and not pr and "qa" in kinds and "ci" not in list(kinds.values())[list(kinds).index("qa") :]:
             raise Park(f"{repo} sets `touched`, so qa leaves the full suite to CI, and pipeline {pipeline['name']} has no `ci` step after `qa` to wait for it. Add one, or take `touched` out.")
@@ -164,7 +165,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
             if run.worktree:  # a new checkout gets its brief when it's made
                 self._write_brief(run)
-        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version)
+        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version, parts=parts)
         if override:
             self._intervened(run, "override", "")
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -287,6 +288,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._stopped(run, step, f"{step['id']} failed: {stop}", code_of(stop))
             except STOPS as stop:
                 self._stopped(run, step, self._prompt_failed(run, step, stop), code_of(stop))
+            if run.restarted and (run.phase or run.step != before[0]):
+                self._restart_under_way(run)
             if before[1] or run.phase:
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.status != "running":
@@ -625,7 +628,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self._ticket(run)[0].url
         places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
         self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""), "gate")
-        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
+        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, type `places:` then the places, split by `;`. Anything else you type sends it back to write-up."
 
     def _post_report(self, run: Run) -> bool:
         """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done. False where it waits for the Lead to publish first."""
@@ -697,8 +700,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_wait(run)
         owed = run.ci_owed
         self._end_github_wait(run)
-        run.ci_owed = owed  # its push is out, so your answer still runs it: features/github_limit.md
+        run.ci_owed = owed  # its push is out, so your retry still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.restarted = []  # so your retry is never taken for the rule's: docs/reference/lead-agent.md
         run.stopped_by(code)
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)

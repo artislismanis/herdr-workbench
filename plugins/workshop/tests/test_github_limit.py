@@ -284,13 +284,13 @@ class ResolveRefused(unittest.TestCase):
 
 class CiAnswer(test_engine_keeping.FixingCi):
     def held_answer(self, phase="pushed", tip="theirs1"):
-        """You answer a stopped `ci` step with the PR's head at tip, and the limit holds the answer."""
+        """You retry a stopped `ci` step with the PR's head at tip, and the limit holds the retry."""
         run = self.agent_says(self.start(), "FIXED")
-        run.status, run.phase, run.reason = "parked", phase, MOVED  # the one stop before a push that takes an answer
+        run.status, run.phase, run.reason = "parked", phase, MOVED  # the one stop before a push where a retry takes the PR's head
         self.engine.save(run)
         self.pushed_to(run, tip)
         checks, self.tools.checks = self.tools.checks, mock.Mock(side_effect=shell.Limited("used up"))
-        run = self.engine.answer(run, "I pushed a fix.")
+        run = self.engine.retry(run, "I pushed a fix.")
         self.tools.checks = checks
         return run
 
@@ -311,7 +311,7 @@ class CiAnswer(test_engine_keeping.FixingCi):
                 before = (self.tools.pushes, self.tools.followed, getattr(self.tools, "merged_in", []))
                 run = self.later(run)
                 self.assertEqual((run.status, run.head_owed), ("parked", ""), run.reason)
-                self.assertIn(MOVED, run.reason)
+                self.assertIn(f"when you retried, so {MOVED}", run.reason)
                 self.assertEqual((self.tools.pushes, self.tools.followed, getattr(self.tools, "merged_in", [])), before)
 
     def test_your_answer_does_not_push_the_fix_a_note_sends_the_run_back_for(self):
@@ -509,7 +509,7 @@ class CiCommand(FakeGitHub, test_engine_keeping.FixingCi):
         self.engine.save(run)
         run = self.engine.store.load("r", run.key)
         self.assertEqual((run.status, run.ci_owed, run.github_until, run.held), ("parked", True, 0.0, ""))
-        run = self.engine.answer(run, "Carry on.")
+        run = self.engine.retry(run, "Carry on.")
         self.now += 1
         run = self.engine.advance(self.engine.advance(run))
         self.assertEqual((run.status, run.ci_owed, self.tools.ci_started), ("running", False, [("make ci", "their-branch")]), run.reason)
