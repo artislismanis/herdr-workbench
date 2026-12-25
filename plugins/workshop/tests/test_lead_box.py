@@ -389,6 +389,18 @@ class Gates(Box):
         self.click(box, "Add a table")
         self.assertEqual(self.settle("decide", number, "yes")[0], [("approve", words)])
 
+    def test_a_label_that_spells_another_option_sends_its_own(self):
+        """A plan can hold the words workshop adds, so the short label of one option can be the whole text of another."""
+        for first, second in (("Do X", "Do X (starts the build). Not this one."), ("Do X", "do x (Starts the build). Not this one."), ("Do X", "do x. Not this one.")):
+            with self.subTest(second):
+                self.gate()
+                self.report(TWO.replace("Use the old one. Quick, but mixed.", first).replace("Add a table. Clean, but slower.", second).replace("Recommendation", "Built on: 1\nRecommendation"))
+                box = self.told("r/1", "Go")
+                sends = {label: next(line for line in self.click(box, label).splitlines() if "workshop " in line) for label, _ in box[1] if label.casefold().startswith("do x")}
+                self.assertEqual(len(sends), 2)
+                for label, sent in sends.items():
+                    self.assertEqual("workshop approve" in sent, "Not this one" not in label, (label, sent))
+
     def test_clicks_on_several_questions_start_the_build_only_where_each_is_the_built_on_one(self):
         built = TWO.replace("Recommendation", "Built on: 2\nRecommendation")
         self.gate()

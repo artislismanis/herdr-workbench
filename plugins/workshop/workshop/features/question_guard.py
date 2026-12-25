@@ -127,15 +127,15 @@ def gate_cards(one: asks.Found) -> list[asks.Found]:
 
 
 def labelled(one: asks.Found) -> list[tuple[str, str, str]]:
-    """Each option as its whole text, a short label and its gain and cost. An agent writes the gain after the first full stop, and workshop writes its own after a colon. What a pick at a gate does comes after the gain."""
+    """Each option as its whole text, a short label and its gain and cost. An agent writes the gain after the first full stop, and workshop writes its own after a colon. What a pick at a gate does comes after the gain. A short label that another option can be read as gives way to the whole text."""
     found = []
     for _, text, _, words in one.options:
         whole = flat(text.replace(" (recommended)", ""))
         does = flat(text.removeprefix(words)) if text != words and bare(text) == words else ""
         label, gain = (whole.removesuffix(does).strip().split(". " if does or text == words else ": ", 1) + [""])[:2]
         found.append((whole, label.rstrip("."), f"{gain} {does}".strip()))
-    labels = [label for _, label, _ in found]
-    return [row if labels.count(row[1]) == 1 else (row[0], row[0], "") for row in found]
+    names = [{asks.plain(unmarked(name)) for name in row[:2]} for row in found]  # as `picked` matches a click
+    return [row if sum(asks.plain(unmarked(row[1])) in both for both in names) == 1 else (row[0], row[0], "") for row in found]
 
 
 # Before the box opens
