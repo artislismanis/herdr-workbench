@@ -78,6 +78,7 @@ class Keeping:
         if merged:
             run.base, run.below = below.base, below.below
         run.below_head = tip if run.below else ""
+        self._keep_earlier(waiting)
         self.store.event(run, "restacked", onto=onto, below=layer, was=was, now=tip, merged=merged, head=head)
         self.save(run)
         from .features import protected_edit  # here, as `workshop update` loads no feature file
