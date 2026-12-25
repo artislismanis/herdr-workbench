@@ -11,7 +11,7 @@ from ..engine import Engine
 from ..launch import state_root, work_of
 from ..share import parse, write
 from ..stats import stats, stats_data
-from . import Command, trial, verdict, versions
+from . import Command, trial, verdict, versions, week_figures
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> int:
@@ -35,7 +35,7 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
     elif "--by-version" in words:
         print(json.dumps({"versions": versions.rows(history), **versions.changes(history)}, indent=2) if as_json else versions.render(versions.changes(history)))
     elif as_json:
-        print(json.dumps(stats_data(history, work_of(cfg)), indent=2))
+        print(json.dumps(stats_data(history, work_of(cfg)) | {"week_figures": week_figures.rows(history, time.time(), work_of(cfg))}, indent=2))
     else:
         print("\n".join([stats(history, work_of(cfg)), *autoapprove.lines(history, cfg, time.time())]))
     return 0

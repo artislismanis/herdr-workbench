@@ -1,0 +1,1476 @@
+{
+  "title": "Six questions",
+  "uid": "workshop-questions",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "time": {
+    "from": "now-14d",
+    "to": "now"
+  },
+  "timepicker": {
+    "hidden": true
+  },
+  "refresh": "5m",
+  "tags": [
+    "workshop"
+  ],
+  "links": [
+    {
+      "title": "Delivery over time",
+      "type": "link",
+      "url": "/d/workshop-delivery",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "title": "Claude Code usage",
+      "type": "link",
+      "url": "/d/claude-code-usage",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "title": "Trials",
+      "type": "link",
+      "url": "/d/workshop-trials",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "tooltip": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "host",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": {
+          "label": "host",
+          "stream": "{service_name=\"workshop\"}",
+          "type": 1
+        },
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "sort": 1
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "",
+      "description": "The time of the last event from this machine. An old time means the feed has died.",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "timeFrom": "14d",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\"",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\"",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No event in the last 14 days",
+          "displayName": "Last event",
+          "unit": "dateTimeAsIso"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "How long ago"
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "none",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "justifyMode": "auto",
+        "text": {
+          "titleSize": 16,
+          "valueSize": 20
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      }
+    },
+    {
+      "id": 2,
+      "title": "Do we finish more?",
+      "description": "Tickets merged a day, and the median hours from the first claim to the merge. If it is worse than the week before: read the next panel.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"finish\" | row=\"1\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.1f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.1f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"finish\" | row=\"2\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.1f h\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.1f h\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "figure": 0,
+              "now": 1,
+              "before": 2,
+              "state": 3
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "figure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "If worse: read the next panel"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "now"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Last 7 days"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "before"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "7 before"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verdict"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "worse": {
+                        "index": 0,
+                        "text": "Worse",
+                        "color": "orange"
+                      },
+                      "not worse": {
+                        "index": 1,
+                        "text": "Not worse",
+                        "color": "transparent"
+                      },
+                      "too few merges to judge": {
+                        "index": 2,
+                        "text": "Too few merges to judge",
+                        "color": "#6e7079"
+                      },
+                      "not judged": {
+                        "index": 3,
+                        "text": "",
+                        "color": "transparent"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic",
+                  "applyToRow": true,
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 8,
+        "h": 10
+      }
+    },
+    {
+      "id": 3,
+      "title": "Where does the time go?",
+      "description": "The three slowest steps in minutes for each merged ticket. The steps qa, proof and ci log no minutes, so they are left out. If it is worse than the week before: file a fix for the first.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"time\" | row=\"1\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f min\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f min\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"time\" | row=\"2\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f min\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f min\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"time\" | row=\"3\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f min\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f min\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "figure": 0,
+              "now": 1,
+              "before": 2,
+              "state": 3
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "figure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "If worse: file a fix for the first"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "now"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Last 7 days"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "before"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "7 before"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verdict"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "worse": {
+                        "index": 0,
+                        "text": "Worse",
+                        "color": "orange"
+                      },
+                      "not worse": {
+                        "index": 1,
+                        "text": "Not worse",
+                        "color": "transparent"
+                      },
+                      "too few merges to judge": {
+                        "index": 2,
+                        "text": "Too few merges to judge",
+                        "color": "#6e7079"
+                      },
+                      "not judged": {
+                        "index": 3,
+                        "text": "",
+                        "color": "transparent"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic",
+                  "applyToRow": true,
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 8,
+        "y": 2,
+        "w": 8,
+        "h": 10
+      }
+    },
+    {
+      "id": 4,
+      "title": "Why is work sent back?",
+      "description": "How often a step sent work back for each merged ticket. Below it are the top three causes, as counts. If it is worse than the week before: change the prompt of the step that causes most.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"rework\" | row=\"1\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"rework\" | row=\"2\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"rework\" | row=\"3\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"rework\" | row=\"4\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"rework\" | row=\"5\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "figure": 0,
+              "now": 1,
+              "before": 2,
+              "state": 3
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "figure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "If worse: change the prompt of the step that causes most"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "now"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Last 7 days"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "before"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "7 before"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verdict"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "worse": {
+                        "index": 0,
+                        "text": "Worse",
+                        "color": "orange"
+                      },
+                      "not worse": {
+                        "index": 1,
+                        "text": "Not worse",
+                        "color": "transparent"
+                      },
+                      "too few merges to judge": {
+                        "index": 2,
+                        "text": "Too few merges to judge",
+                        "color": "#6e7079"
+                      },
+                      "not judged": {
+                        "index": 3,
+                        "text": "",
+                        "color": "transparent"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic",
+                  "applyToRow": true,
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 16,
+        "y": 2,
+        "w": 8,
+        "h": 10
+      }
+    },
+    {
+      "id": 5,
+      "title": "What stops for me?",
+      "description": "Stops for each merged ticket. Below it are the top three kinds, as counts. If it is worse than the week before: change the setting or automate the answer.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"stops\" | row=\"1\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"stops\" | row=\"2\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"stops\" | row=\"3\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"stops\" | row=\"4\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "figure": 0,
+              "now": 1,
+              "before": 2,
+              "state": 3
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "figure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "If worse: change the setting or automate the answer"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "now"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Last 7 days"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "before"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "7 before"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verdict"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "worse": {
+                        "index": 0,
+                        "text": "Worse",
+                        "color": "orange"
+                      },
+                      "not worse": {
+                        "index": 1,
+                        "text": "Not worse",
+                        "color": "transparent"
+                      },
+                      "too few merges to judge": {
+                        "index": 2,
+                        "text": "Too few merges to judge",
+                        "color": "#6e7079"
+                      },
+                      "not judged": {
+                        "index": 3,
+                        "text": "",
+                        "color": "transparent"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic",
+                  "applyToRow": true,
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 7,
+        "h": 10
+      }
+    },
+    {
+      "id": 6,
+      "title": "What does a merge cost?",
+      "description": "Spend for each merged ticket. A round with no price counts as $0. If it is worse than the week before: try a cheaper model on the dearest step.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"cost\" | row=\"1\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"cost\" | row=\"2\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.1f%%\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.1f%%\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"cost\" | row=\"3\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"week_figure\" | question=\"cost\" | row=\"4\" | label_format now=`{{ if .now }}{{ .now | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, before=`{{ if .before }}{{ .before | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, now, before, state",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "figure": 0,
+              "now": 1,
+              "before": 2,
+              "state": 3
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "figure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "If worse: try a cheaper model on the dearest step"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "now"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Last 7 days"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "before"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "7 before"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verdict"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "worse": {
+                        "index": 0,
+                        "text": "Worse",
+                        "color": "orange"
+                      },
+                      "not worse": {
+                        "index": 1,
+                        "text": "Not worse",
+                        "color": "transparent"
+                      },
+                      "too few merges to judge": {
+                        "index": 2,
+                        "text": "Too few merges to judge",
+                        "color": "#6e7079"
+                      },
+                      "not judged": {
+                        "index": 3,
+                        "text": "",
+                        "color": "transparent"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic",
+                  "applyToRow": true,
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 7,
+        "y": 12,
+        "w": 7,
+        "h": 10
+      }
+    },
+    {
+      "id": 7,
+      "title": "Which trial wins?",
+      "description": "Each trial, newest run first: the mean of the main arm, then of the trial arm. Once the verdict is in: keep the winner and end the trial. To end it by hand, copy the settings of a winning trial arm to the step, then delete its trial key.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | rank=\"1\" | label_format main_cost=`{{ if .main_cost }}{{ .main_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, trial_cost=`{{ if .trial_cost }}{{ .trial_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, main_minutes=`{{ if .main_minutes }}{{ .main_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, trial_minutes=`{{ if .trial_minutes }}{{ .trial_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, main_later_bugs=`{{ if .main_later_bugs }}{{ .main_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial_later_bugs=`{{ if .trial_later_bugs }}{{ .trial_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | label_format cost=`{{ .main_cost }} / {{ .trial_cost }}`, minutes=`{{ .main_minutes }} / {{ .trial_minutes }}`, later_bugs=`{{ .main_later_bugs }} / {{ .trial_later_bugs }}` | keep trial_name, cost, minutes, later_bugs, verdict",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | rank=\"2\" | label_format main_cost=`{{ if .main_cost }}{{ .main_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, trial_cost=`{{ if .trial_cost }}{{ .trial_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, main_minutes=`{{ if .main_minutes }}{{ .main_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, trial_minutes=`{{ if .trial_minutes }}{{ .trial_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, main_later_bugs=`{{ if .main_later_bugs }}{{ .main_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial_later_bugs=`{{ if .trial_later_bugs }}{{ .trial_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | label_format cost=`{{ .main_cost }} / {{ .trial_cost }}`, minutes=`{{ .main_minutes }} / {{ .trial_minutes }}`, later_bugs=`{{ .main_later_bugs }} / {{ .trial_later_bugs }}` | keep trial_name, cost, minutes, later_bugs, verdict",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | rank=\"3\" | label_format main_cost=`{{ if .main_cost }}{{ .main_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, trial_cost=`{{ if .trial_cost }}{{ .trial_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, main_minutes=`{{ if .main_minutes }}{{ .main_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, trial_minutes=`{{ if .trial_minutes }}{{ .trial_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, main_later_bugs=`{{ if .main_later_bugs }}{{ .main_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial_later_bugs=`{{ if .trial_later_bugs }}{{ .trial_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | label_format cost=`{{ .main_cost }} / {{ .trial_cost }}`, minutes=`{{ .main_minutes }} / {{ .trial_minutes }}`, later_bugs=`{{ .main_later_bugs }} / {{ .trial_later_bugs }}` | keep trial_name, cost, minutes, later_bugs, verdict",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | rank=\"4\" | label_format main_cost=`{{ if .main_cost }}{{ .main_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, trial_cost=`{{ if .trial_cost }}{{ .trial_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, main_minutes=`{{ if .main_minutes }}{{ .main_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, trial_minutes=`{{ if .trial_minutes }}{{ .trial_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, main_later_bugs=`{{ if .main_later_bugs }}{{ .main_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial_later_bugs=`{{ if .trial_later_bugs }}{{ .trial_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | label_format cost=`{{ .main_cost }} / {{ .trial_cost }}`, minutes=`{{ .main_minutes }} / {{ .trial_minutes }}`, later_bugs=`{{ .main_later_bugs }} / {{ .trial_later_bugs }}` | keep trial_name, cost, minutes, later_bugs, verdict",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | rank=\"5\" | label_format main_cost=`{{ if .main_cost }}{{ .main_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, trial_cost=`{{ if .trial_cost }}{{ .trial_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, main_minutes=`{{ if .main_minutes }}{{ .main_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, trial_minutes=`{{ if .trial_minutes }}{{ .trial_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, main_later_bugs=`{{ if .main_later_bugs }}{{ .main_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial_later_bugs=`{{ if .trial_later_bugs }}{{ .trial_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | label_format cost=`{{ .main_cost }} / {{ .trial_cost }}`, minutes=`{{ .main_minutes }} / {{ .trial_minutes }}`, later_bugs=`{{ .main_later_bugs }} / {{ .trial_later_bugs }}` | keep trial_name, cost, minutes, later_bugs, verdict",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "trial_name": 0,
+              "cost": 1,
+              "minutes": 2,
+              "later_bugs": 3,
+              "verdict": 4
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trial_name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "With a verdict: keep the winner and end the trial"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Both arms side by side",
+                    "url": "/d/workshop-trials?var-host=${host:percentencode}&var-trial=${__value.text:percentencode}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Cost, main / trial"
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "minutes"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Minutes"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "later_bugs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Later bugs"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "verdict"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verdict"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "too early": {
+                        "index": 0,
+                        "text": "Too early",
+                        "color": "transparent"
+                      },
+                      "keep the trial": {
+                        "index": 1,
+                        "text": "Keep the trial",
+                        "color": "green"
+                      },
+                      "keep main": {
+                        "index": 2,
+                        "text": "Keep main",
+                        "color": "orange"
+                      },
+                      "no difference": {
+                        "index": 3,
+                        "text": "No difference",
+                        "color": "blue"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic",
+                  "applyToRow": true,
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [
+        {
+          "title": "One trial, both arms",
+          "url": "/d/workshop-trials?var-host=${host:percentencode}"
+        }
+      ],
+      "gridPos": {
+        "x": 14,
+        "y": 12,
+        "w": 10,
+        "h": 10
+      }
+    }
+  ]
+}
