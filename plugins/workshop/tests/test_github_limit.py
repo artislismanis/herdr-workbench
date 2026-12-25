@@ -347,7 +347,7 @@ class CiAnswer(test_engine_keeping.FixingCi):
             return run
 
         def take_back(run):
-            self.engine._take_back(run, "Back.")
+            self.engine._undeliver(run, "Back.")
             return run
 
         def clash(run):

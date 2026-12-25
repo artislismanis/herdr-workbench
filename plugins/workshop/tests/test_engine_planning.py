@@ -164,6 +164,14 @@ class Sweeps(unittest.TestCase):
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
 
+    def test_guidance_of_the_principal_never_reads_as_the_owners(self):
+        self.engine.principal = True
+        run = self.engine.approve(self.engine.reject(self.swept([self.CLOSE, self.COMMENT]), "Keep it open"))
+        self.assertIn("Proposal 1: This is from the Principal, an agent.", (self.engine.store.files(run) / "feedback.md").read_text())
+        sent = self.tools.prompts[-1][1]
+        self.assertIn("## Entries from the Principal", sent)
+        self.assertNotIn("comes from the repo's owner", sent)
+
     def test_guidance_waits_for_every_answer_then_goes_to_the_agent(self):
         run = self.engine.reject(self.swept([self.CLOSE, self.COMMENT]), "Keep it open")
         self.assertEqual((run.stands, run.reason), ("wait", "2 of 2: Comment on 2, Stale?"))
