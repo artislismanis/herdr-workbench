@@ -2860,8 +2860,14 @@ class Tools:
         run("gh", "pr", "edit", pr, "--base", base, cwd=work)
 
     def find_pr(self, work: Path, branch: str) -> str:
-        found = run_json("gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", cwd=work)
-        return found[0]["url"] if found else ""
+        """The open PR of this branch, or nothing. A PR from a fork can have the same branch name, and never counts."""
+        found = run_json("gh", "pr", "list", "--head", branch, "--state", "open", "--limit", "1000", "--json", "url,isCrossRepository", cwd=work)
+        return next((pr["url"] for pr in found if not pr["isCrossRepository"]), "")
+
+    def head_branch(self, url: str) -> str:
+        """The branch the PR is from, or nothing for one from a fork, which can use any name."""
+        pr = run_json("gh", "pr", "view", url, "--json", "headRefName,isCrossRepository")
+        return "" if pr["isCrossRepository"] else pr["headRefName"]
 
     def ask_copilot(self, work: Path, pr: str) -> bool:
         """Whether GitHub took the request. A repo without Copilot accepts the edit and requests nobody."""

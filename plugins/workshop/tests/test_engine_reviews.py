@@ -1927,6 +1927,30 @@ class AutoApprove(unittest.TestCase):
             self.deliver()
         self.assert_stops_for_you()
 
+    def restacked(self, says="VERDICT: DONE\n"):
+        """`ai-review` passes, the move onto the PR below conflicts, and an agent takes it on."""
+        start = self.engine.start
+
+        def stacked(*args, **kwargs):
+            run = start(*args, **kwargs)
+            self.engine.save(Run(repo="r", key="DE-0", repo_path=run.repo_path, base="main", pipeline=run.pipeline, branch="workshop/de-0"))
+            run.below, run.below_head = "DE-0", "abc123"
+            self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/de-0": "new"}, False, True
+            return run
+
+        with mock.patch.object(self.engine, "start", stacked):
+            run = self.deliver()
+        self.assertEqual(run.current["id"], "restack")
+        (self.engine.store.files(run) / "restack.md").write_text(says)
+        self.tools.statuses[run.step_agent] = "idle"
+        if says == "VERDICT: DONE\n":
+            self.tools.conflict, self.tools.ancestor = False, True
+        return self.engine.advance(run)
+
+    def test_a_restack_an_agent_resolved_after_the_review_stops_for_you(self):
+        self.assertEqual(self.restacked().status, "done")
+        self.assert_stops_for_you()
+
     def test_a_red_check_left_at_ci_stops_for_you(self):
         start = self.engine.start
 

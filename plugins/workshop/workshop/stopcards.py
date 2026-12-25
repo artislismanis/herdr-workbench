@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from . import stops
 from .boardview import EDIT_HALF, edit_counts, files_name
-from .card import Card, parse, shaped
+from .card import BACK, RECOMMENDED, Card, parse, shaped
 from .engine import Engine
 from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, at_gate, at_rework_gate, fix_step, listed_prs, merge_heads
 from .lead import question, repeated, seen_of, suggestion
@@ -213,7 +213,10 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
     if problems:
         title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
         return [Ask(named(run), title, (*fits, REPORT_ABOVE[0] if report else "The card didn't parse."), tuple(options), typed, command)]
+    from .features import gate_pick  # here, as `workshop update` loads no feature file
+
     fix = fix_step(run) if stops.fits(run, "send-to") else ""
+    starts = gate_pick.effect(run, found) if agent else ""
     asks, lead = [], lead_cards(engine, run, found) if agent and question(run) else []
     for n, card in enumerate(found, 1):
         first = card.picked()
@@ -225,6 +228,8 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
             lines.append(f"Recommendation: {reason}" if agent else f"Recommendation: {dict(ordered)[first].rstrip('.')}, {reason}")
         yes = first if rework and len(found) == 1 and first in card.fixes else None  # sent as typed words, the pick would plan again
         mine = tuple((f"{words} (recommended)" if first and i == 0 else words, *(("approve", "") if number == yes else (f"send-to {fix}" if fix and number in card.fixes else command, words))) for i, (number, words) in enumerate(ordered)) if agent else ()
+        if starts:
+            mine = tuple((f"{words} ({starts if number == card.built_on else BACK})" + RECOMMENDED * bool(first and i == 0), "approve" if number == card.built_on else command, words) for i, (number, words) in enumerate(ordered))
         numbers = tuple(number for number, _ in ordered) if agent else ()
         lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
         title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
@@ -232,6 +237,9 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
             asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first), numbers=numbers))
         else:
             agree = (("Agree", mine[0][1] if mine and first and fix else options[0][1], options[0][2]),) if options else ()
+            if starts:
+                agree = (("Agree", "approve", dict(card.options)[card.built_on]),)
+                lines.append(f"Agree picks option {card.built_on}, which the plan is built on.")
             asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first), asked=card.ask, numbers=numbers))
     return asks
 

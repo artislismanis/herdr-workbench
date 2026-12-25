@@ -958,6 +958,11 @@ class FakeTools:
     def find_pr(self, work, branch):
         return self.pr
 
+    branches = {}  # by PR URL, the branch GitHub says it is from
+
+    def head_branch(self, url):
+        return self.branches.get(url, "")
+
     def create_pr(self, work, branch, base, title, body):
         self.created += 1
         self.created_with = (title, body)

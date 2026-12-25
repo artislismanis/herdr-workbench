@@ -13,11 +13,12 @@ from urllib.parse import urlparse
 from .. import transcripts, updates
 from ..backlog import github_repo, slug_of
 from ..basewatch import BASE_RED
-from ..boardview import change_of
+from ..boardview import change_of, moved_at
 from ..engine import Engine
-from ..engine_base import STOPS, _sorts_findings, ci_state, delivers
+from ..engine_base import STOPS, VERDICTS, _sorts_findings, ci_state, delivers
 from ..events import came_back
 from ..launch import being_prepared, prepare_source, running
+from ..merging import MERGING, saved_landing
 from ..open_prs import FOCUS_AGE, shared
 from ..pipeline import whole
 from ..review import findings
@@ -26,6 +27,7 @@ from ..shell import ToolError, run as sh
 from ..sources import needs_labels
 from ..store import SNAPSHOT, Run, read_jsonl, run_from, stamp
 from ..tools import owner_repo
+from ..without_me import UNREVIEWED
 from . import Command
 from .asks import held_up
 
@@ -199,27 +201,69 @@ class Look:
         return any(run.status == "running" and (run.independent or run.reviewing or run.replying or run.fixing or run.resolving or delivers(run) and step_of(run)["kind"] not in ("ci", "copilot")) for run in self.on(url))
 
 
-def top_of(look: Look) -> tuple[str, Run | None, int | None]:
-    """The top item, its run and the minutes since it last moved."""
+def waits_on_person(run: Run, own: Run) -> bool:
+    """At a gate or a question, in an open turn, or a helper's draft. The ticket's own finished PR is for person_may_merge."""
+    return run.status == "waiting" or run.status == "running" and run.your_turn or run is not own and run.with_you
+
+
+def tier(run: Run, own: Run) -> int:
+    """Which run of the top item speaks for it, lowest first: one at work, a stopped one, one that waits on the person, any other."""
+    if run.status == "running" and not run.your_turn:
+        return 0
+    if run.status == "parked":
+        return 1
+    return 2 if waits_on_person(run, own) else 3
+
+
+def top_of(look: Look) -> tuple[str, Run | None, Run | None, int | None]:
+    """The top item, its own run, the run that speaks for it and the minutes since that one last moved."""
     path = look.engine.store.root / TOP
     item = if_written(path).get("item", "")
     name, _, key = item.partition("/")
-    found = next((run for k in (key, f"prep-{key}") for run in look.runs if (run.repo, run.key) == (name, k)), None)
-    moved = max((stamp(e["at"]) for e in (look.events if found else ()) if e["type"] in MOVES and (e["repo"], e["key"]) == (found.repo, found.key)), default=0.0)
-    return item, found, int((look.now - moved) / 60) if moved else None
+    own = next((run for k in (key, f"prep-{key}") for run in look.runs if (run.repo, run.key) == (name, k)), None)
+    if not own:
+        return item, None, None, None
+    helpers = [r for r in look.runs if r.repo == name and r is not own and not r.landed and (r.check_of == key or r.on_a_pr and own.pr and r.pr == own.pr)]
+
+    def moved(run: Run) -> float:
+        return max((stamp(e["at"]) for e in look.events if e["type"] in MOVES and (e["repo"], e["key"]) == (run.repo, run.key)), default=0.0)
+
+    speaks, last = min(((r, moved(r)) for r in [own, *(r for r in helpers if tier(r, own) < 3)]), key=lambda found: (tier(found[0], own), -found[1]))
+    return item, own, speaks, int((look.now - last) / 60) if last else None
+
+
+def person_may_merge(look: Look, run: Run) -> bool:
+    """Whether the finished PR is open, green and left to the person. False where unsure."""
+    if not run.pr or run.pr not in look.prs:
+        return False
+    health = look.healths[run.pr].result()
+    if health["state"] != "OPEN" or health["mergeable"] == "CONFLICTING" or ci_state(health["checks"]) != "passed":
+        return False
+    landing = saved_landing(look.engine.store, look.cfg, lambda file: if_written(look.engine.store.root / file))
+    if landing.waits_for(run.pr, run, moved_at(look.events).get((run.repo, run.key), ""), look.now):
+        return False
+    return run.with_you or any(pr["url"] == run.pr and pr["state"] in ("approved", "ready to merge") for pr in look.snapshot["prs"]["items"])
 
 
 def top(look: Look) -> Iterator[str]:
-    item, run, minutes = top_of(look)
+    item, own, run, minutes = top_of(look)
     if not item:
         if any(r.status in BUSY for r in look.runs) or look.queued():
             yield "No top item is set: `workshop focus --top <repo>/<key>`"
-    elif run and (run.landed == "merged" or run.merged_by):
+        return
+    if own and (own.landed == "merged" or own.merged_by):
         yield f"Top item {item} has landed. Set the next: `workshop focus --top <repo>/<key>`"
-    elif not run or run.status not in BUSY or run.landed:
-        yield f"Top item {item} has no live run: {' at '.join(filter(None, (run.label, step_of(run)['id']))) if run else 'none started'}"
-    elif minutes is not None and minutes > look.limits["top_item"]:
-        yield f"Top item {item} is at {step_of(run)['id'] or run.label} and last moved {minutes} minutes ago"
+        return
+    if own and not own.landed:
+        if waits_on_person(run, own):
+            return
+        if run.status == "running":
+            if minutes is not None and minutes > look.limits["top_item"]:
+                yield f"Top item {item} is at {step_of(run)['id'] or run.label} and last moved {minutes} minutes ago"
+            return
+        if run is own and own.status == "done" and person_may_merge(look, own):
+            return
+    yield f"Top item {item} has no live run: {' at '.join(filter(None, (own.label, step_of(own)['id']))) if own else 'none started'}"
 
 
 def red_base(look: Look) -> Iterator[str]:
@@ -370,6 +414,18 @@ def ready(look: Look) -> Iterator[str]:
             yield f"{url} is checked and green but not merged: `workshop merge {url} {health['head']}`"
 
 
+def unreviewed(look: Look) -> Iterator[str | ToolError]:
+    aside = yield from put_aside(look, SNOOZED)
+    judged = if_written(look.engine.store.root / VERDICTS, lambda found: dict(found["prs"].items()))
+    for url, verdict in judged.items():
+        runs = look.on(url)
+        landed = not any(delivers(run) and not (run.landed or run.merged_by) for run in runs)
+        if verdict["kind"] != "leave" or verdict["why"] not in UNREVIEWED or landed:
+            continue
+        if not any(snoozed(look, run, url, aside) for run in [*runs, None]):
+            yield f"{url} is left to you, as {verdict['why']}: read it, then `workshop merge {url}`"
+
+
 def not_installed(look: Look) -> Iterator[str]:
     if titles := updates.missing(updates.CHECKOUT, updates.since(look.engine.store, updates.CHECKOUT)):
         yield f"{len(titles)} merged commits of workshop aren't installed: `workshop update`"
@@ -439,7 +495,7 @@ CHECKS: tuple[tuple[Callable[[Look], Iterator[str | ToolError]], str], ...] = (
     (held, "which runs are held"), (not_asked, "which plans are off your list"),
     (send_backs, "which runs were sent back"), (growing, "whether a review's faults grow"), (rework, "how much rework there is"),
     (slow_step, "which steps are slow"), (cap, "how many runs are going"), (load_high, "how high the load is"),
-    (early, "which passes came early"), (ready, "which PRs are ready to land"), (not_installed, "whether workshop is installed"),
+    (early, "which passes came early"), (ready, "which PRs are ready to land"), (unreviewed, "which PRs lack a review"), (not_installed, "whether workshop is installed"),
     (old_plugins, "whether the plugins are installed"), (unlabelled, "which queued tickets lack labels"),
     (queue, "what starts by itself"), (free_slot, "whether a slot is free"),
 )
@@ -475,7 +531,7 @@ def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
         for why, line in unread.items():
             line["text"] = f"Can't tell {', '.join(line['text'])}: {why}"
         try:
-            item, run, minutes = top_of(look)
+            item, _, run, minutes = top_of(look)
         except BROKEN:  # the `top` check has said so
             item, run, minutes = "", None, None
     return {"top": {"item": item, "step": step_of(run)["id"] if run else "", "minutes": minutes} if item else None, "lines": lines}

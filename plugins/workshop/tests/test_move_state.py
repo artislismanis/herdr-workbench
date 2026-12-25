@@ -616,6 +616,24 @@ class Named(State):
         self.assertEqual(said, [f"Left as it is: {name}: it holds an old name" for name in ("asks.json", "audit.jsonl", "filed.json", "queue.json", "runs/shop--K-1/x.json")])
         self.assertEqual({name: data for name, data in self.tree().items() if name in others}, {name: before[name] for name in others})
 
+    def test_the_tickets_that_stay_have_one_line_with_a_count_and_one_it_cant_read_is_named(self):
+        self.small()
+        for n in range(4):
+            self.write(f"runs/shop--K-{n}/ticket.json", {"by": "implement" if n else "me"})
+        self.write("runs/shop--K-1/other.json", {"by": "implement"})
+        closed, real = self.root / "runs/shop--K-3/ticket.json", Path.read_text
+
+        def read(path, *args, **kwargs):
+            if path == closed:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read):
+            said = [line for line in self.main()[1].splitlines() if line.startswith("Left as it is")]
+        self.assertEqual(said, ["Left as it is: runs/shop--K-1/other.json: it holds an old name",
+                                "Left as it is: runs/shop--K-3/ticket.json: can't be read, so it can hold an old name: Permission denied",
+                                "Left as it is: runs/<key>/ticket.json: files that hold an old name: 2"])
+
     def test_a_control_in_text_of_other_people_never_reaches_the_terminal(self):
         code, shown = "\x1b[2K\r\x9b1m\u202e\x07", "<U+001B>[2K<U+000D><U+009B>1m<U+202E><U+0007>"
         self.small()

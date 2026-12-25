@@ -9,6 +9,8 @@ on:
       - "plugins/workshop/workshop/prompts/tasks.md"
       - "plugins/workshop/workshop/prompts/odd-cases.md"
       - "plugins/workshop/workshop/features/odd_cases.py"
+      - "plugins/workshop/workshop/prompts/built-on.md"
+      - "plugins/workshop/workshop/features/gate_pick.py"
       - "plugins/workshop/evals/tasks/**"
       - "plugins/workshop/evals/ai-review/fixture/**"
       - "plugins/workshop/evals/run.sh"

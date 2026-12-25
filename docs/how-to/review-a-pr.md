@@ -82,6 +82,8 @@ Each `tick` then looks at every draft or open PR that workshop delivered in the 
 
 Both push as a CI fix does: straight to a draft, and on your go to an open PR, or where the fix changes check config. A conflict fix is held to what the resolution itself adds, so a skip or a config change the base brings in blocks nothing. A repo with no checks ends the conflict fix after 10 minutes. `workshop fix-conflict <url>` starts one by hand, watched or not. When a new fix of either kind starts on a PR, the last one's answers and reports are set aside.
 
+`workshop fix-conflict` refuses while the run that opened the PR, or a restart of it, is at work. The fix would use the same worktree. That holds for a stacked PR too. Run the command again once the run at work has finished or stopped. A PR that no run opened gets its fix at once.
+
 With no watch, the `ci` step also fixes a clash, except on a stacked PR. See [A clash at `ci`](../reference/pipelines.md#a-clash-at-ci).
 
 Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A reply or conflict run can end with unpushed commits. `workshop status` counts them and names the branch. So does a notice. Where git can't count them, both say so. A fix that fails to start tells you once, and isn't tried again on that commit.

@@ -66,6 +66,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.note_rounds = note_rounds  # the send-backs by one step before the builder writes a design note
         self.stall_minutes = stall_minutes  # how long a working agent may go with no new commit before the board marks the run stalled
         self.full: Callable[[], bool] = lambda: False  # whether max_active is reached, set from the config by the command line and the tick
+        self.check_waits: Callable[[Run], str] = lambda run: ""  # what the run's second check waits for, set where `full` is
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
@@ -124,6 +125,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
+            if run.analysing:  # its cell has no risk, and its PR can still be open: features/second_check.md
+                run.risk = old.risk if old.analysing else old.risk or old.cell.partition("-")[2]
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             if check_of:  # its checkout was for the commit before
@@ -247,8 +250,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                if run.phase == "" and (self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
-                    pass  # the run is at a review or a build again, or stopped on one
+                if run.phase == "" and (self._rewritten(run) or self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
+                    pass  # the run is at a proof, a review or a build again, or stopped on one
                 elif step["kind"] == "agent":
                     self._agent(run, step)
                 elif step["kind"] == "command":

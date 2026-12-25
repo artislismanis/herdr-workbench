@@ -26,7 +26,7 @@ from workshop.pipeline import load  # noqa: E402
 from workshop.settle import SETTLED  # noqa: E402
 from workshop.shell import Limited, Offline, ToolError, on_screen  # noqa: E402
 from workshop.store import Run  # noqa: E402
-from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
+from fakes import Case, FakeSource, OnAPr, acted, edited, stacked_on_a_conflict, to_draft  # noqa: E402
 
 NASTY = "feat;touch${IFS}pwned;x"  # git allows it as a branch name
 
@@ -1468,7 +1468,24 @@ class TicketCi(Case):
         self.assertEqual((run.current["id"], self.tools.merged_in, len(self.tools.prompts)), ("qa", ["newbase"], prompts))
 
     def test_a_run_that_keeps_clashing_stops_after_three_fixes(self):
+        self.fix_clashes_until_stopped(self.clashing())
+
+    def test_resolved_restacks_leave_the_three_clash_fixes_at_ci(self):
         run = self.clashing()
+        clashing = (self.tools.tips, self.tools.absent)
+        for n in range(RESTACKS):
+            stacked_on_a_conflict(self, run)
+            self.tools.tips, self.tools.absent = {"workshop/de-0": f"below{n}"}, frozenset()
+            run = self.engine.advance(self.engine.restack(self.engine.store.load("repo", "DE-1")))
+            self.tools.conflict, self.tools.ancestor = False, True
+            run = self.finish_agent(run, run.step_agent, "restack", "VERDICT: DONE\n")
+        self.assertEqual(run.clashes, RESTACKS)
+        run.below, run.base, (self.tools.tips, self.tools.absent) = "", "main", clashing
+        run = self.engine.advance(run)  # `ci` pushes, and waits
+        self.assertEqual((run.current["id"], run.phase), ("ci", "pushed"))
+        self.fix_clashes_until_stopped(run)
+
+    def fix_clashes_until_stopped(self, run):
         for tip in range(RESTACKS):
             self.tools.tips, self.tools.absent = {"main": f"tip{tip}"}, frozenset({f"tip{tip}"})
             run = self.resolved(self.later(run))
@@ -2674,6 +2691,21 @@ class Stacked(Case):
         self.tools.tips = {branch: "new"}
         self.tools.ancestor, self.tools.conflict = False, True
         return self.engine.restack(run)
+
+    def test_an_agent_given_a_restack_conflict_counts_as_a_clash_and_a_clean_restack_does_not(self):
+        run = self.stacked()
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        run = self.engine.restack(run)
+        self.assertEqual((run.below_head, run.clashes), ("new", 0))
+        self.tools.tips, self.tools.conflict = {"workshop/de-0": "newer"}, True
+        self.assertEqual(self.engine.restack(run).clashes, 1)
+
+    def test_a_restack_agent_yet_to_start_is_not_counted_again_by_the_next_tick(self):
+        self.conflicted_onto("workshop/de-0")  # the save, then nothing: a crash, or no free slot
+        self.engine = self.fresh_engine()
+        tick.restack_all(self.engine)
+        run = self.engine.store.load("repo", "DE-1")
+        self.assertEqual((run.clashes, [s["id"] for s in run.pipeline["steps"]].count("restack")), (1, 1))
 
     def test_the_command_to_paste_after_repeated_conflicts_runs_nothing_in_the_name(self):
         run = self.conflicted_onto(NASTY, RESTACKS)

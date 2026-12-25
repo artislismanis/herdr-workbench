@@ -17,7 +17,7 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
+from .engine_base import delivers, has_priority, holding, pr_key, sharing, size_named, waits_reason, note_left_out
 from .gh_login import read_token
 from .keep import WATCH_DAYS
 from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
@@ -430,14 +430,17 @@ def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") 
     again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), claimed=claimed)
 
-def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run:
-    """The one fresh review of a delivery's draft PR. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
+def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run, head: str = "") -> Run:
+    """A fresh review of a delivery's draft PR at head. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
     name, number = repo_of(cfg, delivery.pr)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     key = f"rev-{number}"
-    delivery.reviewed_by = key  # before the start, so one that fails isn't tried again every tick
+    delivery.of_reply = bool(delivery.reviewed_by) or not delivery.wants_review
+    delivery.reviewed_by, delivery.review_head = key, head  # before the start, so one that fails isn't tried again every tick
     engine.save(delivery)
+    if engine.store.exists(name, key):
+        engine.replace_review(engine.store.load(name, key))
     source = IndependentSource(path, lambda: _ticket_of(engine.store, cfg, delivery))
     run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, delivery.pr), independent=True)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
@@ -479,8 +482,18 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     ladder, budget = fix_ladder(engine, cfg, name, url)
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True, ladder=ladder, budget=budget)
 
+def builds_pr(engine: Engine, run: Run, url: str) -> bool:
+    """Whether the run builds this PR. A restarted run has no link until `open-pr`, so GitHub is asked by its branch."""
+    pr = run.pr
+    if not pr and run.branch and pr_key(url).startswith(f"{github_repo(Path(run.repo_path)).lower()}#"):
+        pr = engine.tools.find_pr(Path(run.repo_path), run.branch)
+    return pr_key(pr) == pr_key(url)
+
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+    """A fix of the PR's clash, refused while the run that opened the PR is at work: docs/how-to/review-a-pr.md, "Keeping a PR green"."""
     name, number = repo_of(cfg, url)
+    if own := next((run for run in engine.store.all() if run.status == "running" and delivers(run) and builds_pr(engine, run, url)), None):
+        raise ToolError(f"{own.repo}/{own.key} opened {url} and is at work, so it fixes the clash itself. Try again once that run has finished or stopped.")
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     source = CiSource(path)
@@ -665,6 +678,13 @@ def load_held(cfg: dict[str, Any]) -> str:
 
 def set_room(engine: Engine, cfg: dict[str, Any]) -> None:
     engine.full = lambda: len(running(engine)) >= cfg.get("max_active", 2)
+
+    def check_waits(run: Run) -> str:
+        from .features import second_check  # here, as it imports this file
+
+        return second_check.waits_for(engine, cfg, run)
+
+    engine.check_waits = check_waits
 
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)

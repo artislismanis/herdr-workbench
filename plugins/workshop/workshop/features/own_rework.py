@@ -56,8 +56,12 @@ def _plan_stops(engine: Engine, run: Run) -> str:
     _, cards, problems = parse(report)
     if problems or len(cards) != 1:
         return "its card can't be read as one card"
+    if cards[0].built_on not in (None, *cards[0].fixes):
+        return "its `Fixes:` line leaves out the option the plan is built on"
     if cards[0].picked() not in cards[0].fixes:
         return "its card recommends no option that builds the plan as written"
+    if cards[0].built_on not in (None, cards[0].picked()):
+        return "its card recommends another option than the one the plan is built on"
     files, done = (re.findall(rf"^{label}:(.*)$", report, re.MULTILINE) for label in ("Changes files", "Changes a done line"))
     if not section(report, "rework plan") or len(files) != 1 or len(done) != 1:
         return NO_FORM

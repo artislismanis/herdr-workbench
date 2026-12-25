@@ -12,7 +12,7 @@ from ..pipeline import is_security, moves_branch
 from ..reason_codes import ON_HOLD
 from ..shell import ToolError
 from ..store import Run
-from . import Command
+from . import Command, hidden_check
 
 USAGE = "note <[repo/]key> <text> [--stop] [--no-done-line | --done-line <n> <new line>]"
 PLANNER = "tasks"
@@ -219,6 +219,8 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
     rewrite = bool(plan and writer and run.step >= run.index_of(hidden.STEP))
     moves = rewrite and at != hidden.STEP
     before, wrong = _stopped_for(run), ""
+    if rewrite:
+        hidden_check.forget(run)
     if going and stop or rewrite or going and run.diagnosis.get(at) == "asked":
         wrong = _end_work(engine, run)
     run.guidance.append({"text": text, "read": False, "planned": False, "by": by})

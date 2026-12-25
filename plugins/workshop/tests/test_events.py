@@ -81,6 +81,7 @@ class Events(unittest.TestCase):
         logged["finding"].add("cause")  # spread in only on a blocking finding
         logged["step"].add("peak_context")  # spread in only where a round recorded one
         logged["step"].add("together")  # spread in only for the two reviews
+        logged["step"].add("conflict")  # the store adds this, for an agent on a conflict
         logged["step"] |= {"arm", "model", "share", "effort", "trial", "decides", "guards", "later"}  # the store adds these, and `step` below, for a step on trial
         logged["trial_verdict"] |= verdict.logged(verdict._judged(verdict.Trial("qa", "a1"))).keys()
         logged["parked"].add("step")

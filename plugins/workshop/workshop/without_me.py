@@ -16,6 +16,7 @@ from .launch import acts_of, prepare_source
 from .pipeline import RISKS, SIZES
 from .prs import review_base
 from .shell import Offline, ToolError
+from .store import Run
 from .tools import LEAD_TAB
 
 
@@ -49,6 +50,11 @@ def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, 
     """The cell of the tickets a PR is for, or nothing where one of them has no size or no risk."""
     size, risk = rating(engine, cfg, name, tickets, began)
     return f"{size}-{risk}" if size and risk else ""
+
+
+def risk_now(engine: Engine, cfg: dict[str, Any], name: str, run: Run) -> str:
+    """The highest risk of the run's ticket, from its labels, prepare and the cell of the run."""
+    return rating(engine, cfg, name, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell)[1]
 
 
 def pr_tickets(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, dict[str, list[str]], str]:
@@ -132,6 +138,19 @@ def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pendi
     return set(cells) <= set(allowed(cfg, name, "admin"))
 
 
+DUE, RUNNING = "its independent review is due", "its independent review is running"
+NO_VERDICT = "no verdict came from its independent review of this commit"
+GAVE_NONE, NOT_ENDED = "its independent review gave no verdict", "its independent review hasn't ended"
+SOMEONE_ELSE, NONE_PASSED = "someone else pushed to it, and no AI review passed on that commit", "no AI review passed on this commit"
+UNREVIEWED = (SOMEONE_ELSE, NONE_PASSED, NO_VERDICT, GAVE_NONE)  # left to the person, as no AI review counts at the head
+
+
+def reply_pushes(history: list[dict[str, Any]], name: str, url: str) -> list[str]:
+    """The heads that reply runs on the PR pushed, oldest first."""
+    key = f"reply-{url.rstrip('/').rsplit('/', 1)[-1]}"
+    return [e["commit"] for e in history if e["type"] == "pushed" and (e["repo"], e["key"]) == (name, key) and "commit" in e]
+
+
 def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: str, left: str, checked: bool = False) -> str:
     """Why the reviews hold a merge the tick starts: features/land.md. head is the commit reviewed, now the one an update left and left the one the run pushed."""
     history = [e for e in engine.store.history() if e["repo"] == name]
@@ -139,18 +158,26 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
     if said[-1:] == ["CHANGES_NEEDED"]:
         return "an independent review of this commit asks for changes"
     runs = [r for r in engine.store.all() if r.repo == name and r.pr == url]
+    by_hand = any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history)
+    whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits
+    reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in whole)
+    if cell.endswith("-low") and head != left and not (checked or reviewed or by_hand) and head in reply_pushes(history, name, url):
+        if not (owner := next((r for r in runs if r.review_head == head), None)):
+            return DUE
+        review = engine.store.load(name, owner.reviewed_by) if engine.store.exists(name, owner.reviewed_by) else None
+        return RUNNING if review and review.status == "running" else NO_VERDICT
     for run in runs:
         if run.wants_review and (run.reviewed_by or not checked):
             other = engine.store.load(name, run.reviewed_by) if run.reviewed_by and engine.store.exists(name, run.reviewed_by) else None
             if not run.reviewed_by or other and other.landed in ("", "dropped") and not any(e["type"] == "independent_verdict" and e["key"] == other.key for e in history):
-                return "its independent review " + ("gave no verdict" if other and other.landed else "hasn't ended")
-    if any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history):
+                return GAVE_NONE if other and other.landed else NOT_ENDED
+    if by_hand:
         return "its ai-review was passed by hand"
-    whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits
-    reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in whole)
-    if reviewed or cell.endswith("-low") and head == left:
-        return ""
-    return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"
+    if not (reviewed or cell.endswith("-low") and head == left):
+        return SOMEONE_ELSE if cell.endswith("-low") else NONE_PASSED
+    if said[-1:] != ["PASS"] and engine.unread_fix(runs, history):
+        return "an agent worked on a conflict, and no AI review has passed since"
+    return ""
 
 
 def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:

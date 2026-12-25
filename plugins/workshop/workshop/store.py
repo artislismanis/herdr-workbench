@@ -149,7 +149,8 @@ class Run:
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
     base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
-    clashes: int = 0  # conflict fixes `ci` has started for this run
+    clashes: int = 0  # conflicts with the base that `ci` started a fix for, and conflicts in a restack that an agent was given
+    restack_clashes: int = 0  # the restacks among `clashes`, which the limit on fixes at `ci` leaves out
     clash_head: str = ""  # the branch's head when the last of those started
     fix_read: bool = False  # both reviewers have read this conflict fix, so the run skips its steps
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
@@ -171,9 +172,11 @@ class Run:
     rungs: dict[str, dict[str, Any]] = field(default_factory=dict)  # by build step id, where it is on that ladder: features/ladder.py
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
-    reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one
+    reviewed_by: str = ""  # the key of that review run, once it has started
+    review_head: str = ""  # the PR's head when that review started, so each head gets one
+    of_reply: bool = False  # that review is for a head a reply run pushed, past the one the cell asks for
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
-    risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
+    risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`, or that of the delivery an analysis took over from
     check_of: str = ""  # a second check: the key of the run whose commit it reads
     judged_at: int = 0  # the change time, in ns, of an independent review's report as its verdict was taken
     folder_ino: int = 0  # the inode of the run folder, as an agent was last given a step
@@ -250,6 +253,10 @@ class Run:
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
     hidden_red: list[dict[str, str]] = field(default_factory=list)  # the done lines, not passed yet, whose hidden test failed in the last proof
     passed_lines: list[dict[str, str]] = field(default_factory=list)  # those you passed, with your note, so their hidden test's failure sends nothing back
+    hidden_failed_before: list[str] = field(default_factory=list)  # the done lines red in the last proof that ran hidden tests: features/hidden_check.md
+    hidden_rewrites: list[str] = field(default_factory=list)  # the done lines whose test workshop has had written again, once each
+    hidden_rewriting: list[str] = field(default_factory=list)  # those the writer has yet to hand back
+    hidden_owed: bool = False  # the proof that sent them back had other faults too, which still go to the builder
 
     def __post_init__(self) -> None:
         self.fill_outcome()
@@ -417,6 +424,10 @@ class Run:
     def paired(self, step: dict[str, Any]) -> bool:
         """A step workshop adds is never one of the two, though it may share an `id`."""
         return not moves_branch(step) and any(step["id"] == one["id"] for one in self.reviewers() or ())
+
+    def on_conflict(self, step_id: str) -> bool:
+        """Whether this step is an agent that writes while the run is on a conflict, however it got into the pipeline."""
+        return (step_id == "restack" or bool(self.base_tip)) and any(s["id"] == step_id and s["kind"] == "agent" and not s.get("read_only") for s in self.pipeline["steps"])
 
     def read_state(self, step: dict[str, Any], said: str = "") -> str:
         """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""
@@ -664,6 +675,8 @@ class Store:
             run.ended(fields["step"], fields.get("verdict") or "done")
         if kind == "step":
             fields |= run.arms.get(fields["step"], {})
+            if run.on_conflict(fields["step"]):  # logged, as `_drop_clash_fix` takes the step out of the run
+                fields["conflict"] = True
         elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
             fields["step"] = run.current["id"]  # so a stop counts against its arm
         self._log(run.worktree or run.tidied_from, run.repo, run.key, kind, fields)

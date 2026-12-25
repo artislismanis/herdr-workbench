@@ -304,6 +304,7 @@ class Interventions:
         if step["id"] == hidden.STEP:
             self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
+            run.hidden_rewriting, run.hidden_owed = [], False  # a pass on past here leaves nothing to come back for
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
             run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
             run.hidden_red = []
@@ -391,6 +392,7 @@ class Interventions:
                 run.reads.pop(run.pipeline["steps"][to]["id"], None)  # it reads afresh, so an older verdict holds nothing
             run.sent_to(to)
             run.step, run.phase = to, ""
+            run.hidden_rewriting, run.hidden_owed = [], False
             self.store.event(run, "sent_to", step=run.current["id"], by=self.answered_by(), sender=step["id"], verdict="PASSED")
         elif agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
             report, verdict = agreed
@@ -535,8 +537,11 @@ class Interventions:
         return run
 
     def approve(self, run: Run, places: str = "") -> Run:
-        """places, at an analysis report's gate, replaces where the report proposed it goes."""
+        """places, at an analysis report's gate, replaces where the report proposed it goes. At the gate of a plan it holds the options picked."""
+        from .features import gate_pick  # here, as `workshop update` loads no feature file
+
         step = self._at_gate(run)
+        answer = gate_pick.settled(self, run, places)
         run.on_data = False
         if step["kind"] == "ci":
             self._log_answer(run, "approved")
@@ -586,6 +591,9 @@ class Interventions:
                 run.agreed.append(_agreed_as(found))
             return self._decided(run, "do")
         self._post(run, "Approved.")
+        said = self.store.files(run) / "answers.md"
+        if answer and not (said.exists() and said.read_text(encoding="utf-8").endswith(f"{answer}\n\n")):
+            self._note(run, "answers.md", answer)  # before the run moves on, so a kill between them loses nothing: features/gate_pick.md
         run.status, run.reason = "running", ""
         self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED", **self._peak_context(run, step))
         run.step, run.phase = run.step + 1, ""
@@ -781,6 +789,9 @@ class Interventions:
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
+        run.hidden_rewriting, run.hidden_owed = [], False
+        if hidden.in_pipeline(run.pipeline) and at <= run.index_of(hidden.STEP):
+            run.hidden_failed_before = []  # its tests are written again at your word, so a red after this is the first
         if found:
             run.sent_back, run.senders = found[0], found
             run.next_prompt = run.current["then"]["CHANGES_NEEDED"].get("prompt") or "fix.md"
@@ -1063,6 +1074,7 @@ class Interventions:
             "passed_lines": [{"line": line["line"], "note": line["note"]} for line in run.passed_lines],
             "left_out": list(run.left_out),
             "own_rework": run.own_rework,
+            "second_check_waits": self.check_waits(run),
             "design_note": run.noted,
             "pane": run.pane,
             "agent": run.agent,
@@ -1108,6 +1120,8 @@ class Interventions:
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         if facts["own_rework"]:
             lines.append(f"Rework started without your yes, as {facts['own_rework']}.")
+        if facts["second_check_waits"]:
+            lines.append(f"Second check: {facts['second_check_waits']}")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         why = {"listed": "it is on `never_holds`", "new": "that run only adds it to a class or dict", "stopped": "that run was stopped for you for an hour"}
         lines += [f"Held nothing: `{one['path']}`, shared with {one['run']}, as {why[one['why']]}." for one in facts["left_out"]]
