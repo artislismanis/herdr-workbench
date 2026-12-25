@@ -131,7 +131,9 @@ Below the rows, each trial has both arms side by side. The gap is the mean of th
 
 `cost` decides unless `decides` names another figure. With no `guards` set, `later_bugs` and `ci_failures` guard it. The deciding figure never guards itself. The newest run of the trial says which figures to use.
 
-A guard drops out if no ended run has a value for it. The print says which guards dropped out, and `--json` lists them in `no_value`. The deciding figure stays in. With `decides = "later_bugs"` and no second check, the verdict stays `too early`.
+In a repo with no second check, the verdict stays `too early` while `later_bugs` decides or guards. The print says which guards have no value, and `--json` lists them in `no_value`.
+
+To get a verdict there, set `guards = ["ci_failures"]` in the trial and leave `cost` to decide. The trial keeps its runs. The verdict changes only after a new run draws an arm.
 
 The first rule that fits gives the verdict:
 

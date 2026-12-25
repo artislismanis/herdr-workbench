@@ -108,6 +108,7 @@ class Verdicts(unittest.TestCase):
             ("nine runs in each", arms(*cheaper, count=9), (9, 9), 2),
             ("one arm alone", [e for n in range(12) for e in run(f"{n + 1}", "main")], (12, 0), 20),
             ("no ended run", arms(*cheaper, ended=False), (0, 0), 20),
+            ("no checked PR", arms(*cheaper, checked=False), (20, 20), 20),
             ("no checked PR on one arm", arms(cheaper[0], cheaper[1] | {"checked": False}), (20, 20), 20),
             ("half the PRs checked", arms(*cheaper, count=16, checked=lambda n: n % 2 == 0), (16, 16), 8),
         ):
@@ -116,25 +117,26 @@ class Verdicts(unittest.TestCase):
                 self.assertEqual((one["verdict"], (one["main_runs"], one["trial_runs"]), one["runs_to_come"]), ("too early", runs, more))
                 self.assertIn(f"Verdict: too early, about {more} more runs to come", verdict.render([one]))
 
-    def test_a_guard_that_no_run_has_a_value_for_holds_no_verdict_back(self):
-        dear, cheap, said = {"usd": around(100)}, {"usd": around(10)}, "No guard on later bugs a checked PR, as no ended run has a value for it"
-        named = {arm: drawn(arm, SETTINGS | {"guards": ["later_bugs"]}) for arm in ("main", "trial")}
-        for name, log, wanted, guards in (
-            ("a dearer trial", arms(cheap, dear, checked=False), "keep main", ["ci_failures"]),
-            ("a cheaper one", arms(dear, cheap, checked=False), "keep the trial", ["ci_failures"]),
-            ("a cheaper one with more red CI", arms(dear, cheap | {"red": 1}, checked=False), "keep main", ["ci_failures"]),
-            ("a guard the trial names", arms(cheap | {"on": named["main"]}, dear | {"on": named["trial"]}, checked=False), "keep main", []),
+    def test_a_guard_that_no_run_has_a_value_for_holds_the_verdict_until_guards_leaves_it_out(self):
+        dear, cheap, said = {"usd": around(100)}, {"usd": around(10)}, "No ended run has a value for later bugs a checked PR. If none ever will, leave `later_bugs` out of `guards`"
+        left_out = run("999", "main", ended=False, on=drawn("main", SETTINGS | {"guards": ["ci_failures"]}))
+        for name, log, wanted in (
+            ("a dearer trial", arms(cheap, dear, checked=False), "keep main"),
+            ("a cheaper one", arms(dear, cheap, checked=False), "keep the trial"),
+            ("a cheaper one with more red CI", arms(dear, cheap | {"red": 1}, checked=False), "keep main"),
         ):
             with self.subTest(name):
                 one = judged(log)
-                self.assertEqual((one["verdict"], one["runs_to_come"], one["guards"], one["no_value"]), (wanted, 0, guards, ["later_bugs"]))
+                self.assertEqual((one["verdict"], one["guards"], one["no_value"]), ("too early", ["later_bugs", "ci_failures"], ["later_bugs"]))
                 self.assertIn(said, verdict.render([one]))
-        self.assertEqual(judged(arms(dear, cheap, count=9, checked=False))["runs_to_come"], 2)
+                one = judged(log + left_out)
+                self.assertEqual((one["verdict"], one["main_runs"], one["trial_runs"], one["guards"], one["no_value"]), (wanted, 20, 20, ["ci_failures"], []))
+                self.assertNotIn("No ended run has", verdict.render([one]))
         for name, log in (("every PR checked", arms(dear, cheap)), ("one arm checked", arms(dear, cheap | {"checked": False})), ("no ended run", arms(dear, cheap, ended=False, checked=False))):
             with self.subTest(name):
                 one = judged(log)
                 self.assertEqual((one["guards"], one["no_value"]), (["later_bugs", "ci_failures"], []))
-                self.assertNotIn("No guard on", verdict.render([one]))
+                self.assertNotIn("No ended run has", verdict.render([one]))
 
     def test_a_small_share_takes_more_runs_to_fill_its_arm(self):
         log = [e for n in range(9) for arm in ("main", "trial") for e in run(f"{n + 1}{int(arm == 'trial')}", arm, on=drawn(arm, SETTINGS | {"share": 20}))]
