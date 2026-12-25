@@ -10,6 +10,7 @@ The list holds these:
 - Your own PR that the tick marked ready, then left to the Lead
 - Your own PR whose merge you cancelled
 - A question from the Lead
+- [Whether to queue a ticket](gate_pick.md#a-ticket-that-is-being-planned), once a pick settles its design
 - A red base, someone else's PR to review, and a PR of yours to fix, respond to or take out of draft
 
 A PR to fix, respond to or take out of draft gets no second entry to merge it. Where your merge go on it was dropped, `Why now` says so.
@@ -39,9 +40,12 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing. Give `1` where there is no recommendation. There are four such cases: a cancelled merge, a dropped go, a PR its second check holds and a ready PR the tick left to the Lead. `Why now` gives the reason |
 | A follow-up ticket | `1` files it and `2` skips it |
 | A question from the Lead | `yes`, a number, `talk` or your own words |
+| Whether to queue a ticket | `yes` or `1` queues the ticket. `no` or `2` leaves it at `designed` |
 | A `red`, `review`, `fix`, `respond` or `ready` entry | None. `decide` sends nothing and names the key or command to use |
 
-You can type the label of an option in place of its number. `talk it through` counts as `talk`. Other words you type at a gate reject it, apart from `yes` and `talk`. `decide` refuses words such as "approve the plan". It knows a list of them, so check how you phrase a change. For `Drop it` or a send back, it names the command to run.
+A card at a gate can name the option [the plan is built on](gate_pick.md). Each label then says what its pick does.
+
+You can type the label of an option in place of its number, with or without that text. `talk it through` counts as `talk`. Other words you type at a gate reject it, apart from `yes` and `talk`. `decide` refuses words such as "approve the plan". It knows a list of them, so check how you phrase a change. For `Drop it` or a send back, it names the command to run.
 
 An answer can wait while workshop is busy. A run can ask something new in that time. `decide` then sends the run nothing. It says the decision is gone. A merge sends the commit in the list instead.
 

@@ -1,0 +1,48 @@
+# A pick at a gate
+
+At the gate of a plan you pick an option on a card. The option the plan is built on approves the plan, and the build starts. Any other option sends the plan back.
+
+## The line on the card
+
+The agent that writes the plan can add a line to each card, such as `Built on: 1`. It has the number of the one option the plan is built on. The [prompt](../prompts/built-on.md) tells the agent to add it only if that option needs no change to the plan. Workshop gives that prompt only to an agent whose report you read at the gate of a plan.
+
+These count as no line, and the card opens all the same:
+
+- A blank line, or one that holds more than one number.
+- The number of an option the card does not have.
+- Two such lines on one card.
+
+With no line, each option sends the plan back as a change. The card of a rework then goes by [its `Fixes:` line](own_rework.md#your-pick-on-the-card).
+
+## The build starts, or the plan goes back
+
+A pick does the same on the board and through `workshop decide`. So does a click in the [question box of the Lead chat](without_me.md#settling-a-gate-on-your-click). Each option says what its pick does, such as `(starts the build)`. Workshop never sends that text to an agent.
+
+A report can hold more than one card. The build starts only where each pick is the option its card names. If any pick differs, the plan goes back with all your picks. `Agree` picks the option the plan is built on. Where one card lacks the line, the whole set works as if none had it.
+
+- `yes` at `decide` takes the recommended options. It starts the build only where those are the built-on ones.
+- `Start building` accepts the plan as it is, with no answer saved.
+- Words you type on the board stay a change to the plan.
+
+## Your pick goes to the next agents
+
+Workshop saves each question and the words of your pick in `answers.md`. It does so before the run leaves the gate. The test writer and the builder are told to treat that answer as settled.
+
+`workshop approve <key> <words>` takes only the words of the built-on option on the card as it stands. A pick from an old card starts no build.
+
+## A ticket that is being planned
+
+A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/tickets.md#backlog). There the pick settles the plan and never queues the ticket. A yes to a design is no yes to a build.
+
+Where the gate has the label `designed`, workshop then asks whether to queue the ticket. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. It holds the size and the risk. It also says what the ticket waits on and which runs share its files. A fact workshop can't read says `not known`, with the reason.
+
+- `yes` queues the ticket, under the rules of `workshop queue`.
+- `no` leaves it at `designed`.
+- The question goes once someone queues, starts or closes the ticket some other way.
+- A pipeline that goes on to a `queue` step asks there instead.
+
+## Gates that take no pick as a yes
+
+- An analysis report, or the proposals of a sweep.
+- A release, or a check after the merge.
+- A diff rule, or the push of a CI fix.

@@ -12,7 +12,7 @@ from ..pipeline import RISKS, SIZES
 from ..profiles import CELLS
 from ..shell import ToolError
 from ..without_me import allowed, queue_refusal
-from . import Command, question_guard
+from . import Command, gate_pick, question_guard
 
 LISTS = ("queue", "merge", "admin")
 
@@ -54,14 +54,17 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
         raise ToolError(f"Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     if engine.store.exists(name, key):
+        gate_pick.close_queue(engine, ticket)
         raise ToolError(f"{key} is already in delivery.")
     queued = source.queued()
     taken, new = engine.takes(source, name, key)
     if key in queued:
+        gate_pick.close_queue(engine, ticket)
         if not (taken := [one for one in taken if one not in queued]):
             return f"{key} is already queued."
         key = taken[0]  # a refusal names a ticket that can still be queued
     elif key not in taken:
+        gate_pick.close_queue(engine, ticket)
         raise ToolError(f"{key} is closed, so nothing was queued.")
     unqueued = tuple(one for one in taken if one not in queued)  # a label alone is no pass for the lead
     clicks = {}
@@ -72,6 +75,7 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
         raise ToolError(why)
     with question_guard.using(engine, list(clicks.values())):
         engine.put_in_queue(source, taken, new)
+    gate_pick.close_queue(engine, *(f"{name}/{one}" for one in taken))
     for one, click in clicks.items():
         engine.store.note(name, one, "queued_by_go", words=f"{click['question']}\n{click['said']}")
     return f"Queued {', '.join(f'{name}/{one}' for one in taken)}."

@@ -372,6 +372,36 @@ class Gates(Box):
         both = self.ask(("r/1", [("Go", "")]))
         self.assertEqual(both.count("\nr/1: Fix it\n"), 2, both)
 
+    def test_a_click_on_the_option_the_plan_is_built_on_starts_the_build(self):
+        built = TWO.replace("Recommendation", "Built on: 2\nRecommendation")
+        self.gate()
+        self.report(built)
+        box = self.told("r/1", "Go")
+        self.assertEqual(box[1][:2], [("Add a table", "Clean, but slower. (starts the build)"), ("Use the old one", "Quick, but mixed. (sends the plan back)")])
+        words = "Add a table. Clean, but slower."
+        self.assertIn(f"`workshop approve r/1 '{words}'`", self.click(box, "Add a table (Recommended)"))
+        for other in (("approve", "1"), ("approve", "1", "Use the old one. Quick, but mixed."), ("send-to", "1", "plan", words)):
+            self.assertEqual(self.settle(*other)[0], [], other)
+        self.assertEqual(self.settle("approve", "1", words)[0], [("approve", words)])
+        self.click(box, "Use the old one")
+        self.assertEqual(self.settle("answer", "1", "Use the old one. Quick, but mixed.")[0], [("reject", "Use the old one. Quick, but mixed.")])
+        number = str(next(one["number"] for one in self.listed() if one["ref"] == "r/1"))
+        self.click(box, "Add a table")
+        self.assertEqual(self.settle("decide", number, "yes")[0], [("approve", words)])
+
+    def test_clicks_on_several_questions_start_the_build_only_where_each_is_the_built_on_one(self):
+        built = TWO.replace("Recommendation", "Built on: 2\nRecommendation")
+        self.gate()
+        self.report(built + built.replace("table?", "name?"))
+        whys = self.ask(("r/1", [("Go", "")])).split("\nr/1: Fix it\n")[1:]
+        boxes = [(f"r/1: Fix it\n{why}", [("Add a table", "Clean, but slower. (starts the build if the other picks fit too)"), ("Use the old one", "Quick, but mixed. (sends the plan back)"), ("Agree", "")]) for why in whys]
+        for second, words, kind in (("Add a table", "Add a table. Clean, but slower.", "approve"), ("Agree", "Add a table. Clean, but slower.", "approve"), ("Use the old one", "Use the old one. Quick, but mixed.", "reject")):
+            with self.subTest(second):
+                self.assertEqual(self.ask(*boxes), "")
+                self.assertIn("is saved", self.answer({boxes[0][0]: "Add a table", boxes[1][0]: second}))
+                sent = f"Which table? Add a table. Clean, but slower.\nWhich name? {words}"
+                self.assertEqual(self.settle(*(("approve", "1", sent) if kind == "approve" else ("answer", "1", sent)))[0], [(kind, sent)])
+
     def test_the_text_of_the_refusal_opens_the_box_once_it_is_in_the_question(self):
         """The options keep their own descriptions, so the person reads each gain and cost in the question."""
         for reason, labels in (("Accept the plan?", ["Accept it"]), (f"plan asks: {TWO}", ["Use the old one", "Add a table", "Accept it"])):

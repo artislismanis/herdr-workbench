@@ -1,0 +1,124 @@
+"""At a gate, a pick of the option the plan is built on starts the build, and one that settles a design asks about the queue: gate_pick.md."""
+
+from typing import Any
+
+from .. import without_me as rules
+from ..backlog import SNAPSHOT
+from ..boardview import name, rank
+from ..card import SETTLES, SETTLES_IF, STARTS, STARTS_IF, Card, joined, parse
+from ..engine import STOPS, Engine
+from ..engine_base import at_gate
+from ..pipeline import contract_text
+from ..store import Run, read_state
+from . import asks, question_guard
+
+QUESTION = {"ask": str, "why_now": list, "begun": (int, float), "at": (int, float)}
+
+
+# The pick
+
+
+def on_a_plan(gate: dict[str, Any]) -> bool:
+    return gate["kind"] == "gate" and bool(gate.get("report")) and gate["id"] != "release" and not gate.get("rules") and not gate.get("proposals")
+
+
+def counts(run: Run, gate: dict[str, Any]) -> bool:
+    """Whether this gate asks about the plan of a ticket or of a rework. The others take no pick as a yes."""
+    return on_a_plan(gate) and not (run.reviewing or run.fixing or run.analysing or run.sweeping or run.merged_by or run.deployed)
+
+
+def told(run: Run, step: dict[str, Any]) -> bool:
+    """Whether the step's prompt asks for the line. A reply run's own prompts say it already."""
+    return not run.replying and any(gate.get("report") == step["id"] and counts(run, gate) for gate in run.pipeline["steps"])
+
+
+def listing(run: Run, step: dict[str, Any]) -> str:
+    return f"\n\n{contract_text('built-on.md').strip()}" if told(run, step) else ""
+
+
+def effect(run: Run, found: list[Card]) -> str:
+    """What a pick of the built-on option does, as its label says it, or nothing where a card of the gate names no such option."""
+    if not at_gate(run) or not counts(run, run.current) or not found or any(card.built_on is None for card in found):
+        return ""
+    alone = len(found) == 1
+    return (SETTLES if alone else SETTLES_IF) if run.preparing else STARTS if alone else STARTS_IF
+
+
+def settled(engine: Engine, run: Run, words: str) -> str:
+    """What `answers.md` says of a pick that approves the gate, or nothing for an approve with no pick. Raises where the words aren't the options the plan is built on now."""
+    if not words.strip() or not counts(run, run.current):
+        return ""
+    report = engine._report(run, run.pipeline["steps"][run.index_of(run.current["report"])])
+    _, found, problems = parse(report.read_text(encoding="utf-8", errors="replace") if report.exists() else "")
+    picks = [(card.ask, "approve", dict(card.options)[card.built_on]) for card in found] if not problems and effect(run, found) else []
+    built = joined("", picks)[1] if len(picks) > 1 else "".join(said for _, _, said in picks)
+    if not picks or question_guard.flat(words) != question_guard.flat(built):
+        raise KeyError(f"The plan of {name(run)} isn't built on that answer, so nothing was approved. `workshop needs-you` has its card as it is now. To accept the plan as it is, run `workshop approve {name(run)}`")
+    return "\n\n".join(f"Q: {ask}\n\nA: {said}" for ask, _, said in picks)
+
+
+def approve(engine: Engine, cfg: dict[str, Any], run: Run, words: str) -> Run:
+    """`workshop approve`, then the question on the queue where a pick settled a design and no later step asks it."""
+    steps, at = run.pipeline["steps"], run.step
+    asks_next = run.preparing and bool(words.strip()) and steps[at : at + 1] and steps[at].get("label") == "designed" and not any(step.get("queues") for step in steps[at + 1 :])
+    done = engine.approve(run, words)
+    if asks_next:
+        ask_queue(engine, cfg, done)
+    return done
+
+
+# The question on the queue
+
+
+def ask_queue(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
+    """Saves the question with its facts, as the list reads files alone. It shows once the run has left the ticket designed."""
+    ref = f"{run.repo}/{run.ticket}"
+    try:
+        facts = question_guard.ticket_facts(engine, cfg, ref)
+    except STOPS as failed:
+        facts = {"title": ref, "rated": f"Size and risk: not known, as they can't be read: {question_guard.flat(failed)}"}
+    lines = [facts["rated"], *question_guard.before_queue(engine, cfg, run.repo, run.ticket)]
+    try:
+        if run.ticket in rules.prepare_source(cfg, run.repo).queued():
+            return
+    except STOPS as failed:
+        lines.append(f"In the queue already: not known, as it can't be read: {question_guard.flat(failed)}")
+    with asks.locked_state(engine) as state:
+        state["queue"] = _kept(state) | {ref: {"ask": f"Queue {facts['title']}?", "why_now": lines, "begun": run.begun, "at": engine.clock()}}
+
+
+def _kept(state: dict[str, Any]) -> dict[str, Any]:
+    return found if isinstance(found := state.get("queue"), dict) else {}
+
+
+def queue_rows(engine: Engine, state: dict[str, Any], runs: list[Run], old: bool) -> list[asks.Found]:
+    """Each question on the queue that still stands. One whose ticket moved some other way goes, unless `old` says the runs may be out of date."""
+    kept = _kept(state)
+    if not kept:
+        return []
+    by, backlog = {name(run): run for run in runs}, read_state(engine.store, SNAPSHOT).get("repos", {})
+    found = []
+    for ref, entry in list(kept.items()):
+        repo, _, key = ref.partition("/")
+        prep = by.get(f"{repo}/prep-{key}")
+        if not asks.sound(entry, QUESTION) or ref in by or prep is None or prep.begun != entry["begun"] or prep.landed not in ("", "designed") or _moved(backlog.get(repo, {}), key, entry["at"]):
+            if not old:
+                del kept[ref]
+        elif prep.landed:
+            options = [(1, "Queue it", "queue", ""), (2, "Leave it designed", "", "")]
+            found.append(asks.Found(f"{asks.QUEUE_ROW}{ref}|{entry['at']}", "queue", entry["ask"], ref=ref, why_now=entry["why_now"], options=options, holds_up="Only this ticket waits.", order=(False, rank("decide")), holds=[ref], repo=repo, key=key))
+    return found
+
+
+def _moved(backlog: dict[str, Any], key: str, since: float) -> bool:
+    """Whether a read of the backlog since the question opened has the ticket queued, or no longer open."""
+    if backlog.get("polled_at", 0) <= since:
+        return False
+    column = next((item["column"] for item in backlog.get("items", []) if item["key"] == key), "")
+    return column in ("", "queued")
+
+
+def close_queue(engine: Engine, *refs: str) -> bool:
+    """Takes these questions off the list, and says whether one was there."""
+    with asks.locked_state(engine) as state:
+        return any([_kept(state).pop(ref, None) for ref in refs])
