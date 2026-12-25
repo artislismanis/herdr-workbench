@@ -27,6 +27,12 @@ status: draft
 
 Right before each force push, workshop compares its local branch with the branch on GitHub. It stops where the push would lose a change that someone else made. Workshop reads the reflog to tell who made a commit. The run made it only if its worktree wrote both the commit and its author line. A cherry-pick of their commit stays theirs. Without a reflog entry, workshop takes the commit as someone else's.
 
+An amend keeps the author line of a commit. If they amend one of the run, its copies count as theirs. The stop then lists the first author, as git does.
+
+A copy of the original counts as work of the run. That holds only where a rebase or amend in the worktree made it. A cherry-pick can't prove that, as its message can name any commit.
+
+An agent can squash their commit into one of the run. The change then counts as work of the run. A later push can lose it.
+
 A change of theirs counts as kept in one of these cases:
 
 - The files on the local branch already hold the change, down to the indentation.

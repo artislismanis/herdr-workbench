@@ -56,6 +56,7 @@ COMPARE_TIMEOUT = 60
 WRITTEN = re.compile(r"(?:commit|revert|am)\b|cherry-pick: (?!fast-forward$)|(?:merge|pull)\b.*: Merge made by|(?:rebase|pull)[^(]*\((?:pick|continue|reword|edit|squash|fixup|skip)\)")
 AUTHORED = re.compile(r"commit(?: \((?:initial|merge)\))?:|revert:|(?:merge|pull)\b.*: Merge made by")  # and with an author of its own, as a replay or an amend keeps the old one
 REBASE_TURN = re.compile(r"(?:rebase|pull)\b[^(:]*\((start|finish|abort)\):")
+PICKED = ("cherry-pick:", "commit (cherry-pick):")
 COPIED_FROM = re.compile(r"\(cherry picked from commit ([0-9a-f]{40,64})\)")
 # 100 reviews, as each reply you make to a thread is a review too.
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")  # the author_association of someone with a part in the repo
@@ -523,7 +524,7 @@ def _log_rows(work: Path, fields: str, *args: str) -> list[tuple[str, ...]]:
 
 
 def _replayed(work: Path, heads: list[tuple[str, ...]], known: list[str]) -> dict[str, str]:
-    """What each copy of a commit in this worktree was made from, by HEAD's log, newest first. Copies git can't tell apart are left out: docs/reference/safety.md."""
+    """What each copy of a commit in this worktree was made from, by HEAD's log, the oldest first. Copies git can't tell apart are left out: docs/reference/safety.md."""
 
     def named(state: str, *without: str) -> dict[tuple[str, ...], list[str]]:
         found: dict[tuple[str, ...], list[str]] = {}
@@ -542,7 +543,7 @@ def _replayed(work: Path, heads: list[tuple[str, ...]], known: list[str]) -> dic
             start = (was, sha) if turn[1] == "start" else ("", "")
         elif said.startswith("commit (amend):") and was != sha:
             made[sha] = was
-        elif said.startswith(("cherry-pick:", "commit (cherry-pick):")) and WRITTEN.match(said):
+        elif said.startswith(PICKED) and WRITTEN.match(said):
             if source := COPIED_FROM.findall(_log_rows(work, "%B", "-1", sha)[0][0]):
                 made[sha] = source[-1]
         was = sha
@@ -2881,11 +2882,18 @@ class Tools:
         heads, moves = (_log_rows(work, f"%H %gs {who}", "--walk-reflogs", at) for at in ("HEAD", ref))
         log = heads + moves
         written = {row[0] for row in log if WRITTEN.match(row[1])}
-        authored = {row[2:] for row in log if AUTHORED.match(row[1])}
-        found = [row for row in found if row[0] not in written or row[3:] not in authored]
+        authored = {row[0]: row[2:] for row in log if AUTHORED.match(row[1])}
+        # An author line shared with a commit made elsewhere proves nothing, nor does the source a pick names: docs/reference/safety.md.
+        shared = {tuple(author) for sha, *author in _log_rows(work, f"%H {who}", *dict.fromkeys(row[0] for row in log), "--not", *known) if sha not in written}
+        mine = set(authored.values()) - shared
+        found = [row for row in found if row[0] not in written or row[3:] not in mine]
         if not found:
             return []
-        made, kept = _replayed(work, heads, known), set()
+        made, kept, own = _replayed(work, heads, known), set(), set(authored)
+        copies = written - {row[0] for row in log if row[1].startswith(PICKED)}
+        for copy, source in made.items():
+            if copy in copies and source in own:
+                own.add(copy)
         for copy, in _log_rows(work, "%H", "--no-merges", ref, "--not", *known):
             while (copy := made.get(copy, "")) and copy not in kept:
                 kept.add(copy)
@@ -2901,7 +2909,7 @@ class Tools:
         lost = []
         for sha, short, above, *author in found:
             parents = above.split()
-            if sha in kept or len(parents) == 2 and merged(*parents) == self.head(work, f"{sha}^{{tree}}"):
+            if sha in own or sha in kept or len(parents) == 2 and merged(*parents) == self.head(work, f"{sha}^{{tree}}"):
                 continue
             # The parent that is on the base, so putting a merge back doesn't bring the base along.
             side = next((n for n, p in enumerate(parents) if not run("git", "rev-list", "--max-count=1", p, "--not", *known, cwd=work).strip()), 0)
