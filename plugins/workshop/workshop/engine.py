@@ -31,12 +31,13 @@ from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
 from .reason_codes import PUSHED_OVER, checked, code_of, is_cap
 from .review import decisions, proposed_places
+from .scanners import safe_name
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
 from .stops import mark
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
-from .tools import CommitRefused, Shadowed, Tools, slug
+from .tools import CommitRefused, Shadowed, Tools, slug, tracking_ref
 
 
 REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
@@ -122,6 +123,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
+            run.held_theirs = old.held_theirs
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
                 run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
@@ -518,14 +520,36 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
         self._park_look_alikes(run)
-        if (on := self.tools.current_branch(work)) and on != run.branch:
-            raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.", "changed")
+        self._park_off_branch(run, work)
         tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
         if self._overwrites(run, work, tip):
+            self._park_lost(run, work, tip)
             self.tools.force_push(work, run.branch, tip)
         else:
             self.tools.push(work, run.branch)
         run.pushed = self.tools.head(work)
+
+    def _park_off_branch(self, run: Run, work: Path) -> None:
+        if (on := self.tools.current_branch(work)) and on != run.branch:
+            raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.", "changed")
+
+    def _park_lost(self, run: Run, work: Path, tip: str) -> None:
+        """The last look before each force push over `tip`: it stops where the branch lacks a change of someone else."""
+        known = [run.below_head, *(tracking_ref(base) for base in (run.base, self._root_base(run)))]
+        if not tip:
+            return
+        # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
+        on_branch = [r for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch)]
+        sat = [*known, *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
+        if not run.held_theirs:
+            if not any(r.held_theirs for r in on_branch) and not self.tools.made_elsewhere(work, run.branch, tip, sat):
+                return
+            run.held_theirs = True
+            self.save(run)
+        if self.tools.lost_work(work, run.branch, tip, known) and (lost := self.tools.lost_work(work, run.branch, tip, sat)):
+            named = ", ".join(f"{one.commit} by `{safe_name(one.author)[:40]}`" for one in lost)
+            back = " && ".join(one.back for one in lost)
+            raise Park(f"{PUSHED_OVER} {run.branch}, and a push from here would drop work that isn't clearly this run's: {named}. Nothing was pushed. Run {back} in {work}, then retry. A run that hasn't stopped tries again by itself. To leave that work out, push the branch by hand.", "changed")
 
     def _overwrites(self, run: Run, work: Path, tip: str) -> bool:
         """Whether a push from here drops `tip`, the commit on origin. It stops where someone else pushed that."""

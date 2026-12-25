@@ -64,8 +64,8 @@ SCANNERS = (
 )
 
 
-def _safe(name: str) -> str:
-    return "".join(c if c.isprintable() and c != "`" else "?" for c in name)  # an agent chose the name, and it goes in a report
+def safe_name(name: str) -> str:
+    return "".join(c if c.isprintable() and c != "`" else "?" for c in name)  # someone else chose the name, and it goes in a report or a comment
 
 
 def _copy(work: Path, tree: Path, names: list[str]) -> dict[str, str]:
@@ -96,7 +96,7 @@ def _one(scanner: Scanner, tree: Path, config: Path, copies: dict[str, str], env
         found = []
         if scanner.each_file:  # ruff passes over a file that isn't UTF-8, with exit 0
             unread = [path for path in files if (data := (beside / path).read_bytes()).decode(errors="ignore").encode() != data]
-            found = [f"- `{scanner.name}` skipped `{_safe(copies[os.path.relpath(beside / path, tree)])}`, so nothing is known of it: it isn't UTF-8" for path in unread]
+            found = [f"- `{scanner.name}` skipped `{safe_name(copies[os.path.relpath(beside / path, tree)])}`, so nothing is known of it: it isn't UTF-8" for path in unread]
             files = [path for path in files if path not in unread]
             if not files:
                 return "\n".join(sorted(found))
@@ -105,7 +105,7 @@ def _one(scanner: Scanner, tree: Path, config: Path, copies: dict[str, str], env
             name = copies[os.path.relpath(os.path.realpath(beside / path), os.path.realpath(tree))]
             if not re.fullmatch(r"[\w.-]{1,80}", rule):
                 raise ValueError("odd rule name")
-            found.append(f"- `{scanner.name}` `{rule}`: `{_safe(name)}:{int(line)}`")
+            found.append(f"- `{scanner.name}` `{rule}`: `{safe_name(name)}:{int(line)}`")
     except (ToolError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):  # its words aren't passed on, as they can quote a file
         return f"- `{scanner.name}` skipped, so nothing is known: it failed, ran past {SECONDS} seconds or printed what workshop can't read"
     return "\n".join(sorted(set(found))) or f"- `{scanner.name}` found nothing"

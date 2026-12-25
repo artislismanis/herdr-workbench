@@ -53,7 +53,7 @@ To go on is to accept what the guard found. That has to be your own call.
 - No row has the `(recommended)` mark. The card says what you accept if you go on.
 - The question is the reason of the stop. The card leaves out what any agent wrote.
 - `workshop needs-you` gives no recommended option. `workshop decide <number> yes` is refused.
-- One stop accepts nothing: `Someone else pushed to` the branch. A retry there stops the run again until you merge their commits into the worktree.
+- One stop accepts nothing: `Someone else pushed to` the branch. A retry there stops the run again until the worktree has their work. Merge their commits into it. Where the stop gives a command, run that instead.
 
 ## A card the board can't read
 
