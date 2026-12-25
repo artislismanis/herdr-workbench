@@ -101,7 +101,7 @@ Each kind of stop takes the commands that fit it:
 
 Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any the row lacks. It changes nothing and prints the commands that fit. The board, the cards and `/ai` comments go by the same table, which is `FITS` in `stops.py`.
 
-A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. It leaves out `send-to` where no step can be named. That goes for a sweep proposal, a gate after the merge or deploy, and a second check.
+A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. It leaves out `send-to` where no step can be named. That goes for a sweep proposal, a gate after the merge or deploy, and a second check. A run that waits at a gate can't take `retry`. If no command is left, use `drop`.
 
 - The kind comes from the state, step and [reason code](run-files.md#what-reads-the-reason-code) of the run, never from the text of the stop.
 - A step ends with a question where an agent step stopped with the code `question`. Any other run with `stop` in `held_as` is a failure.
@@ -113,7 +113,7 @@ A row is the most a stop takes. Workshop leaves out `override` where a pass by h
 
 `workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 
-`workshop answer`: Answers an agent's question. Where the step ended with the question, it starts again with your words in its prompt. An agent still in its pane gets them there. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
+`workshop answer`: Answers an agent's question. Where the step ended with the question, it starts again with your words in its prompt. An agent still in its pane gets them there. If another step has to run first, your words wait for the step that asked. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 

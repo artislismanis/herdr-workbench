@@ -13,10 +13,12 @@ import test_send_to
 from workshop import __main__ as cli, stops
 from workshop.board import Board
 from workshop.card import spell
-from workshop.engine_base import MOVED, PLACES
-from workshop.features import catch_up, hold
+from workshop.engine_base import MOVED, PLACES, at_gate, fix_step, usual
+from workshop.features import asks, catch_up, hold
 from workshop.launch import state_root
 from workshop.pipeline import load
+from workshop.reason_codes import leaked, own_code
+from workshop.shell import ToolError
 from workshop.sources import Comment
 from workshop.stopcards import cards
 from workshop.tick import tick
@@ -37,6 +39,46 @@ STANDS = {
 SENT = {"approve": (), "send-to": ("tasks", "No"), "answer": ("Yes",), "retry": ("Go on",), "override": ("Fine",)}
 ACTS = ("approve", "send_to", "answer", "retry", "accept", "reject", "wait_on_data", "close_offer")
 TEXTS = ("It failed.", "tasks asks: Which API?", "Accept the plan?", "The budget is spent.", "The AI review needs your call.", "someone else has pushed", "", "Push the fix?")
+TOOK = {
+    stops.GATE: ("send-to",), stops.OPEN_GATE: ("send-to",), stops.QUESTION: (), stops.REVIEW_QUESTION: ("send-to",), stops.PAGE: ("retry", "send-to"),
+    stops.FAILURE: ("retry", "override", "send-to"), stops.EDIT: ("retry", "override", "send-to"),
+}  # a copy of what each kind took before a stopped step could take an answer
+
+
+def old_kind(run):
+    """A copy of `stops.kind` from before a stopped step could take an answer."""
+    if run.stands == "stop":
+        return stops.FAILURE
+    if run.found_late:
+        return stops.QUESTION
+    if run.over_budget or own_code(run) in ("budget", "broken"):
+        return stops.FAILURE
+    if run.edit_digest:
+        return stops.EDIT
+    if at_gate(run):
+        return stops.GATE if usual(run) else stops.OPEN_GATE
+    if run.analysing and run.current is None:
+        return stops.PAGE
+    return stops.REVIEW_QUESTION if fix_step(run) else stops.QUESTION
+
+
+def took(engine, run):
+    """A copy of the old checks: each `retry`, `override` and `send-to <step>` that had an effect at this stop."""
+    steps, at, kind = run.pipeline["steps"], run.current or {}, (run.current or {}).get("kind", "")
+    retry = not (kind in ("gate", "ci") and run.stands == "wait")
+    override = kind in ("agent", "command", "proof") or engine._watching_stopped(run)
+    found = [name for name, can in (("retry", retry), ("override", override)) if can and name in TOOK[old_kind(run)]]
+    if "send-to" not in TOOK[old_kind(run)] or run.check_of or run.merged_by or run.deployed or at_gate(run) and at.get("proposals"):
+        return found
+    to = [step["id"] for step in steps[: run.step] if step["kind"] != "gate"] + [usual(run)] * at_gate(run)
+    if not at_gate(run) and kind != "gate" and override and not leaked(run):
+        for step in steps[run.step + 1 : run.until or None]:
+            if step["kind"] == "gate" or step["kind"] in ("ci", "copilot") and not run.pr:
+                break
+            to.append(step["id"])
+            if step["kind"] not in ("agent", "command", "proof"):
+                break
+    return found + [f"send-to {step}" for step in dict.fromkeys(filter(None, to)) if at_gate(run) or retry and step != at.get("id")]
 
 
 class Table(test_send_to.Sends):
@@ -285,6 +327,47 @@ class Table(test_send_to.Sends):
                         self.assertEqual(code_, 0, err)
                         walked += 1
         self.assertGreater(walked, 1000)
+
+    def test_a_command_that_worked_at_a_stop_before_it_took_an_answer_still_works(self):
+        dice, seen = random.Random(1257), {}
+        for turn in range(250):
+            pipeline = dice.choice(PIPELINES)
+            step, status = dice.choice([*(one["id"] for one in load(pipeline)["steps"]), ""]), dice.choice(("stop", "stop", "wait"))
+            fields = {
+                "reason_code": dice.choice(("question", "question", "", "unknown", "budget", "rounds", "broken", "changed")), "reason": dice.choice(list(filter(None, TEXTS))),
+                "over_budget": dice.random() < 0.15, "found_late": dice.random() < 0.05, "edit_digest": dice.choice(("", "", "", "abc")), "merged_by": dice.choice(("", "", "", "them")),
+                "pr": dice.choice(("", "https://github.com/o/r/pull/9")),
+            }
+            state = (pipeline, step, status, fields)
+            worked = took(self.engine, self.walked(*state[:3], **fields))
+            for name in ("retry", "override", "send-to"):
+                if not (commands := [one for one in worked if one.partition(" ")[0] == name]):
+                    continue
+                command, run = dice.choice(commands), self.walked(*state[:3], **fields)
+                with self.subTest(turn=turn, state=state, command=command):
+                    code, _, err = self.run_main(*spell(command, "repo/DE-1", "Go on"), **TERMINAL)
+                    self.assertEqual(code, 0, err)
+                    self.assertNotEqual(self.engine.store.find("repo/DE-1"), run)
+                at = name, stops.kind(run)
+                seen[at] = seen.get(at, 0) + 1
+        for name in ("retry", "override", "send-to"):
+            for kind in (stops.STEP_QUESTION, stops.FAILURE):
+                self.assertGreater(seen.get((name, kind), 0), 5, (name, kind))
+
+    def test_a_stop_that_takes_no_command_names_drop_alone(self):
+        for state in (("sweep-docs", "decide", {}), ("gated", "approve", {"merged_by": "them"})):
+            with self.subTest(state=state):
+                run = self.walked(state[0], state[1], "wait", reason_code="broken", **state[2])
+                self.assertEqual((stops.takes(self.engine, run), stops.ways(self.engine, run)), ((), "`workshop drop repo/DE-1`"))
+                before = self.all_of_it()
+                code, _, err = self.run_main("retry", "repo/DE-1", "Go on", **TERMINAL)
+                self.assertEqual((code, "Use `workshop drop repo/DE-1`." in err, self.all_of_it()), (1, True, before), err)
+                self.assertEqual(self.engine.choices_data(run), {"options": [], "typed": {}})
+                self.assertIn("d on the board drops it", self.engine.explain(run))
+                self.assertEqual([(card.options, card.typed, card.command) for card in cards(self.engine, run)], [((), "", "")])
+                with self.assertRaisesRegex(ToolError, r"Decision 1 takes no answer\. Run `workshop drop repo/DE-1`\.$"):
+                    asks.decide_one(self.engine, {}, "1", asks.run_row(self.engine, run, [], [run], False), "Go on")
+                self.assertEqual(self.run_main("drop", "repo/DE-1", **TERMINAL)[0], 0)
 
     def test_no_agent_reads_an_answer_at_another_kind_of_step(self):
         for status in ("stop", "wait"):

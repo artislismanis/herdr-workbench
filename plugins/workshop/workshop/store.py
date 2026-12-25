@@ -136,7 +136,7 @@ class Run:
     prod_checked: float = 0.0  # when workshop last looked for its merge in prod
     wake_at: float = 0.0  # a step that said LATER runs again from then
     queued_at: float = 0.0  # when you answered with every slot full: the run takes no slot until a tick resumes it
-    queued_prompt: str = ""  # an answer not yet sent: it waits for a free slot, or for the prompt of the step that starts again
+    queued_prompt: str = ""  # what its agent is told when it resumes
     stalled: bool = False  # a working agent with no new commit for stall_minutes
     stall_head: str = ""  # the commit the stall clock last saw
     stall_since: float = 0.0  # when that commit was first seen

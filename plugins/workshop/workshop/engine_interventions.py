@@ -324,6 +324,7 @@ class Interventions:
         for name, module in features.having("step_passed").items():
             self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
         self.store.event(run, "overridden", step=step["id"], note=spoken(note))
+        step.pop("answered", None)
         run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
@@ -382,7 +383,6 @@ class Interventions:
         self._keep_guidance(run, note)
         self._let_go(run)
         run.stands, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "working", "", 0.0, "", 0.0, False
-        run.queued_prompt = ""  # an answer for the step it leaves
         if step["id"] != "restack":  # its saved prompt is for the step after it
             run.next_prompt = ""
         if paired := [one["id"] for one in taken if run.paired(one)]:
@@ -816,7 +816,9 @@ class Interventions:
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
-        run.hidden_rewriting, run.hidden_owed, run.queued_prompt = [], False, ""
+        run.hidden_rewriting, run.hidden_owed = [], False
+        for one in run.pipeline["steps"] if afresh else [run.current or {}]:
+            one.pop("answered", None)
         if hidden.in_pipeline(run.pipeline) and at <= run.index_of(hidden.STEP):
             run.hidden_failed_before = []  # its tests are written again at your word, so a red after this is the first
         if found:
@@ -931,13 +933,17 @@ class Interventions:
             return run
         return self._send_answer(run, prompt)
 
+    def _start_with(self, run: Run, prompt: str) -> None:
+        """The step starts again with your answer in its prompt. The step itself keeps the answer, as another can run first."""
+        run.phase, run.current["answered"] = "", "\n\n".join(filter(None, [run.current.get("answered"), prompt]))
+
     def _send_answer(self, run: Run, prompt: str) -> Run:
         step = run.current
         self._move(run, "working")
         agent = run.step_agent or run.agent
         try:
             if run.phase != "prompted" or self.tools.agent_status(agent) == "gone":
-                run.phase, run.queued_prompt = "", prompt  # the step starts again with these words in its prompt
+                self._start_with(run, prompt)
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
                 if run.talk_pane:  # the talk wrote its token over the agent's own settings
@@ -947,7 +953,7 @@ class Interventions:
                 self._new_turn(run, agent, prompt)
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
-            run.phase, run.queued_prompt = "", prompt
+            self._start_with(run, prompt)
         except STOPS as stop:
             self._park(run, self._prompt_failed(run, step, stop), code_of(stop))
         self.save(run)
@@ -1085,7 +1091,8 @@ class Interventions:
         if self.delivered(run):
             return "With reviewers. Ask for review if nobody's assigned. It lands when the PR merges, and its worktree goes then"
         options, typed, _ = self.choices(run)
-        return "a on the board to answer: " + ", ".join([*(label for label, _, _ in options), typed]) + ". d drops it"
+        said = ", ".join(filter(None, [*(label for label, _, _ in options), typed]))
+        return f"a on the board to answer: {said}. d drops it" if said else "d on the board drops it"
 
     def facts(self, run: Run) -> dict[str, Any]:
         """Everything `explain` says about a run, as data. `explain` writes its text from this, so the two can't drift."""
@@ -1124,7 +1131,7 @@ class Interventions:
             name, _, step = command.partition(" ")
             return {"command": name} | ({"step": step} if step else {})
 
-        return {"options": [{"label": label, **named(cmd), "words": words} for label, cmd, words in options], "typed": {"label": typed, **named(command)}}
+        return {"options": [{"label": label, **named(cmd), "words": words} for label, cmd, words in options], "typed": {"label": typed, **named(command)} if command else {}}
 
     def explain(self, run: Run) -> str:
         facts = self.facts(run)

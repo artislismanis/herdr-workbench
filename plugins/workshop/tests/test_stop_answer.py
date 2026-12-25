@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import test_reviews_together
 import test_send_to
 from workshop import __main__ as cli
 from workshop.engine_base import MERGING, Park
@@ -65,7 +66,7 @@ class Answers(test_send_to.Sends):
     def test_your_words_are_sent_once(self):
         run = self.ended("tasks")
         run = self.engine.answer(run, "Use v2")
-        self.assertEqual(run.queued_prompt, "")
+        self.assertNotIn("answered", run.current)
         (self.kept() / "tasks.md").write_text("Done.\n\nVERDICT: READY\n", encoding="utf-8")
         self.tools.statuses[run.agent], before = "idle", len(self.tools.prompts)
         self.assertEqual(self.engine.advance(run).current["id"], "build")
@@ -78,7 +79,7 @@ class Answers(test_send_to.Sends):
                 self.tools.statuses[run.agent] = "gone"
                 with mock.patch.object(self.engine, "_prompt_agent", side_effect=Park("No pane.", "broken")):
                     run = self.engine.answer(run, "Use v2")
-                self.assertEqual((run.stands, "Use v2" in run.queued_prompt), ("stop", True))
+                self.assertEqual((run.stands, "Use v2" in run.current["answered"]), ("stop", True))
                 before = len(self.tools.prompts)
                 code, _, err = self.run_main(command[0], "repo/DE-1", *command[1:], **TERMINAL)
                 self.assertEqual((code, self.now_at()), (0, ("working", "build")), err)
@@ -116,6 +117,42 @@ class Answers(test_send_to.Sends):
         before = len(self.tools.prompts)
         self.assertEqual(self.run_main("answer", "repo/DE-1", "Use v2", **TERMINAL)[0], 0)
         self.assertEqual((self.engine.store.read(MERGING), self.engine.store.find("repo/DE-1").passed, len(self.tools.prompts)), ({}, {}, before + 1))
+
+
+class AnotherStepFirst(test_reviews_together.Case):
+    def stopped(self):
+        """A run whose `qa` ended with a question."""
+        self.run.pipeline["steps"][3] |= {"verdict": ["PASS", "BLOCKED"], "then": {"BLOCKED": {"park": "It asks."}}}
+        self.through("Done\n", test_reviews_together.PASS, test_reviews_together.PASS, test_reviews_together.report("BLOCKED"))
+        self.assertEqual((self.run.stands, self.at(), self.run.reason_code), ("stop", "qa", "question"))
+
+    def test_a_clash_fix_put_in_front_leaves_your_words_for_the_step_that_asked(self):
+        self.stack()
+        self.stopped()
+        self.clash_below()
+        self.run = self.engine.answer(self.run, WORDS)
+        self.assertEqual(self.at(), "restack")
+        self.assertNotIn(WORDS, self.sent("restack"))
+        self.tools.ancestor, self.tools.conflict = True, False
+        self.finish(test_reviews_together.report("DONE"))
+        while self.at() != "qa":
+            self.assertNotIn(WORDS, self.sent(self.at()))
+            self.finish(test_reviews_together.PASS)
+        self.assertIn(WORDS, self.sent("qa"))
+
+    def test_your_words_outlast_an_answer_to_the_step_that_ran_first(self):
+        self.stopped()
+        self.tools.build, self.tools.fixed = self.tools.build + 1, ["a.py"]
+        self.run = self.engine.answer(self.run, WORDS)
+        self.assertEqual(self.at(), "ai-review")
+        self.engine._park(self.run, "ai-review asks for your call.", "question")
+        self.tools.statuses[self.run.step_agent] = "gone"
+        self.run = self.engine.answer(self.run, "It is fine")
+        self.assertIn("It is fine", self.sent("ai-review"))
+        while self.at() != "qa":
+            self.finish(test_reviews_together.PASS)
+        self.assertIn(WORDS, self.sent("qa"))
+        self.assertNotIn("It is fine", self.sent("qa"))
 
 
 for name in [name for name in dir(test_send_to.Sends) if name.startswith("test_")]:

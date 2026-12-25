@@ -74,6 +74,8 @@ def only_fitting(choices: Callable[[Any, Run], Choices]) -> Callable[[Any, Run],
 
     @wraps(choices)
     def offered(engine: Any, run: Run) -> Choices:
+        if kind(run) and not takes(engine, run):
+            return [], "", ""
         options, typed, command = choices(engine, run)
         return [one for one in options if fits(engine, run, one[1])], typed, command if fits(engine, run, command) else takes(engine, run)[0]
 
@@ -92,7 +94,9 @@ def reply(engine: Any, run: Run, text: str, where: str) -> tuple[str, str, Calla
 
 
 def ways(engine: Any, run: Run, mark: str = "", but: str = "") -> str:
-    """The commands that fit, as you would type them. `mark` opens a comment on the work item."""
+    """The commands that fit, as you would type them, or `drop` where none does. `mark` opens a comment on the work item."""
+    if kind(run) and not takes(engine, run):
+        return f"`workshop drop {run.repo}/{run.key}`"
     found = []
     for name in takes(engine, run):
         said = mark and name in IN_COMMENTS and not at_gate(run)
