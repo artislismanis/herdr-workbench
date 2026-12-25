@@ -551,7 +551,7 @@ class Card(unittest.TestCase):
             self.board.press(CTRL_R)
             self.board.press(CTRL_D)
         self.board.pending, self.board.refreshing = [], False  # the fake thread never ran the review
-        self.board.press(10)
+        self.sent()
         answered = [e for e in self.store.history() if e.get("what") == "answered"]
         self.assertEqual([(e["key"], e["reports"], e["diffs"]) for e in answered], [("1", 1, 1)])
 
