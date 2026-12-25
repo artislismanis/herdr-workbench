@@ -82,7 +82,8 @@ def _week(log: list[dict[str, Any]], end: float, claimed: dict[tuple[str, str], 
     ends = {_ticket_of(e): e for e in past if (e["type"] == "claimed" or ended_as(e) == "dropped") and not NO_MERGE.fullmatch(e["key"])}
     dropped = {ticket for ticket, e in ends.items() if ended_as(e) and spent_at(e) >= end - WEEK} - {f"{repo}/{key}" for repo, key in first}
     merged = {f"{m.repo}/{m.key}": spent_at(m.event) for m in every}
-    lost = [e for e in past if e["type"] == "spent" and _ticket_of(e) in dropped and spent_at(e) > merged.get(_ticket_of(e), 0)]
+    dropped -= merged.keys() - {_ticket_of(e) for e in past if e["type"] == "claimed" and spent_at(e) > merged.get(_ticket_of(e), 0)}
+    lost =[e for e in past if e["type"] == "spent" and _ticket_of(e) in dropped and spent_at(e) > merged.get(_ticket_of(e), 0)]
     return Week(
         merged=len(first),
         hours=median(hours) if hours else None,
