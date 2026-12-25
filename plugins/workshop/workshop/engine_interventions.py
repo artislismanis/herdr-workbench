@@ -151,7 +151,7 @@ class Interventions:
         if word == "retry" and not self.can(run, word):
             raise stops.Refused(f"{run.key} is at a gate: use {stops.ways(self, run)}")
         if word == "override" and not self.can(run, word) and not (timed and _on_files(run)):
-            raise stops.Refused(f"{run.key} has no stopped step to pass. Use {stops.ways(self, run) or 'no command'}")
+            raise stops.Refused(f"{run.key} has no stopped step to pass. Use {stops.ways(self, run) or f'`workshop drop {run.repo}/{run.key}`'}")
 
     def can(self, run: Run, command: str) -> bool:
         """Whether this command can act at the run's stop, whatever its kind takes."""
@@ -715,7 +715,7 @@ class Interventions:
         if not gated:
             self._check(run, "retry")
             if run.current and to == run.current["id"]:
-                if stops.fits(self, run, "retry") and not self.prompt_up(run, retry=True):
+                if stops.fits(self, run, "retry") and not stops.prompted(self, run, retry=True):
                     raise KeyError(f"{name} is stopped at {to}. `workshop retry {name}` runs it again")
                 use, but = stops.lead(self, run)
                 raise KeyError(f"{name} is stopped at {to}. {use} {stops.ways(self, run, but=('send-to', *but))}")
@@ -729,7 +729,7 @@ class Interventions:
         if to in back:
             return self.retry(run, note, accept_hooks=accept_hooks, to=to)
         if leaked(run):
-            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out{', answer the prompt in the pane of its agent' if self.prompt_up(run, retry=True) else ''}, then `workshop retry {name}`")
+            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out{', answer the prompt in the pane of its agent' if stops.prompted(self, run, retry=True) else ''}, then `workshop retry {name}`")
         self._check(run, "override")
         at = next(at for at, step in enumerate(run.pipeline["steps"]) if at > run.step and step["id"] == to)
         past = self._past(run, at)

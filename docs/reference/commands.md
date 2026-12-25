@@ -136,7 +136,7 @@ An agent can be at a prompt in its pane, such as one for a permission. herdr the
 
 - Where the prompt stopped the run, answer it in the pane. The run carries on once the agent finishes, unless it is on hold.
 - At any other stop, answer the prompt in the pane. Then send your words again.
-- A `retry` that starts a new agent is still taken. The new agent gets your note.
+- A `retry` that starts a new agent is taken, and that agent gets your note. While an answer is queued, workshop still refuses a `retry` to the agent at the prompt.
 - An answer already on its way, such as a queued one, is kept. The run stops at the prompt. Once you answer it and the agent finishes, workshop sends the answer.
 - An offer to teach auto mode doesn't count, as workshop closes it.
 

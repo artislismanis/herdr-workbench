@@ -30,6 +30,7 @@ FITS = {
     EDIT: ("apply-edit", "retry", "override", "send-to"),
     PAGE: ("published", "retry", "send-to"),
 }
+QUEUED = ("retry", "send-to")  # what a run whose answer waits for a free slot takes, though it isn't stopped
 TAKES = {"approve": "", "send-to": '<step> "<note>"', "answer": '"<text>"', "retry": '"<note>"', "override": '"<note>"', "apply-edit": "", "published": '<publisher> "<link>"'}  # a command that isn't here keeps its own rules
 IN_COMMENTS = ("answer", "retry", "override", "send-to")  # a comment settles no gate
 
@@ -63,8 +64,8 @@ def kind(run: Run) -> str:
 
 
 def takes(engine: Any, run: Run) -> tuple[str, ...]:
-    """The row of the stop, less what can't act on this run."""
-    return tuple(name for name in FITS.get(kind(run), ()) if engine.can(run, name))
+    """The row of the stop, or of a queued answer, less what can't act on this run."""
+    return tuple(name for name in FITS.get(kind(run), QUEUED if run.queued_at else ()) if engine.can(run, name))
 
 
 def fits(engine: Any, run: Run, command: str) -> bool:
@@ -109,12 +110,17 @@ def ways(engine: Any, run: Run, mark: str = "", but: tuple[str, ...] = ()) -> st
     return " or ".join(filter(None, [", ".join(found[:-1]), *found[-1:]]))
 
 
+def prompted(engine: Any, run: Run, retry: bool = False) -> bool:
+    """Whether a prompt in the pane is in the way of an answer, or of a `retry`. The one place that asks, and a queued answer takes a `retry` alone."""
+    return bool(kind(run) or retry and run.queued_at) and engine.prompt_up(run, retry)
+
+
 def lead(engine: Any, run: Run, verb: str = "use") -> tuple[str, tuple[str, ...]]:
     """The words a refusal puts before the commands that fit, and those to leave out, as a prompt in the pane decides both."""
-    retry = bool(kind(run)) and engine.prompt_up(run, retry=True)
+    retry = prompted(engine, run, retry=True)
     if kind(run) == PROMPT:
         return f"If the prompt is still up, answer it in the pane, and the run carries on by itself. Or {verb}", ("retry",) if retry else ()
-    if retry or kind(run) and engine.prompt_up(run):
+    if retry or prompted(engine, run):
         return f"Answer the prompt in the pane of its agent first. Then {verb}", ()
     return verb.capitalize(), ()
 
@@ -130,6 +136,6 @@ def check(engine: Any, run: Run, command: str, mark: str = "") -> None:
 
 def reach(engine: Any, run: Run, retry: bool = False) -> None:
     """Refuses words for an agent that sits at a prompt in its pane, as herdr would, before anything changed."""
-    if kind(run) and engine.prompt_up(run, retry):
+    if prompted(engine, run, retry):
         then = "the run carries on by itself" if kind(run) == PROMPT else "send this again"
         raise Refused(f"The agent of {run.repo}/{run.key} is at a prompt in its pane, so it can't take this. Nothing was done. Answer the prompt in the pane, and {then}.")

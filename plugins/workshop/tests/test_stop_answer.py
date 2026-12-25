@@ -259,6 +259,46 @@ class PromptUp(test_send_to.Sends):
                     code, _, err = self.run_main(command, "repo/DE-1", "Use v2", **TERMINAL)
                     self.assertEqual((code, self.now_at()[0]), (0, "working"), err)
 
+    def queued(self, step, status="blocked"):
+        """A real run whose answer waits for a slot, as herdr was silent, and whose agent then has this status."""
+        run = self.asking(step)
+        self.engine.full, self.tools.unanswered = lambda: True, {self.agent}
+        self.assertTrue(self.engine.answer(run, "Use v2").queued_at)
+        self.tools.statuses[self.agent], self.tools.unanswered = status, set()
+
+    def test_each_command_a_send_to_its_own_step_names_works_where_an_answer_is_queued(self):
+        for step, status in itertools.product(("tasks", "build", "ai-review"), ("blocked", "idle", "gone")):
+            with self.subTest(step=step, status=status):
+                self.queued(step, status)
+                before = self.all_of_it()
+                code, _, err = self.run_main("send-to", "repo/DE-1", step, "Use v2", **TERMINAL)
+                self.assertEqual((code, self.all_of_it()), (1, before), err)
+                self.assertEqual(re.findall(r"`workshop ([a-z-]+) ", err), ["retry"])
+                first = "Answer the prompt in the pane of its agent first" in err
+                self.assertEqual(first, (step, status) == ("tasks", "blocked"))  # the others start a new agent
+                if first:
+                    self.tools.statuses[self.agent] = "idle"
+                code, _, err = self.run_main("retry", "repo/DE-1", "Use v2", **TERMINAL)
+                self.assertEqual((code, self.now_at()), (0, ("working", step)), err)
+
+    def test_a_retry_of_a_queued_answer_at_a_prompt_is_refused_and_the_answer_still_goes(self):
+        self.queued("tasks")
+        before, sent = self.all_of_it(), len(self.tools.prompts)
+        said = self.say("terminal", "retry")
+        self.assertIn("Nothing was done. Answer the prompt in the pane, and send this again.", said)
+        self.assertEqual(self.all_of_it(), before)
+        self.tools.statuses[self.agent], self.engine.full = "idle", lambda: False
+        resume_answers(self.engine)
+        self.assertEqual((self.now_at()[0], len(self.tools.prompts)), ("working", sent + 1))
+        self.assertIn("Use v2", self.tools.prompts[-1][1])
+
+    def test_a_pass_of_a_step_that_waits_to_try_again_names_a_command_that_works(self):
+        self.at("ci", "working", wake_at=self.engine.clock() + 600)
+        code, _, err = self.run_main("override", "repo/DE-1", **TERMINAL)
+        self.assertEqual((code, re.findall(r"`workshop ([a-z-]+) ", err)), (1, ["drop"]), err)
+        code, _, err = self.run_main("drop", "repo/DE-1", **TERMINAL)
+        self.assertEqual((code, self.engine.store.find("repo/DE-1").landed), (0, "dropped"), err)
+
     def test_a_send_past_a_secret_says_to_answer_the_prompt_before_a_retry(self):
         for status, said in (("blocked", "Take it out, answer the prompt in the pane of its agent, then `workshop retry"), ("idle", "Take it out, then `workshop retry")):
             with self.subTest(status=status):
