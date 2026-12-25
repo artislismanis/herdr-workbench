@@ -9,7 +9,7 @@ from workshop.board import message_rows  # noqa: E402
 
 
 class MergeAfterKey(unittest.TestCase):
-    """A key from a repo with several sources has a colon, and a file's name can have a dot: docs/reference/tickets.md, "Several sources"."""
+    """A key from a repo with several sources has a colon, and a file's name can have a dot: docs/reference/work-items.md, "Several sources"."""
 
     def test_the_merge_after_command_keeps_the_whole_key(self):
         for ref in ("web/gh:301", "web/md:dark-mode", "web/md:v1.2-fix"):

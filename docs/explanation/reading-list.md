@@ -57,7 +57,7 @@ Each work item had a blocking fault in its first review, with its own test on `m
 Each arm replays two steps. The build step (`build`) starts from the base. The AI review (`ai-review`) reads the old reviewed commit, to hunt the same fault. Each step keeps the model and effort it first had. Only a review gets a review pack, the one from the first review of its work item.
 
 - Control: the step as it first ran.
-- Reading list: a fresh agent wrote one list a work item at the base. Its prompt said that it had planned the work item. It got the brief and the plan, and had to read the code first. A real planner has read the code already. The cost of a list here is not what that planner would pay.
+- Reading list: a fresh agent wrote one list a work item at the base. Its prompt said that it had planned the work item. It got the work item and the plan, and had to read the code first. A real planner has read the code already. The cost of a list here is not what that planner would pay.
 - Each list held under 60 lines. It gave functions, line ranges and why each matters. It went in the first message with "Start there". The reviewer was also told that a fault can be outside the list.
 - List models: `claude-sonnet-5-6` at `medium` wrote the list for 1013. `claude-opus-5-6` at `high` wrote the other two.
 - Search tool: Serena `2.1.0` over pyright `1.1.403`. It offered `find_symbol`, `find_referencing_symbols` and `get_symbols_overview`. The first message said to use it in place of reading whole files. The replay lifted the `mcp__*` deny rule in its own settings.
@@ -204,7 +204,7 @@ This trial can't show these things.
 The repo holds no scripts for this.
 
 1. Checkout: run `git init` and fetch the one commit. Point `main` at the base of the work item. Add no remote.
-2. Run folder: copy the brief, the plan and the standards. Add the first prompt of the step.
+2. Run folder: copy the work item, the plan and the standards. Add the first prompt of the step.
 3. Review files: add the review pack and the first `qa` report. Build `evidence.md` from the first build and proof reports.
 4. Settings: start from those the step first had. Drop hooks and tokens. Deny `github.com`.
 5. Sandbox: run `claude -p` under `bwrap` with an empty home. Bind back the Claude login and the tools. Bind the two replay folders at their first paths.
