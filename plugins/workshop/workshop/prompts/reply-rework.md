@@ -1,4 +1,4 @@
-The author approved a plan to rework their pull request {pr} after review comments. Build exactly what the plan says, nothing else. Add tests for the behaviour you change, and check your work on what you changed, with the repo's own commands.
+Build the plan to rework the author's pull request {pr} after review comments. Build exactly what the plan says, nothing else. Add tests for the behaviour you change, and check your work on what you changed, with the repo's own commands.
 
 <!-- workshop -->
 
