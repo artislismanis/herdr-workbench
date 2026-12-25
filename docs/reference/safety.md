@@ -29,9 +29,9 @@ Right before each force push, workshop compares its local branch with the branch
 
 Workshop reads the reflog to tell who made a commit. A commit is the run's own if the worktree wrote both the commit and its author line. That line is the name, email and time of the author. The worktree wrote it if it made a commit with that line at that same time. A copy keeps the line of its source. So a copy of a commit that someone else wrote counts as theirs. If either has no reflog entry, workshop takes the commit as someone else's.
 
-A squash or an amend can put work of someone else in any commit. A check before a force push marks the run if it finds their commit. Workshop never clears the mark, as git drops old reflog entries.
+A squash or an amend can put work of someone else in any commit. A check before a force push marks the run if it finds their commit.
 
-With the mark, workshop trusts no dropped commit. It stops for each one whose change isn't kept, commits of the run included.
+The mark counts for each run on the same branch of the repo. Git drops old reflog entries, so workshop never clears the mark, not even on a restart. With the mark, workshop trusts no dropped commit. It stops for each one whose change isn't kept, commits of the run included.
 
 A change counts as kept in one of these cases:
 
@@ -52,7 +52,7 @@ To leave the listed commits out, push the branch by hand. Where git fails, works
 Known limits:
 
 - Workshop checks its own force pushes. A force push by hand can lose their work, or hide it from a later check.
-- A run gets the mark only from its own checks before a force push. Their commit can leave the branch and GitHub before the first one. By default, git drops its reflog entry after 30 days. If the first check comes later still, workshop never sees their commit. If the run had committed their work again as its own, a later push can lose that work.
+- The mark comes only from a check before a force push. Their commit can leave the branch and GitHub before the first check on that branch. By default, git drops its reflog entry after 30 days. If the first check comes later still, workshop never sees their commit. A later push can then lose their work, if a run had committed it again as its own.
 
 ## What an agent is kept from
 

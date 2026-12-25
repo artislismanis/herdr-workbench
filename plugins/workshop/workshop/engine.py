@@ -119,6 +119,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
+            run.held_theirs = old.held_theirs
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
                 run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
@@ -530,7 +531,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
         sat = [*known, *(e[k] for e in self.store.events(run) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
         if not run.held_theirs:
-            if not self.tools.made_elsewhere(work, run.branch, tip, sat):
+            shared = any(r.held_theirs for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch))
+            if not shared and not self.tools.made_elsewhere(work, run.branch, tip, sat):
                 return
             run.held_theirs = True
             self.save(run)
