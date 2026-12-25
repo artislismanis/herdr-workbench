@@ -81,7 +81,8 @@ class Figures(unittest.TestCase):
                 data, merges = stats_data(same, WORK), _merges(same)
                 merged = sum(week["merged"] for week in data["send_backs_per_merged"].values())
                 tickets = {f"a/{m.key}" for m in merges}
-                dropped = {f"a/{e['key'].removeprefix('prep-')}" for e in same if e["type"] == "dropped" and not e["key"].startswith(("rev-", "ci-"))} - tickets
+                ends = {f"a/{e['key'].removeprefix('prep-')}": e["type"] for e in same if e["type"] in ("claimed", "dropped") and not e["key"].startswith(("rev-", "ci-"))}
+                dropped = {name for name, end in ends.items() if end == "dropped"} - tickets
                 paid, lost = sum(e["usd"] or 0 for m in merges for e in m.spent), sum(data["by_ticket"].get(name, {"usd": 0})["usd"] for name in dropped)
                 waited = sum(seconds for seconds, _ in _waits(same, WORK)) / 60
                 causes = {f"{source}: {cause}": n for source, some in data["send_back_causes"].items() for cause, n in some.items()}
@@ -183,6 +184,17 @@ class Tick(unittest.TestCase):
         self.assertEqual(len(self.tick()), len(first))
         self.now += 3 * DAY
         self.assertEqual([len(self.tick()), len(self.tick())], [len(first), 0])
+
+    def test_ticks_at_any_times_log_one_whole_set_on_each_utc_day_with_a_tick(self):
+        dice, whole = random.Random(1201), list(rows([]))
+        for _ in range(30):
+            self.write(weeks(2, 2))
+            (self.store.root / week_figures.STATE).unlink(missing_ok=True)
+            times = sorted(MONDAY + dice.randrange(6) * DAY + dice.choice((0, 1, DAY - 1, dice.randrange(DAY))) for _ in range(dice.randint(1, 25)))
+            logged = {at // DAY: [] for at in times}
+            for self.now in times:
+                logged[self.now // DAY] += [(e["question"], e["row"]) for e in self.tick()]
+            self.assertEqual(logged, dict.fromkeys(logged, whole), times)
 
     def test_a_tick_beside_another_at_it_logs_no_second_set(self):
         self.write(weeks(1, 1))

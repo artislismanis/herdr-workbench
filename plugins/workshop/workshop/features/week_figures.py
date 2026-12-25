@@ -75,7 +75,8 @@ def _week(events: list[dict[str, Any]], claimed: dict[tuple[str, str], float], w
     spent = [e for e in events if e["type"] == "spent"]
     causes = _causes(events)
     paid = [e for m in merges for e in m.spent]
-    dropped = {_ticket_of(e) for e in events if ended_as(e) == "dropped" and not NO_MERGE.fullmatch(e["key"])} - {f"{repo}/{key}" for repo, key in first}
+    ends = {_ticket_of(e): ended_as(e) for e in events if (e["type"] == "claimed" or ended_as(e) == "dropped") and not NO_MERGE.fullmatch(e["key"])}
+    dropped = {ticket for ticket, end in ends.items() if end} - {f"{repo}/{key}" for repo, key in first}
     lost = [e for e in spent if _ticket_of(e) in dropped]
     return Week(
         merged=len(first),
@@ -118,13 +119,14 @@ def rows(events: list[dict[str, Any]], now: float, work: Work) -> list[dict[str,
         state = FEW if few else UNJUDGED if new is None or old is None else WORSE if _worse(new, old, fewer) else HELD
         return {"figure": figure, "now": _rounded(new), "before": _rounded(old), "state": state if judge else UNJUDGED}
 
-    nothing = row("none", lambda _: None)
+    def nothing(judge: bool = False) -> dict[str, Any]:
+        return row("none", lambda _: None, judge)
 
     def top(table: Callable[[Week], dict[str, float]], each: bool = False) -> list[dict[str, Any]]:
         found = table(this)
         names = sorted((name for name in found if found[name]), key=lambda name: (-found[name], name))[:TOP]
         listed = [row(name, lambda week: week.each(table(week).get(name, 0)) if each else table(week).get(name, 0), judge=each and not n) for n, name in enumerate(names)]
-        return listed + [nothing] * (TOP - len(listed))
+        return listed + [nothing(judge=each and not n) for n in range(len(listed), TOP)]
 
     dearest = max(sorted(this.usd), key=lambda step: this.usd[step], default="")
     panels = {
@@ -135,7 +137,7 @@ def rows(events: list[dict[str, Any]], now: float, work: Work) -> list[dict[str,
         "cost": [
             row("Spend for each merge", lambda week: week.each(week.paid), True),
             row("Share on runs with no merge", Week.share_lost, True),
-            row(f"Dearest step: {dearest}", lambda week: week.each(week.usd.get(dearest, 0))) if dearest else nothing,
+            row(f"Dearest step: {dearest}", lambda week: week.each(week.usd.get(dearest, 0))) if dearest else nothing(),
             row("Rounds with no price", lambda week: week.unpriced),
         ],
     }
