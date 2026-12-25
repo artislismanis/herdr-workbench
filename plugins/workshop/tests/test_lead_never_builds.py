@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_workstream_lead import Lead  # noqa: E402
 from workshop.tools import lead_brief  # noqa: E402
 
-DOCS = Path(__file__).resolve().parents[3] / "docs" / "reference" / "lead-agent.md"
+DOCS = Path(__file__).resolve().parents[3] / "docs" / "reference" / "operator.md"
 WT_OPEN = "~/.config/herdr/bin/wt-open"
 
 

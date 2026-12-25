@@ -134,7 +134,7 @@ Each call reads this whole chat again, so a long chat costs more for the same wo
 
 ## Where things are
 
-- `workshop status` lists every run. `workshop explain <repo>/<key>` tells the story of one. `workshop needs-you` lists what waits on the person. The `operate-workshop` skill says which commands only read and which act for them: use it, and prefer `--json`.
+- `workshop status` lists every run. `workshop explain <repo>/<key>` tells the story of one. `workshop needs-you` lists what waits on the person. The `use-workshop` skill says which commands only read and which act for them: use it, and prefer `--json`.
 - `workshop --help` lists every command. Prefer a command to a hand edit of the files below.
 - `~/.local/state/workshop/` holds the state. `events.jsonl` logs every move, one line each. `runs/<repo>--<key>.json` holds the state of one run. The folder of the same name holds its brief, its design and the report of each step.
 - `lead.json` in a run folder holds what the automatic Operator said about its last stop.

@@ -7,7 +7,7 @@ status: draft
 ---
 ## Commands
 
-A run agent is refused each command that acts for you: those under "Acts for the person" in the `operate-workshop` skill, but `follow-up`, and `talk`. It is also refused `herdr pane run`, `herdr pane send*` and `herdr agent prompt`. The Principal and `talk` sessions may run them, and a step can lift some for its own agent ([safety](safety.md)).
+A run agent is refused each command that acts for you: those under "Acts for the person" in the `use-workshop` skill, but `follow-up`, and `talk`. It is also refused `herdr pane run`, `herdr pane send*` and `herdr agent prompt`. The Principal and `talk` sessions may run them, and a step can lift some for its own agent ([safety](safety.md)).
 
 Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the work item or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
 
@@ -80,7 +80,7 @@ Without `json=True`, `--json` stays where you typed it, like any other word.
 
 `workshop pr-context`: Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your review runs it, as agents can't read threads themselves.
 
-`workshop answers`: Every answer you've given a run, newest first: see [The Operator](lead-agent.md#the-operator).
+`workshop answers`: Every answer you've given a run, newest first: see [The Operator](operator.md#the-operator).
 
 `workshop sample`: Saves one reading for the Usage tab. Its timer does this every 5 minutes, and once a day also looks whether the installed workshop is behind `main`.
 
@@ -154,13 +154,13 @@ An agent can be at a prompt in its pane, such as one for a permission. herdr the
 
 ### The Operator
 
-`workshop decisions`: The standing decisions the Operator proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The Operator](lead-agent.md#the-operator).
+`workshop decisions`: The standing decisions the Operator proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The Operator](operator.md#the-operator).
 
-`workshop reconcile`: The notes proposed for the open parts of a workstream when another part merged or changed. `apply` adds the note to the work item, `skip` leaves it: see [Reconcile on merge](lead-agent.md#reconcile-on-merge).
+`workshop reconcile`: The notes proposed for the open parts of a workstream when another part merged or changed. `apply` adds the note to the work item, `skip` leaves it: see [Reconcile on merge](operator.md#reconcile-on-merge).
 
-`workshop follow-ups`: The follow-up work items the Operator drafted from the findings of merged runs. `file` files each pick as a work item that no queue holds, `skip` drops it for good: see [Follow-up work items](lead-agent.md#follow-up-work-items).
+`workshop follow-ups`: The follow-up work items the Operator drafted from the findings of merged runs. `file` files each pick as a work item that no queue holds, `skip` drops it for good: see [Follow-up work items](operator.md#follow-up-work-items).
 
-`workshop workstream`: The Lead for the workstream a work item is in: turn it on, with a cap in dollars (default 5) or off, or open a session briefed from the record: see [The Lead](lead-agent.md#the-lead).
+`workshop workstream`: The Lead for the workstream a work item is in: turn it on, with a cap in dollars (default 5) or off, or open a session briefed from the record: see [The Lead](operator.md#the-lead).
 
 ### This machine
 
@@ -189,7 +189,7 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 ### JSON output
 
-`needs-you`, `explain` and `list` take `--json`, before or after their other words, and print one JSON object. So do [`status`](../../plugins/workshop/workshop/features/status.md#json-output), [`stats`](../../plugins/workshop/workshop/features/stats.md#json-output) and [`catch-up`](../../plugins/workshop/workshop/features/catch_up.md#json-output), with their fields on their own pages. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
+`needs-you`, `explain` and `list` take `--json`, before or after their other words, and print one JSON object. So do [`status`](../../plugins/workshop/workshop/features/status.md#json-output), [`stats`](../../plugins/workshop/workshop/features/stats.md#json-output) and [`catch-up`](../../plugins/workshop/workshop/features/catch_up.md#json-output), with their fields on their own pages. A session that drives workshop reads these rather than the text, which changes its wording. The `use-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
 
 Every run has the same fields wherever it appears: `repo`, `key`, `label`, `state`, `held_as`, `step`, `reason`, `held`, `pr`, `landed`, `outcome`, `outcome_text`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since`, `hold_reason` and `unread_note`. For each `outcome` and what it means, see [The outcome of a run](run-files.md#the-outcome-of-a-run).
 

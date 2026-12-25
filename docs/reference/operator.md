@@ -71,7 +71,7 @@ Any other stop, or a second one that a rule has had its go at, stops the run and
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
-### Chores the lead does alone
+### Chores the Operator does alone
 
 `act` under `[lead]` lists the chores the tick does for you. Only a fix at [the review cap](#the-review-cap) makes a model call. The words are `fix`, `install`, `land`, `merge`, `resume` and `tickets`. The list is empty by default. Any other word stops each command at startup. Each `fix`, `merge` and `resume` logs a `lead_acted` event with its PR or step. The log of the board shows those events.
 

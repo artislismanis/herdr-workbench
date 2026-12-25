@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Helpers sourced by install.sh. Every write goes through install_file,
-# ensure_symlink, ensure_top_block or ensure_bottom_block, so --dry-run and
-# --check cover all of them.
+# ensure_symlink, ensure_top_block, ensure_bottom_block or remove_left_over, so
+# --dry-run and --check cover all of them.
 
 if [ -t 1 ]; then
   C_DIM=$'\033[2m' C_GRN=$'\033[32m' C_YLW=$'\033[33m' C_RED=$'\033[31m' C_RST=$'\033[0m'
@@ -63,6 +63,17 @@ ensure_symlink() {
       ln -sfn "$target" "$dst"
       ok "linked $dst"
       ;;
+  esac
+}
+
+# remove_left_over <dir>: a folder of ours from before a rename. A link goes,
+# and what it points at stays.
+remove_left_over() {
+  [ -d "$1" ] || [ -L "$1" ] || return 0
+  case "$MODE" in
+    check)   DRIFT=$((DRIFT + 1)); warn "$1 is left from before the rename" ;;
+    dry-run) log "${C_DIM}  would remove $1${C_RST}" ;;
+    install) rm -rf "$1"; ok "removed $1" ;;
   esac
 }
 

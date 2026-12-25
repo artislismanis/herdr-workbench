@@ -2,7 +2,7 @@
 
 Two plans clash where they set opposite rules for one behaviour. Say one plan lets an agent start a run, and the other says no agent may. Sharing a file is no clash. The [file hold](../../../../docs/reference/commands.md#json-output) deals with that.
 
-Workshop holds a run whose plan clashes, before its build. The [Operator](../../../../docs/reference/lead-agent.md), the Principal for short, weighs the clash first. You get the risky ones.
+Workshop holds a run whose plan clashes, before its build. The [Operator](../../../../docs/reference/operator.md), the Principal for short, weighs the clash first. You get the risky ones.
 
 ## The plans it compares
 

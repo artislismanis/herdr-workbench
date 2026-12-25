@@ -229,7 +229,7 @@ def seen_of(files: Path) -> dict[str, Any]:
         return {}
     retried = seen.get("retried", [])
     for place, one in enumerate(retried):
-        if ":" not in one:  # a bare step: docs/reference/lead-agent.md, The Operator
+        if ":" not in one:  # a bare step: docs/reference/operator.md, The Operator
             question = seen.get("question", "")
             kind = learn._kind(question) if place == len(retried) - 1 and re.search(rf"\b{re.escape(one)}\b", question) else "other"
             retried[place] = f"{one}:{'*' if kind in ('question', 'other') else kind}"

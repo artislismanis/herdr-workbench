@@ -1,4 +1,4 @@
-"""Plain stops that a rule runs once more: docs/reference/lead-agent.md, "What it keeps, and what it proposes"."""
+"""Plain stops that a rule runs once more: docs/reference/operator.md, "What it keeps, and what it proposes"."""
 
 import isolation  # noqa: F401
 import json

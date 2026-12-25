@@ -298,7 +298,7 @@ class Docs(unittest.TestCase):
         return (REPO_ROOT / path).read_text(encoding="utf-8")
 
     def test_the_pages_name_the_live_check(self):
-        for path in ("docs/reference/workflow.md", "docs/how-to/deploy.md", "docs/reference/lead-agent.md"):
+        for path in ("docs/reference/workflow.md", "docs/how-to/deploy.md", "docs/reference/operator.md"):
             with self.subTest(path=path):
                 self.assertRegex(self.read(path).lower(), r"live[- ]check")
         self.assertIn("Live check:", self.read("docs/how-to/deploy.md"))

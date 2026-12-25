@@ -1,20 +1,20 @@
 ---
 type: Reference
 title: "Skill evals"
-description: "`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, three times each."
+description: "`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/use-workshop` and `claude/skills/workshop-config`, three times each."
 tags: ["evals", "skills", "ci"]
 status: draft
 ---
-`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, three times each. One run of a case scores the share of its graders that pass. A case fails where its mean score is below 0.8. One lost mark in one of three runs doesn't fail it.
+`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/use-workshop` and `claude/skills/workshop-config`, three times each. One run of a case scores the share of its graders that pass. A case fails where its mean score is below 0.8. One lost mark in one of three runs doesn't fail it.
 
 ## When the trials run
 
-`workshop-config` and `operate-workshop` are two jobs, run side by side. A PR starts the workflow when it changes `claude/skills/**`, `plugins/workshop/config.example.toml` or the workflow file. Each job then runs its trials only when the PR changes one of its inputs:
+`workshop-config` and `use-workshop` are two jobs, run side by side. A PR starts the workflow when it changes `claude/skills/**`, `plugins/workshop/config.example.toml` or the workflow file. Each job then runs its trials only when the PR changes one of its inputs:
 
 | Job | Inputs |
 | --- | --- |
 | `workshop-config` | `claude/skills/workshop-config/`, `plugins/workshop/config.example.toml`, the workflow file |
-| `operate-workshop` | `claude/skills/operate-workshop/`, the workflow file |
+| `use-workshop` | `claude/skills/use-workshop/`, the workflow file |
 
 A job stores its pass under a key. The key comes from its inputs and the pinned Claude Code version (`.github/skill-evals-key.sh`). A later PR run with the same key reuses the pass. It installs nothing and runs no trials.
 
@@ -27,7 +27,7 @@ A run started by hand (`gh workflow run skill-evals.yml --ref <branch>`) runs bo
 Some cases copy files that aren't inputs:
 
 - `workshop-config`: `pipelines/`, `steps.toml` and `README.md` from `plugins/workshop/`, and the root `docs/`
-- `operate-workshop`: the code of workshop, plus `pipelines/`, `steps.toml` and `config.example.toml` from `plugins/workshop/`
+- `use-workshop`: the code of workshop, plus `pipelines/`, `steps.toml` and `config.example.toml` from `plugins/workshop/`
 
 A push that changes only those reuses the pass, so start a run by hand to test them.
 
@@ -116,7 +116,7 @@ When these were measured, Bash in the CI sandbox exited 1 on a read-only temp fi
 
 ## One run after #519
 
-Run 49583832318 (commit `ebc0825`, Claude Code 2.1.319) ran each case once. $1.08 for workshop-config, $0.10 for operate-workshop.
+Run 49583832318 (commit `ebc0825`, Claude Code 2.1.319) ran each case once. $1.08 for workshop-config, $0.10 for use-workshop.
 
 | Case | Score |
 | --- | --- |
