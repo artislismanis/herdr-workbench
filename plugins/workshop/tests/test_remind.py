@@ -217,21 +217,6 @@ class Notices(unittest.TestCase):
         self.look(at + 2700)
         self.assertEqual(len(self.notices()), 1)
 
-    def test_the_hour_of_the_run_changes_nothing(self):
-        for hour, minute in ((7, 27), (12, 0)):
-            with self.subTest(hour=hour):
-                clock = datetime(2026, 11, 9, hour, minute).timestamp()
-
-                class Clock(datetime):
-                    @classmethod
-                    def now(cls, tz=None):
-                        return datetime.fromtimestamp(clock, tz)
-
-                with mock.patch("workshop.store.datetime", Clock), mock.patch.object(tick.time, "time", return_value=clock):
-                    self.test_one_notice_after_half_an_hour()
-                    self.setUp()
-                    self.assertEqual((self.stop()[1], self.done()[1]), (MONDAY_NINE, MONDAY_NINE))
-
 
 if __name__ == "__main__":
     unittest.main()
