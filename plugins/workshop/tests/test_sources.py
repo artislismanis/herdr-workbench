@@ -36,6 +36,9 @@ class Wiki(unittest.TestCase):
     def test_code_blocks_are_left_alone(self):
         self.assertEqual(wiki("```bash\necho {x} **y**\n```"), "{code}\necho {x} **y**\n{code}")
 
+    def test_a_block_of_tildes_ends_at_its_own_fence(self):
+        self.assertEqual(wiki("~~~~\n# {x}\n~~~\n```\n- y\n~~~~\n# z\n\n~~~\n~~~\n- a"), "{code}\n# {x}\n~~~\n```\n- y\n{code}\nh1. z\n\n{code}\n{code}\n* a")
+
 
 class Prepared(unittest.TestCase):
     def test_jira_gets_wiki_headings_and_converts_what_was_markdown(self):

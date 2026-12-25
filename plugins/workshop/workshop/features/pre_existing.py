@@ -32,7 +32,8 @@ BY = BY_TEST, BY_LINE, BY_PUBLIC = "by_test", "by_line", "by_public"
 ASKED = "Workshop reads the `Breaks:` line, and turns a `pre-existing` finding that lacks it into `blocking`."
 LABEL = r"\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*(?:{})[*_`]*\s*:"
 BREAKS = re.compile(LABEL.format("Breaks") + r"(.*)", re.IGNORECASE)
-OURS = re.compile(LABEL.format("Breaks|Test|Files") + r"|Workshop(?:'s run| has| ran| didn't run) ", re.IGNORECASE)
+LABELLED = re.compile(LABEL.format("Breaks|Test|Files"), re.IGNORECASE)
+UNTITLED = "its title is left out, as this repo is public and the ticket isn't an issue here"
 CLOSES = re.compile(r"\b(?:(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+)+(?=\S*(?:#|/issues/|GH-)\d)", re.IGNORECASE)
 
 
@@ -69,7 +70,7 @@ def asked(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
 
 
 def checked(engine: Engine, run: Run, step: dict[str, Any], text: str, saved: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """The report with each `pre-existing` finding that doesn't stand as `blocking`, and the answers not yet in `saved`. One turned stays so for the round, whatever the reviewer writes over it."""
+    """The report with each `pre-existing` finding that doesn't stand as `blocking`, and the answers not yet in `saved`. One turned stays so for the round, whatever the reviewer writes over it. One with a ticket stays until its `Breaks:` line names something."""
     old = [] if run.reviewing else [f for f in findings(text) or [] if f["kind"] == "pre-existing"]
     if not old:
         return text, []
@@ -79,7 +80,10 @@ def checked(engine: Engine, run: Run, step: dict[str, Any], text: str, saved: li
     settled = {(d["id"], d["summary"]): d for d in known.values() if d["said"] or d["lines"] in BY}
     for finding in old:
         name = finding["id"], finding["summary"]
-        answer = settled.get(name) or dict(zip(("id", "summary"), name)) | _decided(engine, run, step, finding, blocks[finding["id"]], saved, asks, public)
+        answer = settled.get(name)
+        if answer and not answer["said"] and asks and _breaks(blocks[finding["id"]]):
+            answer = None  # a ticket gives way to the line, whichever turn it came in
+        answer = answer or dict(zip(("id", "summary"), name)) | _decided(engine, run, step, finding, blocks[finding["id"]], saved, asks, public)
         if answer["said"]:
             why[finding["id"]] = answer["said"]
         elif answer.get("note"):
@@ -126,7 +130,8 @@ def _decided(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, 
     if asks:
         if why := _breaks(block):
             return answer(BY_LINE, why)
-        block = "\n".join(line for line in block.splitlines() if not OURS.match(line))
+        ours = {d.get("note") for d in saved} - {None, ""}  # whole, as a reviewer can start a line with the same words
+        block = "\n".join(line for line in block.splitlines() if line not in ours and not LABELLED.match(line))
         if ticket := _ticket(engine, run, step, finding, block):
             return answer(BY_TEST, note=f"Workshop has {ticket['link']} for this, so it keeps its label.")
         shown, note = _shown(engine, run, step, finding, block, saved)
@@ -265,7 +270,7 @@ def tickets(engine: Engine, run: Run, step: dict[str, Any]) -> dict[str, str]:
 
 def lines(engine: Engine, run: Run) -> dict[str, str]:
     """A line of the PR text for each ticket, by the start that marks it as workshop's. No word in it has GitHub close the ticket."""
-    return {start: f"{start} {CLOSES.sub('', d['title'])}" for d in followups.old_faults(engine, run) if (start := f"- {d['link']}:")}
+    return {start: f"{start} {CLOSES.sub('', d['title']) or UNTITLED}" for d in followups.old_faults(engine, run) if (start := f"- {d['link']}:")}
 
 
 def with_lines(text: str, found: dict[str, str]) -> str:

@@ -14,9 +14,12 @@ STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
 HEADER = {"criterion", "status"}  # the columns that make a line a header, not a row
 NOT_PASSED = re.compile(r"[\W_]*(fail|failed|unverified)[\W_]*", re.IGNORECASE)  # a whole cell, with any marks round the word
-# A failed test's output where the test, or the code it calls, isn't there. A missing attribute of None is a fault of its own.
+# A failed test's output where the test, or the code it calls, isn't there. A missing attribute of None is a fault of its own. Node indents an error and can put a word in brackets after its name.
 CANNOT_RUN = re.compile(
-    r"^(?:E\s+)?(?:[\w.]+\.)?(ImportError|ModuleNotFoundError|SyntaxError|IndentationError|NameError|AttributeError(?=: (?!'NoneType').* has no attribute)|TypeError(?=: .* (?:unexpected keyword argument|is not a function)))\b"
+    r"^[ \t]*(?:E\s+)?(?:[\w.]+\.)?(ImportError|ModuleNotFoundError|SyntaxError|IndentationError|NameError"
+    r"|AttributeError(?=: (?!'NoneType'|None ).* (?:has no|does not have the) attribute)"
+    r"|ReferenceError(?=(?: \[\w+\])?: .* is not defined)"
+    r"|TypeError(?=(?: \[\w+\])?: .* (?:unexpected keyword argument|is not a (?:function|constructor)|takes .*arguments?\b|missing \d+ required .*arguments?\b)))\b"
     r"|(Failed to import test module|ERROR collecting|errors? during collection|no tests ran|collected 0 items|Ran 0 tests|ERROR: (?:file or directory )?not found|Cannot find module|Test suite failed to run|ERR_MODULE_NOT_FOUND|\[(?:build|setup) failed\]|could not compile|command not found|No such file or directory)",
     re.MULTILINE,
 )

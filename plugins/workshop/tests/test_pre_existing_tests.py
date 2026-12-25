@@ -11,11 +11,13 @@ from unittest import mock
 import test_follow_ups_acceptance as filing
 from test_pre_existing import finding, pipeline
 from workshop import followups
+from workshop.engine_base import CHECKED
 from workshop.features import note, pre_existing
 from workshop.pipeline import load
 from workshop.proof import cannot_run, disputed, from_another
 from workshop.review import findings
 from workshop.shell import ToolError
+from workshop.sources import Item
 from workshop.store import Run
 from workshop.tools import Tools
 
@@ -304,6 +306,18 @@ class Tests(Old):
                 if name != "time limit":  # after that one the run goes on
                     self.assertEqual(self.files(), self.change)
 
+    def test_a_pass_or_a_drop_after_a_failed_restore_leaves_a_persons_file(self):
+        for name, act in (("pass", lambda: self.engine.accept(self.run_)), ("drop", lambda: self.engine._drop(self.run_, "not now", True))):
+            with self.subTest(name):
+                self.setUp()
+                self.start().raised()
+                with mock.patch.object(self.tools, "lay_tree", side_effect=ToolError("disk full")):
+                    self.ran(1)
+                self.assertEqual((self.run_.status, self.run_.proof_laid), ("parked", True))
+                (self.work / "mine.txt").write_text("a person's work\n", encoding="utf-8")
+                act()
+                self.assertEqual((self.run_.proof_laid, (self.work / "a.py").read_text(), (self.work / "mine.txt").exists()), (False, "a\nB\nc\n", True))
+
     def test_a_new_file_in_a_checkout_that_is_not_workshops_stays_and_stops_the_run(self):
         self.start().raised()
         (self.work / "left.txt").write_text("x\n", encoding="utf-8")
@@ -421,6 +435,27 @@ class Tests(Old):
         for output in (LOST, "AttributeError: 'NoneType' object has no attribute 'rows'", "ValueError: import failed"):
             self.assertFalse(cannot_run("1", output), output)
 
+    def test_more_forms_of_code_that_is_not_there(self):
+        for output in (
+            "AttributeError: <class 'a.Rows'> does not have the attribute 'last'",
+            "    ReferenceError: rows is not defined",
+            "  TypeError [Error]: a.rows is not a function",
+            "TypeError: a.Rows is not a constructor",
+            "E       TypeError: rows() takes 0 positional arguments but 1 was given",
+            "TypeError: rows() takes from 0 to 1 positional arguments but 2 were given",
+            "TypeError: Rows() takes no arguments",
+            "TypeError: rows() missing 1 required positional argument: 'last'",
+        ):
+            self.assertTrue(cannot_run("1", output), output)
+        for output in (
+            "AttributeError: None does not have the attribute 'rows'",
+            "ReferenceError: Cannot access 'rows' before initialization",
+            "  TypeError [Error]: Cannot read properties of undefined (reading 'rows')",
+            "TypeError: unsupported operand type(s) for +: 'int' and 'str'",
+            "E  AssertionError: the log says TypeError: rows() takes no arguments",
+        ):
+            self.assertFalse(cannot_run("1", output), output)
+
 
 class Public(Old):
     VISIBILITY = "PUBLIC"
@@ -463,6 +498,27 @@ class Public(Old):
                 self.assertIn("holds", self.reasons()[-1])
                 self.assertNotIn(said, self.reasons()[-1])
 
+    def pr_line(self, duplicate=""):
+        """The line of the PR text, once the test fails on both sides."""
+        self.start().raised()
+        self.both(SAME, self.drafts_of(duplicate=duplicate))
+        self.assertEqual(self.kind(), "pre-existing")
+        (line,) = pre_existing.lines(self.engine, self.run_).values()
+        return line
+
+    def test_the_title_of_a_linked_ticket_from_another_tracker_stays_out_of_the_pr(self):
+        for title in ("Rows go missing for Acme Bank", f"Rows {filing.TOKEN}", f"Rows {filing.EMAIL}"):
+            with self.subTest(title):
+                self.setUp()
+                (self.inbox / "other.md").write_text(f"# {title}\n\nx\n", encoding="utf-8")
+                self.assertEqual(self.pr_line("other"), f"- `other`: {pre_existing.UNTITLED}")
+                from workshop.features import protected_edit
+
+                self.assertNotIn(title, protected_edit.with_files(self.engine, self.run_, "## What\n\nx\n"))
+
+    def test_the_title_workshop_drafted_is_in_the_pr(self):
+        self.assertTrue(self.pr_line().endswith(": Keep the last row"))
+
     def test_no_security_fault_stays_pre_existing(self):
         rng = random.Random(1255)
         run, step = Run(repo="r", key="1", repo_path=".", base="main", worktree=str(self.work), pipeline={"steps": []}), {"id": "ai-review"}
@@ -492,6 +548,7 @@ class Tickets(Old):
         (self.inbox / "other.md").write_text("# Rows go missing\n\nx\n", encoding="utf-8")
         self.filed("other")
         self.assertEqual((self.held(), self.kind()), ([], "pre-existing"))
+        self.assertEqual(list(pre_existing.lines(self.engine, self.run_).values()), ["- `other`: Rows go missing"])  # a private repo
         self.assertIn("Workshop has `other` for this", self.said())
         self.assertNotIn("follow_up_filed", [e["type"] for e in self.engine.store.history()])
         self.setUp()
@@ -529,6 +586,17 @@ class Tickets(Old):
         self.start().raised()
         self.engine._drop(self.run_, "not now", True)
         self.assertEqual((self.files(), self.tools.stopped, self.held()), (self.change, [4242], []))
+
+    def test_a_note_workshop_wrote_under_a_finding_is_left_out_of_what_is_read(self):
+        """The judge had a line of its own in it, `a.py:2`, which the branch changed."""
+        self.start().raised(finding(body=f"It drops the row at a.py:3.\n\nBreaks: none\nTest: {TEST}\nFiles: {PATH}"))
+        self.both("DIFFERENT | one stops at a.py:2")
+        self.assertEqual((self.kind(), self.by()), ("pre-existing", [{"old": ["F1"]}]))
+        self.assertIn("one stops at a.py:2", self.said())
+        saved = json.loads((self.folder / CHECKED).read_text(encoding="utf-8"))
+        with mock.patch.object(pre_existing, "asked", return_value=True):
+            after, new = pre_existing.checked(self.engine, self.run_, self.run_.pipeline["steps"][2], self.said(), saved)
+        self.assertEqual((findings(after)[0]["kind"], new), ("pre-existing", []))
 
     def test_a_later_round_keeps_the_ticket_and_the_line_still_wins(self):
         self.filed()
@@ -613,11 +681,19 @@ class OnGitHub(Old):
         self.tools.replies[:] = [json.dumps(self.drafts_of())]
         with mock.patch("workshop.sources.GitHubSource.labels", return_value=["ai", "size-l", "risk-low"]):
             entry = followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": "F1", "summary": "An old fault"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})
-        self.assertEqual(entry["link"], "#99")
+        self.assertEqual((entry["link"], entry["title"]), ("#99", "Keep the last row"))
         (made,) = [call for call in self.gh_calls() if call[:2] == ["issue", "create"]]
         labels = [made[at + 1] for at, word in enumerate(made) if word == "--label"]
         self.assertEqual(labels, ["size-m", "risk-high", "bug"])
         self.assertTrue(any(word.startswith("[ai] Taken over from #7") for word in made), made)
+
+    def test_the_title_of_a_linked_issue_is_kept(self):
+        run = Run(repo=self.NAME, key="7", repo_path=str(self.repo), base="main", worktree=str(self.work), pipeline=pipeline(*self.STEPS))
+        self.engine.store.save(run)
+        self.tools.replies[:] = [json.dumps(self.drafts_of(duplicate="12"))]
+        with mock.patch.object(followups, "_backlog", return_value=[Item("12", "Rows go missing", [], False)]):
+            entry = followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": "F1", "summary": "An old fault"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})
+        self.assertEqual((entry["link"], entry["title"]), ("#12", "Rows go missing"))
 
 
 class Always(Old):

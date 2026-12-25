@@ -8,7 +8,7 @@
 |---|---|
 | It is a security fault and the repo is public | It becomes `blocking`. No test runs and no ticket is filed |
 | Its `Breaks:` line names something, or is missing | It becomes `blocking`. No test runs |
-| It has a ticket from an earlier round | It keeps its label and that ticket |
+| It has a ticket from an earlier check | It keeps its label and that ticket |
 | Its test passes where the branch began and fails on the branch | It becomes `blocking` |
 | Its test fails on both sides for the reason in the finding | It gets [a ticket](#the-ticket-for-an-old-fault) and keeps its label |
 | None of these | [`git blame`](#three-answers-old-touched-or-unchecked) decides |
@@ -44,6 +44,8 @@ A commit by the reviewer keeps the test from starting. In a checkout workshop di
 
 Workshop removes and logs a file the test wrote, unless git ignores it. In a checkout workshop did not make, that file stops the run. A commit by the test stops it too.
 
+If workshop can't put the files of the branch back, the run stops. When you retry, workshop tries again. It leaves new files alone, as one can be yours. Before you retry, remove any file the test wrote.
+
 A note while a test runs stops the test. The review then starts again with your note.
 
 ## The ticket for an old fault
@@ -60,6 +62,8 @@ These make the finding `blocking`, and `check_failed` says why:
 - The run is on a PR, and workshop can't trace it to a single delivery run
 
 Workshop tries once a round. The PR text lists each ticket under `## Old faults`. The handover gives it beside the finding. After the merge, that finding gets no draft.
+
+In a public repo, the PR text leaves out the title of a linked ticket. The tracker can be private. A GitHub issue keeps its title.
 
 The search for an open ticket leaves out one that a run has claimed on GitHub. A second ticket can then be filed for it.
 

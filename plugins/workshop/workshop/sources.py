@@ -24,6 +24,7 @@ from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
 from .quarantine import label_for, refusal
+from .review import fenced
 from .shell import ToolError, run, run_json
 from .tools import WRITERS, Tools
 from .store import stamp
@@ -121,13 +122,11 @@ def inline(text: str) -> str:
 
 def wiki(text: str) -> str:
     """Markdown as Jira's wiki markup, which is what Jira's v2 API reads: there `## ` starts a numbered list, not a heading."""
-    lines, out, fenced = text.splitlines(), [], False
+    lines, out = text.splitlines(), []
+    code = fenced(lines)
     for n, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            out.append("{code}")
-        elif fenced:
-            out.append(line)
+        if n in code:
+            out.append(line if code[n] and code.get(n - 1) else "{code}")  # its first line, or the one that closes it
         elif TABLE_RULE.fullmatch(line):
             continue
         elif line.lstrip().startswith("|"):

@@ -224,7 +224,7 @@ def public(run: Run) -> bool:
 
 
 def old_faults(engine: Engine, run: Run) -> list[dict[str, Any]]:
-    """The findings a review filed or linked a ticket for, each with the ticket's key, title and link."""
+    """The findings a review filed or linked a ticket for, each with the ticket's key, title and link. The title is empty where the PR of a public repo mustn't give it."""
     return [d for d in _filings(engine, run) if d.get("ticket")]
 
 
@@ -267,7 +267,8 @@ def file_old(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, 
         filings.append(entry)
     path = engine.store.files(run) / ledger.OLD_FAULTS
     if there:
-        entry |= {"ticket": there.key, "title": there.title}
+        hidden = shown and "what" not in entry and not isinstance(owner(source.ticket, there.key)[0], GitHubSource)  # someone's words from a tracker that can be private
+        entry |= {"ticket": there.key, "title": "" if hidden else there.title}
     else:
         ledger.save(path, filings)
         bug = ["bug"] if isinstance(owner(source.ticket, origins[0].key)[0], GitHubSource) else []
