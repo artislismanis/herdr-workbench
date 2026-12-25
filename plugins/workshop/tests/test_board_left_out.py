@@ -13,6 +13,7 @@ from workshop.engine_base import CANCELLED, DROPPED, LANDING, MERGING, VERDICTS
 from workshop.features import asks
 from workshop.merging import saved_landing
 from workshop.profiles import cell_for
+from workshop.shell import ToolError
 from workshop.store import Run, stamp
 
 LISTED = ["S-low", "M-medium"]
@@ -56,7 +57,7 @@ class Rating(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(draw(started(size="S", risk="high"), {MERGING: {PR: {name: True}}}), "Needs you")
 
-    def test_a_left_out_work_item_with_no_go_is_never_merging_by_itself(self):
+    def test_your_go_alone_puts_a_left_out_work_item_under_merging_by_itself(self):
         pick = random.Random(1261)
         sizes, risks = ("", "S", "M", "L"), ("", "low", "medium", "high")
         merging_itself = 0
@@ -67,7 +68,8 @@ class Rating(unittest.TestCase):
             events += [{"key": "prep-1", "type": event, kind: rating[kind][1]} for kind, event in (("size", "sized"), ("risk", "rated")) if rating[kind][1]]
             cell = floor or cell_for(pick.choice(sizes), pick.choice(risks[1:]))
             kind = pick.choice(("", "wait", "held", "leave", "refuse"))
-            entry = pick.choice((None, {"tick": True}, {"lead": True}))
+            yours = {"run": ""}
+            entry = pick.choice((None, yours, {"tick": True}, {"lead": True}))
             files = {
                 VERDICTS: {"at": stamp(AT), "prs": {PR: {"kind": kind, "why": "why"}} if kind else {}},
                 MERGING: {PR: entry} if entry else {},
@@ -80,14 +82,17 @@ class Rating(unittest.TestCase):
                 own = [value for value in rating[axis] if value]
                 highest[axis] = max([*own, cell.split("-")[part]], key=lambda value: order.index(value) if value in order else 0) if own else ""
             group = draw(events, files, cell=cell, risk=pick.choice(("", "low")))
-            if f"{highest['size']}-{highest['risk']}" not in LISTED:
-                self.assertNotEqual(group, MERGES_ITSELF, (case, rating, cell, kind, entry))
-            merging_itself += group == MERGES_ITSELF
+            if entry == yours:
+                self.assertEqual(group, MERGES_ITSELF, (case, rating, cell, kind))
+            else:
+                if f"{highest['size']}-{highest['risk']}" not in LISTED:
+                    self.assertNotEqual(group, MERGES_ITSELF, (case, rating, cell, kind, entry))
+                merging_itself += group == MERGES_ITSELF
         self.assertGreater(merging_itself, 0, "the cases reach the group")
 
 
 class AfterATick(test_land.Lands):
-    """The verdict comes from a real tick, which stops before it rates the work item."""
+    """The verdict comes from a real tick, which stops before its merge rule reads the rating."""
 
     def rate(self, risk):
         self.labels = ["size-s", f"risk-{risk}"]
@@ -95,8 +100,8 @@ class AfterATick(test_land.Lands):
         self.engine.store.event(self.run_, "profiled", cell=f"S-{risk}", size="S", sized_by="label", risk=risk, rated_by="label", decided="workshop", floor="")
 
     def listed_under(self):
-        self.labels = None  # a read of a label would fail
-        with mock.patch("workshop.shell.run", side_effect=AssertionError("a call")), mock.patch("workshop.tools.run", side_effect=AssertionError("a call")):
+        no_labels = mock.patch.object(self, "labels", None)  # a read of a label would fail
+        with no_labels, mock.patch("workshop.shell.run", side_effect=AssertionError("a call")), mock.patch("workshop.tools.run", side_effect=AssertionError("a call")):
             standing = Standing.of(self.engine.store, self.engine.reviewable, self.engine.clock(), landing=saved_landing(self.engine.store, self.cfg()))
         (row,) = [row for row in standing.rows if row.url == URL]
         return row.group
@@ -120,6 +125,15 @@ class AfterATick(test_land.Lands):
                     hold()
                     self.assertEqual(self.engine.store.read(VERDICTS)["prs"][URL]["kind"], "held")
                     self.assertEqual(self.listed_under(), group)
+
+    def test_labels_the_tick_cannot_read_leave_the_last_rating(self):
+        self.rate("low")
+        self.labels = ["size-s", "risk-high"]
+        self.reply_holds()
+        with mock.patch("workshop.features.land.pr_cell", side_effect=ToolError("HTTP 502")):
+            self.tick()
+        self.assertEqual(self.listed_under(), "Needs you")
+        self.assertIn(f"rating {URL}: HTTP 502", [e.get("reason") for e in self.kinds("check_failed")])
 
 
 for name in [name for name in dir(test_land.Lands) if name.startswith("test_")]:
