@@ -105,7 +105,7 @@ Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any 
 A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. It leaves out `send-to` where no step can be named. That goes for a sweep proposal, a gate after the merge or deploy, and a second check. A run that waits at a gate can't take `retry`. If no command is left, use `drop`.
 
 - The kind comes from the state, step and [reason code](run-files.md#what-reads-the-reason-code) of the run, never from the text of the stop.
-- A step ends with a question where an agent step stopped with the code `question`. If the step was still under way, its agent is at a prompt in its pane. Any other run with `stop` in `held_as` is a failure.
+- A stopped agent step with the code `question` is one of two kinds. Where the step was still under way, it is a prompt in the pane. Else the step ended with a question. Any other run with `stop` in `held_as` is a failure.
 - A step over its budget is a failure too. So is a wait that no agent can read an answer to.
 - A question counts as one a review asks only where that review can send work to the build. A gate names no step for a change where the pipeline sets none.
 - Every other command keeps its own rules, such as `drop`, `talk`, `hold` and `rethink`.
@@ -134,10 +134,10 @@ A row is the most a stop takes. Workshop leaves out `override` where a pass by h
 
 An agent can be at a prompt in its pane, such as one for a permission. herdr then passes on none of your words. Workshop looks for that first. It refuses your `answer`, `retry` or comment and saves nothing.
 
-- Where the prompt stopped the run, answer it in the pane. The run then carries on by itself.
+- Where the prompt stopped the run, answer it in the pane. The run carries on once the agent finishes, unless it is on hold.
 - At any other stop, answer the prompt in the pane. Then send your words again.
-- A step with an agent of its own takes `retry` at any time. A new agent starts and gets your note.
-- An answer that workshop sends by itself waits on the step. The agent gets it once you have answered the prompt.
+- A `retry` that starts a new agent is still taken. The new agent gets your note.
+- An answer already on its way, such as a queued one, is kept. The run stops at the prompt. Once you answer it and the agent finishes, workshop sends the answer.
 - An offer to teach auto mode doesn't count, as workshop closes it.
 
 ### Merging and PRs
