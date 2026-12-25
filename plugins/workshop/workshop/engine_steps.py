@@ -287,7 +287,7 @@ class Steps:
             return ""
         wrong = form_problems(report.read_text(encoding="utf-8", errors="replace"))
         listed = "\n".join(f"- {line}" for line in wrong)
-        return f"Workshop checked your report and its acceptance criteria table can't be used yet:\n{listed}\nPut the table right in `{report}`, keep the rest as it is, and change no code. The table is under `## Acceptance criteria`, with the columns `| Criterion | Status | Evidence |`. Each line of another table there counts as a row too, its header included. A line is left out only where its table has a `Finding` column and none of its cells says `fail`, `failed` or `unverified`. Status is `override`, `fail` or `unverified`, and a `override` needs evidence. Where you can't tell the status, write `unverified`." if wrong else ""
+        return f"Workshop checked your report and its acceptance criteria table can't be used yet:\n{listed}\nPut the table right in `{report}`, keep the rest as it is, and change no code. The table is under `## Acceptance criteria`, with the columns `| Criterion | Status | Evidence |`. Each line of another table there counts as a row too, its header included. A line is left out only where its table has a `Finding` column and none of its cells says `fail`, `failed` or `unverified`. Status is `pass`, `fail` or `unverified`, and a `pass` needs evidence. Where you can't tell the status, write `unverified`." if wrong else ""
 
     def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
         """What's wrong with the report the evidence step left."""
@@ -1041,6 +1041,7 @@ class Steps:
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
         text += f"\n\n{run.edit_told}" if run.edit_told else ""
+        text += f"\n\n{step['answered']}" if "answered" in step else ""  # last, so nothing fills a mark in your answer
         text += self._restart_told(run, step)
         run.prompted_with = ["" if waits else run.next_prompt, "" if waits else run.sent_back, str(last or "")]
         if not waits:
@@ -1052,6 +1053,7 @@ class Steps:
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        step.pop("answered", None)  # only once sent, so a prompt that fails keeps your answer
         guidance.got(run, step, text)
         ladder.prompted(self, run, step)
         run.phase, run.started_at = "prompted", self.clock()

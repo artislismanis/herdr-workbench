@@ -64,7 +64,7 @@ class Merges(Case):
 
     def stack(self, *below):
         """Puts the PR over others, on a branch that requires no check."""
-        self.tools.below, self.tools.stacked = below, True
+        self.tools.below, self.tools.stacked, self.tools.pr["baseRefName"] = below, True, "layer1"
         self.tools.against_base = lambda url, head: {"behind": 0, "base": "base1", "branch": "layer1", "mergeable": "MERGEABLE"}
         self.tools.required_checks = lambda url, branch: ["ci"] if branch == "main" else []
 

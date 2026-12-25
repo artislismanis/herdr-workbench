@@ -4,6 +4,7 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop.events import logged_as
-from workshop import tools  # noqa: E402
+from workshop import stops, tools  # noqa: E402
 from workshop.engine_base import LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.launch import begin  # noqa: E402
 from workshop.features import focus, land, note, second_check, trial  # noqa: E402
@@ -130,7 +131,7 @@ class Settings(Checks):
 
     def test_a_repo_with_its_own_pipeline_still_records_the_risk_as_the_run_starts(self):
         self.cfg["repos"]["repo"]["pipeline"] = "ticket"
-        work_item = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": False})
+        work_item = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": False, "size.return_value": ""})
         with mock.patch("workshop.launch.prepare_source", return_value=work_item), mock.patch("workshop.launch.floor_of", return_value=""), mock.patch("workshop.launch.risk_of", return_value=("high", "a label")), mock.patch("workshop.launch.work_item_pipeline", return_value=to_draft()):
             run = begin(self.engine, self.cfg, "repo", "DE-1")
         self.assertEqual((run.cell, run.risk), ("", "high"))
@@ -1058,6 +1059,45 @@ class Stopped(Checks):
         self.engine.save(run)
         self.tick()
         self.assertEqual([(r.start, r.stands) for r in self.checks()], [("two", "working")])
+
+    def test_the_commands_the_page_names_end_a_stopped_check(self):
+        def asking():
+            self.delivery()
+            self.tick()
+            (check,) = self.checks()
+            (self.engine.store.files(check) / "ask.md").write_text("Ask: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+            self.tools.statuses[check.step_agent] = "idle"
+            return self.engine.advance(check), "answer"
+
+        def failed():
+            return self.checked(NO_VERDICT), "retry or override"
+
+        def at_prompt():
+            self.delivery()
+            self.tick()
+            (check,) = self.checks()
+            self.tools.statuses[check.step_agent] = "blocked"
+            self.engine._park(check, f"Agent {check.step_agent} is waiting for an answer in its pane.", "question")
+            self.engine.save(check)
+            return check, "retry or override"
+
+        for name, stopped, act in (
+            ("answer", asking, lambda check: self.engine.answer(check, "yes")),
+            ("retry", failed, lambda check: self.engine.retry(check)),
+            ("override", failed, lambda check: self.engine.accept(check)),
+            ("retry at a prompt", at_prompt, lambda check: self.engine.retry(check, "Go on")),
+            ("override at a prompt", at_prompt, lambda check: self.engine.accept(check)),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                check, takes = stopped()
+                self.assertEqual(" or ".join(stops.takes(self.engine, check)), takes)
+                with self.assertRaises(KeyError) as refused:
+                    self.engine.send_to(check, "build", "No")
+                self.assertEqual(re.findall(r"`workshop (\S+)", str(refused.exception)), takes.split(" or "))
+                act(check)
+                self.tick()
+                self.assertEqual([r.stands for r in self.checks()], ["working"])
 
     def test_a_retry_of_a_stopped_check_starts_a_new_one(self):
         self.delivery()

@@ -101,7 +101,7 @@ Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and c
 | 4 loan | on | 53k, 72k, 70k | 2.8k, 3.0k, 2.8k | $0.076, $0.081, $0.077 | 4, 5, 5 | 1, 1, 1 | 0, 1, 0 | yes, 3 of 3 |
 | 4 loan | off | 68k, 71k, 68k | 2.7k, 3.2k, 2.4k | $0.079, $0.088, $0.074 | 5, 6, 5 | 0, 0, 0 | 0, 0, 0 | no, 0 of 3 |
 
-- **Totals over 12 sessions each:** with OptMem $0.90, 939k tokens in, 32k out and 71 turns; without, $0.80, 671k, 26k and 55. Work item 1's cost ranges don't overlap; those of work items 2 to 4 do, so 3 runs don't settle a per-ticket difference.
+- **Totals over 12 sessions each:** with OptMem $0.90, 939k tokens in, 32k out and 71 turns; without, $0.80, 671k, 26k and 55. Work item 1's cost ranges don't overlap; those of work items 2 to 4 do, so 3 runs don't settle a difference for any one work item.
 - **What it remembered:** the two facts, what each work item added with its commit and test count, and open points such as a removed id being reused. None of the 16 notes held a name or an email address.
 - **Summaries:** `wake` shows raw notes until there are more than 96 ([`memo:112`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L112)), so no session read any of the summaries the trial paid for.
 - **Use:** every OptMem session ran `memo wake` first. The export used semicolons and the due date printed as asked in all 3 runs. Without it, the export used commas and the date wasn't in that form. In one run, work item 1 also left a test named for semicolons, so the code carried a hint there.
@@ -149,7 +149,7 @@ The tool-result cut has since been tried with a hook: see [tool-output.md](tool-
 
 Neither check below was run as written. Prices use the recorded mean of $0.74 an `ai-review` round, and eval cases may cost less.
 
-- **Summarised handovers, about $36**: 8 `ai-review` cases, 3 runs, 2 arms. The committed cases hand over a short brief and no plan, so this is a weak test.
+- **Summarised handovers, about $36**: 8 `ai-review` cases, 3 runs, 2 arms. The committed cases hand over a short work item and no plan, so this is a weak test.
 
   ```bash
   plugins/workshop/evals/run.sh --runs 3 --max-cost-usd 40 --out /tmp/full

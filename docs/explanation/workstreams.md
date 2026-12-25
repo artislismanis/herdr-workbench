@@ -5,9 +5,9 @@ description: "A workstream is one design and the PR-sized work items or stack la
 tags: ["workstreams", "stacks", "design"]
 status: draft
 ---
-Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the Lead in the first build. Layers 1 to 4 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above, and the Lead. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Work item 365.
+Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the Lead in the first build. Layers 1 to 4 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new `work-item.md` for the layer above, and the Lead. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Work item 365.
 
-A workstream is one design and the PR-sized work items or stack layers that build it. Today each build makes its own choices and nothing carries them to the others. #278's later parts (#302, #303) had to rediscover what part 1 decided, and their briefs were fixed by hand. In the Sales Tracker build (13 work items, two repos, three stacks, known here only from the work item's account), `DE-1988` changed matching rules, the two work items above it weren't updated, and four runs deployed over one dev schema.
+A workstream is one design and the PR-sized work items or stack layers that build it. Today each build makes its own choices and nothing carries them to the others. #278's later parts (#302, #303) had to rediscover what part 1 decided, and the text of both was fixed by hand. In the Sales Tracker build (13 work items, two repos, three stacks, known here only from the work item's account), `DE-1988` changed matching rules, the two work items above it weren't updated, and four runs deployed over one dev schema.
 
 ## Summary
 
@@ -19,8 +19,8 @@ A workstream is one design and the PR-sized work items or stack layers that buil
 ## What workshop does today
 
 - **Splitting.** `_split` in `plugins/workshop/workshop/engine_planning.py` files one work item for each `PR:` line after the first. It logs a `part_filed` event with the key of each. Each part's body says to build one PR "from the design of" the original work item. On Jira the part gets copies of the design attachments. On GitHub it gets no copy.
-- **Blockers' text.** `_write_brief` in `engine_steps.py` adds "What the work items before it agreed" from `source.upstream`. Only `JiraSource` implements it (`PrepareSource` passes it through), so on GitHub, where #278 ran, a part's brief carries none of it.
-- **When a brief is written.** When the run's checkout is made, when a reply restarts it, and when a re-claim finds a different PR below. `restack()` updates `run.base` and `run.below` but writes no new brief, and nothing rewrites a sibling's brief when another work item changes.
+- **Blockers' text.** `_write_work_item` in `engine_steps.py` adds "What the work items before it agreed" from `source.upstream`. Only `JiraSource` implements it (`PrepareSource` passes it through), so on GitHub, where #278 ran, the `work-item.md` of a part holds none of it.
+- **When `work-item.md` is written.** When the run's checkout is made, when a reply restarts it, and when a re-claim finds a different PR below. `restack()` updates `run.base` and `run.below` but writes no new `work-item.md`, and nothing rewrites the one of a sibling when another work item changes.
 - **Where choices are recorded.** The plan's `## Decisions I made` in `tasks.md`, and the build's `## Departures` in `build.md`. The work item puts "Decisions I made" in `build.md`, but it is the plan's heading. An interface the builder chose freely is in neither.
 - **How often.** 41 of 152 `build.md` reports have `## Departures`, but 30 of the 37 last written from 2026-12-15, after the prompt change of 2026-12-14 (by file time, so approximate). 29 of 155 `tasks.md` reports have `## Decisions I made`.
 - **Hooks.** `_merged` in `engine_landing.py` logs `merged`. `restack()` in `engine_keeping.py` logs `restacked`, or `conflict` when an agent has to resolve one, and stops a layer whose PR below was closed.
@@ -31,7 +31,7 @@ A workstream is one design and the PR-sized work items or stack layers that buil
 
 | Home | Spans repos | Runs see entries at once | Who may write | Approval and secrets |
 |---|---|---|---|---|
-| Workshop's state folder, `workstreams/<repo>--<ticket>/` (recommended) | Yes, one folder for every repo on this machine | Yes | The engine, once the folder is on the deny list | Not reviewed. The engine checks each entry for secrets |
+| Workshop's state folder, `workstreams/<repo>--<key>/` (recommended) | Yes, one folder for every repo on this machine | Yes | The engine, once the folder is on the deny list | Not reviewed. The engine checks each entry for secrets |
 | The parent work item | Yes, by key | Yes, through the work item source | Meant to be the engine only. The deny list refuses agents `gh issue comment`, `close`, `delete`, `create`, `new` and `edit`, but not every way of writing to a work item | What is published can be read by everyone on the tracker, so it needs your go and a secret check |
 | `docs/designs/<epic>.md` in a repo | No, one repo holds it | No, an entry is on one branch until it merges | Any agent in its worktree | Reviewed in a PR, which suits `docs/explanation/memory.md`'s rule |
 | A Jira epic | Yes, across Jira projects, and GitHub has none | Yes | The engine | As the parent work item |
@@ -53,7 +53,7 @@ The recommendation is the state folder. It is the only home that both kinds of t
 
 **How a child finds its record.** `_split` writes the record after it files the parts. The record lists the original and every part. A stack that workshop didn't split gets a record when a run starts on top of another (`run.below`), named for the bottom layer. An engine lookup by `repo/key` finds it. Adding a work item by hand, which work across repos needs since `_split` files parts in one repo, is a later command.
 
-**How it reaches a brief.** `_write_brief` reads the record itself and adds the design, the log entries for that work item, and the `interface` entries of the work items below it, which it finds from the record's `after` chain, not from `run.below`, as that moves on when a layer merges. Its `order` and `scope` entries stay out, as does anything of a work item above. When reconcile logs an `interface` entry, it writes the brief again for each open work item above the landed one, so a running layer's next prompt says it changed. This works the same on GitHub and Jira, with no change to any source, and closes the `upstream` gap for workstreams. Blockers outside a workstream keep today's behaviour.
+**How it reaches `work-item.md`.** `_write_work_item` reads the record itself and adds the design, the log entries for that work item, and the `interface` entries of the work items below it, which it finds from the record's `after` chain, not from `run.below`, as that moves on when a layer merges. Its `order` and `scope` entries stay out, as does anything of a work item above. When reconcile logs an `interface` entry, it writes `work-item.md` again for each open work item above the landed one, so a running layer's next prompt says it changed. This works the same on GitHub and Jira, with no change to any source, and closes the `upstream` gap for workstreams. Blockers outside a workstream keep today's behaviour.
 
 ## The reconcile step
 
@@ -78,7 +78,7 @@ The recommendation is the first three, plus the PR's list of changed files. The 
 
 **Your go.** One card per affected sibling, with the quote, the change and apply or skip. Apply appends a "Since the design" note to the sibling's work item and never rewrites the design. It needs a source method for both trackers: today only `JiraSource` has `hand_on`, which does nearly this.
 
-**Siblings already running.** Once you apply, the engine writes the brief again, and the next step's prompt says it changed, so an agent that carries over between steps reads it again. A working step isn't interrupted. A sibling already in review shows the note on its card, and you send it back or not. A layer above a restack gets the same: a new brief and a line in its next prompt.
+**Siblings already running.** Once you apply, the engine writes `work-item.md` again, and the next step's prompt says it changed, so an agent that carries over between steps reads it again. A working step isn't interrupted. A sibling already in review shows the note on its card, and you send it back or not. A layer above a restack gets the same: a new `work-item.md` and a line in its next prompt.
 
 **Model and cost.** `claude-sonnet-5-5` by default, through `Tools.claude`, the helper the Operator uses, and settable. One call per landing. The nearest recorded step, `pr-text`, has a median of $0.20 and 1.8 minutes ([parallel-parts.md](parallel-parts.md#estimate)). That is an analogy, not a measurement. Its spend is logged as `spent` on the landed work item's run under `reconcile`, and it has a daily cap like the Operator's. It waits while `hold_steps` holds.
 
@@ -122,7 +122,7 @@ It is built, as layer 4, by the person's choice to put it in the first build. It
 
 ## Fit with parallel parts
 
-[parallel-parts.md](parallel-parts.md) is left as signed off. It owns how a work item splits (`PR:`, `OWNS:`, `| alone`), how parts start and stack, their budgets, straying files, a failed part and the review of the whole change. This design adds what happens between landings. The two meet in one place: its whole-change review can read the deviation log to know where to look. Its steps 1 and 2 are built. If steps 3 to 5 go ahead, they also touch `_split` and the parts' briefs, so the two builds are then coordinated.
+[parallel-parts.md](parallel-parts.md) is left as signed off. It owns how a work item splits (`PR:`, `OWNS:`, `| alone`), how parts start and stack, their budgets, straying files, a failed part and the review of the whole change. This design adds what happens between landings. The two meet in one place: its whole-change review can read the deviation log to know where to look. Its steps 1 and 2 are built. If steps 3 to 5 go ahead, they also touch `_split` and the `work-item.md` of each part, so the two builds are then coordinated.
 
 It also says to stop after its steps 1 and 2 until three real splits are recorded. Those splits are the first chance to see whether the log below catches anything.
 
@@ -140,9 +140,9 @@ A case in `plugins/workshop/evals/free/` runs the real engine with stand-in agen
 
 The build, as a stack of four, each at most 300 lines. PRs 2 and 3 change what a work item goes through (a hold, cards and flags that reach you), so they update `docs/reference/workflow.md` (S4). PR 1 adds no step, stop or status, so S4 doesn't ask it to.
 
-1. **The record.** The `workstreams/` folder, its deny rule and secret check, written by `_split` and by a stacked start, and read by `_write_brief`. Briefs change on both trackers.
+1. **The record.** The `workstreams/` folder, its deny rule and secret check, written by `_split` and by a stacked start, and read by `_write_work_item`. What `work-item.md` holds changes on both trackers.
 2. **Reconcile on merge.** The `## Others rely on` prompt, the tick pass, the cards with apply or skip, the note on GitHub and Jira, the escalation and the hold on unstarted parts. This is the biggest, and if it passes 300 lines, escalation moves to the next layer.
-3. **Reconcile on restack.** The `restacked`, `conflict` and closed-below cases, and the new brief for the layer above.
+3. **Reconcile on restack.** The `restacked`, `conflict` and closed-below cases, and the new `work-item.md` for the layer above.
 4. **The Lead.** As [above](#the-lead). Built.
 
 Then run one real split or stack through it, as the work item asks, and record what the log caught and what it wrongly proposed. None has been recorded yet. The notes channel and the lock are later work items, filed only if that run shows the need.

@@ -1,13 +1,13 @@
 ---
 type: Reference
 title: "Run files"
-description: "Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree."
+description: "The `work-item.md`, reports and notes of each run live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree."
 tags: ["runs", "files"]
 status: draft
 ---
 ## Run files
 
-Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the work item. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
+The `work-item.md`, reports and notes of each run live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the work item. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
 
 `ticket.json` is the copy of the work item that steps work from. It also holds what the work items before it agreed. An edit to the work item reaches the steps once workshop replaces the copy. A plain retry keeps it. An [second AI review](workflow.md) reads the copy of the run it reviews. So does a second check. Where there is no sound copy, workshop asks the source once and saves the answer. The copy stays off the board. [Deny rules](safety.md) keep agents from writing to it, but a script can get past them.
 
@@ -214,7 +214,7 @@ The retry rules, [the Operator](lead-agent.md) and the cards read the code first
 - The card of a review at a real round cap offers the rethink.
 - For a held run, the card goes by `code_before_hold`.
 
-The code also helps set the [kind of a stop](commands.md#answering-a-stop), and so the commands it takes. A run that waits with the code `budget` or `broken` counts as a failure.
+The code also helps set the [kind of a stop](commands.md#answering-a-stop), and so the commands it takes. A run that waits with the code `budget` or `broken` counts as a failure. A stopped agent step with the code `question` takes `answer` too, unless its agent is at a prompt in its pane.
 
 `on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The Operator then reads a denied question and a round cap from the text too.
 

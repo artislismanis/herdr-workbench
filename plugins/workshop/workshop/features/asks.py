@@ -331,23 +331,21 @@ def configured(cfg: dict[str, Any], url: str, repo: str) -> str:
 
 def run_row(engine: Engine, run: Run, events: list[dict[str, Any]], runs: list[Run], snoozed: bool) -> Found:
     mine = [e for e in events if e["repo"] == run.repo and e["key"] == run.key]
-    stops = [e for e in mine if e.get("held_as") in ("stop", "wait")]
+    stopped = [e for e in mine if e.get("held_as") in ("stop", "wait")]
     step = run.current["id"] if run.current else ""
     waiting = behind(runs, run.repo, run.key)
-    one = Found("", "", "", ref=name(run), holds_up=said_holding(waiting, "run"), order=(snoozed, rank(doing(run), run)), holds=[name(run)], repo=run.repo, key=run.key, run=run, since=moved_at(mine).get((run.repo, run.key), ""))
+    one = Found(stops.ident(run, mine), "", "", ref=name(run), holds_up=said_holding(waiting, "run"), order=(snoozed, rank(doing(run), run)), holds=[name(run)], repo=run.repo, key=run.key, run=run, since=moved_at(mine).get((run.repo, run.key), ""))
     if run.your_turn:
-        started = sum(e["type"] == "step" and e.get("state") == "running" for e in mine)
-        one.ident, one.kind, one.ask = f"run|{one.ref}|talk|{started}|{step}", "talk", f"{run.key} waits for you to talk at {step}."
+        one.kind, one.ask = "talk", f"{run.key} waits for you to talk at {step}."
         one.why_now = [engine.next_action(run)]
     elif run.stands not in ("stop", "wait"):
-        finished = sum(e["type"] == "step" and e.get("state") == "done" for e in mine)
-        one.ident, one.kind = f"run|{one.ref}|draft|{finished}|{run.pr}", "draft"
+        one.kind = "draft"
         one.ask = f"A draft PR waits for your review: {run.pr}" if engine.reviewable(run) else f"{run.key} has a draft waiting for you to post: {run.pr}"
         one.why_now = [engine.next_action(run)]
     else:
         gate = run.stands == "wait" and bool(run.current) and run.current["kind"] == "gate"
-        one.ident, one.kind = f"run|{one.ref}|{len(stops)}|{run.stands}|{step}|{run.sent}|{run.reason}", "gate" if gate else "stop"
-        one.since = stops[-1]["at"] if stops else one.since
+        one.kind = "gate" if gate else "stop"
+        one.since = stopped[-1]["at"] if stopped else one.since
         try:
             fill(one, cards(engine, run))
         except UNREADABLE as failed:  # the run is still stopped, so it stays on the list
@@ -532,7 +530,7 @@ def gone(number: int | str) -> ToolError:
 
 def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int:
     one = next((found for found in listing(engine, cfg) if str(found.number) == number), None)
-    if one is None:
+    if one is None or engine.expected not in (None, one.ident):  # its number can go to another question
         raise gone(number)
     try:
         return decide_one(engine, cfg, number, one, choice.strip())
@@ -577,9 +575,10 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
         return send_series(engine, cfg, one, choice)
     found = option(one, choice)
     if found is None:
-        if not one.cards:
-            ways = " or ".join([*([stops.ways(one.run)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"])  # a gate can't be settled unread
-            unread = f"Decision {number}'s card can't be read. Run {ways}."
+        if not one.cards or not one.cards[0].command:
+            told, but = stops.lead(engine, one.run, "run") if one.run else ("Run", ())
+            ways = " or ".join(dict.fromkeys([*([stops.ways(engine, one.run, but=but)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"]))  # a gate can't be settled unread
+            unread = f"Decision {number} takes no answer. {told} {ways}." if one.cards else f"Decision {number}'s card can't be read. {told} {ways}."
             raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)
     _, text, command, words = found

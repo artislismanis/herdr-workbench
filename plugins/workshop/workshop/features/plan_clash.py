@@ -77,7 +77,7 @@ def design_of(engine: Any, run: Run) -> Path | None:
 def listed(engine: Any, run: Run) -> str:
     lines = [f"- {run.key}, {'whose PR has merged' if merged(run) else 'an open run'}"]
     brief = engine.store.files(run) / "work-item.md"
-    lines += [f"  - Brief: `{brief}`"] if lead.read(brief).strip() else []
+    lines += [f"  - Work item: `{brief}`"] if lead.read(brief).strip() else []
     lines += [f"  - Design: `{design}`"] if (design := design_of(engine, run)) else []
     lines += [f"  - Files: {' '.join(f'`{path}`' for path in files)}"] if (files := run.files_planned or files_of(engine.store, run)) else []
     return "\n".join(lines)
@@ -125,7 +125,7 @@ def read(text: str, key: str, known: set[str]) -> tuple[dict[str, dict[str, str]
             work_item = next((one for one in pair.groups() if one != key), "") if pair and key in pair.groups() else ""
             block = {"ticket": work_item}
             if work_item not in known:
-                wrong.append(f"`{line}` names no work item you were shown. Write `### {key} and <the other ticket>`.")
+                wrong.append(f"`{line}` names no work item you were shown. Write `### {key} and <the other work item>`.")
             elif work_item in found:
                 wrong.append(f"{work_item} has two blocks. Put them in one.")
             else:
@@ -134,7 +134,7 @@ def read(text: str, key: str, known: set[str]) -> tuple[dict[str, dict[str, str]
             field = said["name"].lower() if said["name"] else "ours" if said["rule"] == key else "theirs" if said["rule"] == block.get("ticket") else ""
             block[field] = said["said"].strip("` ")
     if not found and not wrong and lines and one_line(" ".join(lines)).lower() not in ("none", "none."):
-        wrong.append(f"It has no block. Write one under `### {key} and <the other ticket>`, or take the section out.")
+        wrong.append(f"It has no block. Write one under `### {key} and <the other work item>`, or take the section out.")
     for work_item, one in found.items():
         missing = [name for name, there in ((f"Rule of {key}", one.get("ours")), (f"Rule of {work_item}", one.get("theirs")), ("Risk", RATED.fullmatch(one.get("risk", ""))), ("Recommendation", one.get("recommendation"))) if not there]
         wrong += [f"The block on {work_item} has no usable `{name}:` line." for name in missing]
@@ -474,7 +474,7 @@ def weigh(engine: Any, run: Run, settings: dict[str, Any]) -> dict[str, Any] | N
     live = plans(engine, run)
     work_items = [run, *(live[clash["ticket"]] for clash in state["open"] if clash["ticket"] in live)]
     clashes = [{"ticket": one["ticket"], "its PR": "none" if (other := live.get(one["ticket"])) is None or not other.pr else "merged" if merged(other) else "open", f"rule of {run.key}": one["ours"], f"rule of {one['ticket']}": one["theirs"], "risk": one["risk"], "why": one["why"], "advice": f"{one['advice']} {one['advised']}"} for one in state["open"]]
-    fills = {"key": run.key, "clashes": json.dumps(clashes, indent=1, ensure_ascii=False), "decisions": learn.standing(workflow_files(Path(run.repo_path), run.repo)) or "None yet.", "tickets": "\n\n".join(work_item_text(engine, one) for one in work_items)}
+    fills = {"key": run.key, "clashes": json.dumps(clashes, indent=1, ensure_ascii=False), "decisions": learn.standing(workflow_files(Path(run.repo_path), run.repo)) or "None yet.", "items": "\n\n".join(work_item_text(engine, one) for one in work_items)}
     try:
         reply = engine.tools.claude(filled("weigh-clash.md", run.repo, fills), settings.get("model", lead.MODEL), ["Read"], tags={"repo": run.repo, "ticket": run.key, "role": "operator", "step": "operator"})
         engine.store.event(run, "spent", step="operator", **{k: v for k, v in reply.items() if k != "result"})

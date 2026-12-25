@@ -10,7 +10,8 @@ from ..launch import acts_of, repo_of
 from ..merging import UNREAD, StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, judge, landing_on, local_hold, look_again, note_landing, read_layers, tick_merge, unread
 from ..shell import Offline
 from ..tools import HeadMoved, Shadowed
-from ..without_me import allowed
+from ..store import Run
+from ..without_me import allowed, pr_cell
 
 EVENTS = {"landed_by_tick": Event("2026-12-23", "The tick merged the PR of a finished run.", {"pr": Field("the PR's URL", mark=ID)})}
 
@@ -109,24 +110,35 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
 
 def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
     """Writes afresh why this tick holds each PR, so `workshop status` and the board say no old reason."""
-    if landing_on(cfg):
-        start_merges(engine, cfg)
+    cells = start_merges(engine, cfg) if landing_on(cfg) else {}
     engine.store.write(LANDING_HELD, engine.holds)
-    engine.store.write(VERDICTS, {"at": engine.clock(), "prs": engine.verdicts})
+    engine.store.write(VERDICTS, {"at": engine.clock(), "prs": engine.verdicts, "cells": cells})
     engine.holds, engine.verdicts = {}, {}
 
 
-def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
-    """At most one new merge in each repo. GitHub is read only for runs that pass on local state."""
+def rate(engine: Engine, cfg: dict[str, Any], name: str, run: Run, last: dict[str, str]) -> dict[str, str]:
+    """The cell of the run's PR by its URL, from the labels as they are now. Where they can't be read, the one saved last."""
+    try:
+        return {run.pr: pr_cell(engine, cfg, name, run.pr)[1]}
+    except STOPS as failed:
+        engine.store.event(run, "check_failed", reason=f"rating {run.pr}: {failed}")
+        return {run.pr: last[run.pr]} if run.pr in last else {}
+
+
+def start_merges(engine: Engine, cfg: dict[str, Any]) -> dict[str, str]:
+    """At most one new merge in each repo, and the cell of each finished PR there. Past the labels, GitHub is read only for runs that pass on local state."""
     engine.tools.cool()
     tried, cancelled, saved = engine.store.read(LANDING), engine.store.read(CANCELLED), engine.store.all()
-    before = engine.store.read(VERDICTS).get("prs", {})
+    found, cells = engine.store.read(VERDICTS), {}
+    before = found.get("prs", {})
 
     for name in cfg["repos"]:
         if not allowed(cfg, name, "merge"):
             continue
         waiting = {layer for url, entry in engine.store.read(MERGING).items() if repo_of(cfg, url)[0] == name for layer in entry.get("stack", [url])}
         runs = [r for r in saved if r.repo == name and r.pr and delivered(saved, name, r.pr) == r]
+        for run in runs:  # held ones too, as a hold stops the merge rule before it reads labels
+            cells |= rate(engine, cfg, name, run, found.get("cells", {}))
         for run in [r for r in runs if r.below or r.merge_after or r.pr in cancelled]:  # said from local state, so it costs no call
             engine.holds[run.pr] = cancelled.get(run.pr) or (f"it sits on {run.below}" if run.below else f"it merges only after: {run.merge_after}")
             judge(engine, [run.pr], "held", engine.holds[run.pr])
@@ -148,3 +160,4 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
                 last = before.get(run.pr, {})  # a PR left to you or a failed read stands: features/land.md
                 kept = last.get("kind") in ("leave", "refuse") or last.get("why", "").startswith(UNREAD)
                 judge(engine, [run.pr], *((last["kind"], last["why"]) if kept else ("wait", engine.holds[run.pr])))
+    return cells

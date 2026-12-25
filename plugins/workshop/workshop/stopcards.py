@@ -1,6 +1,7 @@
 """The card for a stopped run, which the board and the list of decisions both show: docs/reference/board.md."""
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -85,6 +86,7 @@ class Ask(NamedTuple):
     numbers: tuple[int, ...] = ()  # the agent's own numbers for its rows, which its report cites
     stop: tuple[str, ...] = ()  # the stop it was drawn from, which its run must still be at to send. Empty sends anyway
     wrote: tuple[str, ...] = ()  # your typed words on the cards before this one
+    logs: tuple[Callable[[], None], ...] = ()  # what logs the answers of those cards, run once the set is sent
 
 def numbered(asking: Ask) -> list[int]:
     """The number each row of a card shows and is picked by."""
@@ -142,7 +144,7 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
     options, typed, command = engine.choices(run)
     if run.edit_digest:  # the diff and its yes are in a terminal: see features/protected_edit.md
         asked, *reasons = run.reason.splitlines()
-        rows = (*[(f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, "")] * stops.fits(run, APPLY_EDIT), ("Drop it", DROP_IT, ""))
+        rows = (*[(f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, "")] * stops.fits(engine, run, APPLY_EDIT), ("Drop it", DROP_IT, ""))
         return [Ask(named(run), asked, (*edit_counts(run), *reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
     merge, own = [], options
     if (engine.store.files(run) / MERGES).exists():
@@ -179,7 +181,7 @@ def stop_card(engine: Engine, run: Run, fits: list[str], options: list[tuple[str
     if reading := (repeated if guard else suggestion)(engine, run):
         why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The Operator: {reading}"]
     if options == [("Run it again", "retry", "")]:
-        options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if stops.fits(run, "send-to") and engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
+        options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if stops.fits(engine, run, "send-to") and engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
     mine = [(f"{label} (recommended)" if n == 0 and not guard else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
     rows = [*mine[:1], *merge, *mine[1:]]
     rows += [("Drop it", DROP_IT, "")] * bool(rows)
@@ -215,7 +217,7 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
         return [Ask(named(run), title, (*fits, REPORT_ABOVE[0] if report else "The card didn't parse."), tuple(options), typed, command)]
     from .features import gate_pick  # here, as `workshop update` loads no feature file
 
-    fix = fix_step(run) if stops.fits(run, "send-to") else ""
+    fix = fix_step(run) if stops.fits(engine, run, "send-to") else ""
     starts = gate_pick.effect(run, found) if agent else ""
     asks, lead = [], lead_cards(engine, run, found) if agent and question(run) else []
     for n, card in enumerate(found, 1):

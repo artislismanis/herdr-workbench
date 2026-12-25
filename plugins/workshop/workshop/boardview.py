@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
 from .edit_rights import NONE, counted, rights
-from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, YOUR_REVIEW_FILES, hidden_notes, hooks_of
+from .engine_base import BASES, CHECKED, CI_SETTLE, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, YOUR_REVIEW_FILES, hidden_notes, hooks_of
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -681,7 +681,7 @@ def claim(run: Run) -> tuple[int, int, bool]:
 
 @dataclass
 class Landing:
-    """What the tick saved of the merges it makes, by PR URL, and the repos where the config lets it make them."""
+    """What the tick saved of the merges it makes, by PR URL, and whether the config lets it merge a run's PR."""
 
     merging: dict[str, Any] = field(default_factory=dict)
     dropped: dict[str, Any] = field(default_factory=dict)
@@ -690,6 +690,7 @@ class Landing:
     landed: dict[str, Any] = field(default_factory=dict)
     verdicts: dict[str, Any] = field(default_factory=dict)
     repos: Collection[str] = ()
+    allows: Callable[[Run], bool] = lambda run: False
 
     @cached_property
     def given(self) -> dict[str, str]:
@@ -718,11 +719,19 @@ class Landing:
         """What the merge of a PR waits for where workshop makes it, or nothing where it's a person's to make."""
         verdict = self.verdicts.get("prs", {}).get(url)
         later = verdict["why"] if verdict and verdict["kind"] in ("wait", "held") else ""
-        if entry := self.entry(url):
+        entry = self.entry(url)
+        if work_item and (entry is None or entry.get("tick") or entry.get("lead")) and not self.allows(work_item):  # no go of yours covers it
+            return ""
+        if entry:
             if entry.get("tick") and self.refused(url):
                 return ""
-            return later if later and entry.get("tick") else f"{entry['fixing']} is at work on it" if entry.get("fixing") and not entry.get("fixed") else "its checks haven't finished"
-        if url in self.dropped or url in self.cancelled or work_item is None or work_item.held or work_item.repo not in self.repos:
+            if later and entry.get("tick"):
+                return later
+            if entry.get("fixing") and not entry.get("fixed"):
+                return f"{entry['fixing']} is at work on it"
+            settling = entry.get("ready") and not entry.get("fixed") and now - entry["since"] < CI_SETTLE
+            return "it left draft and waits for checks to start" if settling else "its checks haven't finished"
+        if url in self.dropped or url in self.cancelled or work_item is None or work_item.held:
             return ""
         if not (work_item.with_you or self.marks.get(url, {}).get("ready")):
             return ""
@@ -1420,7 +1429,7 @@ def running_at(folder: Path, name: str, run: Run, events: list[dict[str, Any]], 
 
 def work_item_rows(run: Run, files: list[str], staged: bool, room: int) -> list[Line]:
     """What the run started from. There's no step for it yet, so it leads the timeline. Everything people added sits with it."""
-    start = "PR" if run.on_a_pr else "brief" if run.sweeping else "ticket"
+    start = "PR" if run.on_a_pr else "backlog" if run.sweeping else "work item"
     stage = run.pipeline.get("work_item_stage") or (start[0].upper() + start[1:] if staged else "")  # a staged timeline starts under a heading too, so nothing hangs loose
     heading = [Line([Span(f" {stage} ", "on-green"), Span("  done", "green")])] if stage else []
     rows = [file_row([Span(branch(staged, bool(stage), index == len(files) - 1), "dim"), Span("● ", "green")], path, room, FILE_NOTES.get(path.rsplit("/", 1)[-1], path.rsplit("/", 1)[-1]) if index else start) for index, path in enumerate(files)]  # nothing but where it started and what people added gets here

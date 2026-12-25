@@ -6,7 +6,7 @@ Workshop holds a run whose plan clashes, before its build. The [Operator](../../
 
 ## The plans it compares
 
-The prompt of `tasks` lists the other runs in the repo. For each, it gives the brief, the design and the list of files. The planner is told to read nothing else of theirs. With no other run to list, the prompt adds nothing.
+The prompt of `tasks` lists the other runs in the repo. For each, it gives the work item, the design and the list of files. The planner is told to read nothing else of theirs. With no other run to list, the prompt adds nothing.
 
 Workshop lists:
 
