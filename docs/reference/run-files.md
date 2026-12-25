@@ -66,15 +66,22 @@ A new field with a default needs no raise. An older workshop ignores the field, 
 
 An older workshop refuses the moved files, so the code with the new names has to be there first. `otel.json` says how far into `events.jsonl` the sends to your telemetry store have got. The move changes the size of lines in that log. It corrects `otel.json` to match, so each event goes out once.
 
-Then do this once on each machine:
+The config changes before the code does. `workshop update` runs the doctor of the new code, which fails on an old name in the config. The update then puts the old code back.
+
+Do this once on each machine, in the checkout that `workshop` is installed from:
 
 1. Settle the merge offer of each second AI review. The move changes the time on its report, so workshop would refuse the offer.
-2. Run `workshop schedule off`. Close the board, the Principal and each agent, idle ones too.
-3. Update workshop to the code with the new names.
-4. Run `systemctl --user stop workshop-sample.timer`. The update starts that timer, and `workshop schedule` leaves it alone.
-5. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
-6. Run it with `--apply`. After a cut-off, run it again.
-7. Change your config by that list. Then run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
+2. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`.
+3. Run `systemctl --user is-active workshop-tick.service` until it says `inactive`. Close the board, the Principal and each agent, idle ones too.
+4. Get the new script without the new code: `git fetch origin main`, `mkdir -p ~/.cache/new-names` and `git archive origin/main scripts | tar -x -C ~/.cache/new-names`.
+5. Run `python3 ~/.cache/new-names/scripts/move_state.py | grep "^Change by hand"`. Make each change it lists.
+6. The script reads no plain text. Look for old step names in each `workflow.md` and prompt of your own.
+7. Run step 5 again. It prints nothing once the config is right.
+8. Run `workshop update`. If it says `Went back to`, the old code is still there. Fix what it names and run it again.
+9. Run `systemctl --user stop workshop-sample.timer` again, as the update starts that timer.
+10. Run `python3 scripts/move_state.py`. Go on only if it prints neither `Stop these` nor `Change by hand`.
+11. Run `python3 scripts/move_state.py --apply`. After a cut-off, run it again.
+12. Run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
 
 ## Undoing a move
 
