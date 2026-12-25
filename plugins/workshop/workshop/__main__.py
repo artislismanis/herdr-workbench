@@ -325,10 +325,11 @@ def main(argv: list[str]) -> int:
 def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, still: Callable[[], None] = lambda: None, decided: bool = False) -> int:
     """One command. `after` takes what to run with its exit code. A command run by another gets none, so an answer is logged once.
 
-    `still` runs under the lock, before the command acts, and raises to stop it. `merge` skips it, as it names its commit. `decided` is for one `decide` sends, which holds what the person said.
+    `still` runs under the lock, before the command acts, and raises to stop it. `merge` skips it, as it names its commit. A command that answers a stop also checks there that its run is still at it: features/asks.md. `decided` is for one `decide` sends, which holds what the person said.
     """
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
+    expected = os.environ.pop(tools.STOP_ENV, None)
     if argv[1:2] in (["--help"], ["-h"]):  # ahead of everything a command does, the hooks and the config included
         try:
             added = features.gather("COMMANDS", COMMANDS, "__main__.py") if command != "update" else {}
@@ -464,7 +465,18 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     what = f"{command} {argv[1]}" if named and len(argv) > 1 else command
 
     def waited(root: Path, work: Callable[[], None]) -> None:
-        take_turn(root, lambda: (engine.store.all(), still(), work()), what=what)  # one run file in an unknown format stops it: docs/reference/run-files.md
+        take_turn(root, lambda: (engine.store.all(), still(), unmoved(), work()), what=what)  # one run file in an unknown format stops it: docs/reference/run-files.md
+
+    def unmoved() -> None:
+        if expected is None or engine.stop_mark(argv[1]) == expected:
+            return
+        if after:
+            after.clear()  # a refused command answered nothing, so nothing is logged
+        try:
+            fitting(command)
+        except stops.Refused as refused:
+            raise stops.Refused(f"{argv[1]} {stops.MOVED} {refused.args[0]}") from None
+        raise stops.Refused(f"{argv[1]} {stops.MOVED}")
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
@@ -495,7 +507,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     engine.acts = acts_of(cfg)
     engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)
-    engine.via, engine.environ = via, os.environ
+    engine.via, engine.environ, engine.expected = via, os.environ, expected
     engine.principal = command in WORDED_COMMANDS and not engine.person and not decided and acting.sent_by_principal(root)
 
     def again(*args: str, still: Callable[[], None] = still) -> int:
@@ -524,6 +536,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return run
 
     try:
+        if expected is None and (command in stops.HOLDS_ITS_STOP or command == "drop" and via == "board"):  # a board left open over an update sends none
+            expected = engine.stop_mark(argv[1])
         if scans and after is not None:
             from .features import asks  # here, as `workshop update` loads no feature file
 

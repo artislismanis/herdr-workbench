@@ -972,7 +972,7 @@ class BeginByProfile(unittest.TestCase):
         with cli_patch("load", return_value={"name": "mine", "steps": [{"id": "x", "kind": "draft_pr"}]}):
             call, event = self.begin({"pipeline": "mine", "profiles": {"S-low": {"rounds": 0}}}, sized="S", body="profile-floor: XL-high")
         self.assertEqual((call.args[4]["name"], call.kwargs["budget"]), ("mine", 0.0))
-        self.assertEqual(event.kwargs, {"cell": "", "size": "", "sized_by": "", "risk": "", "rated_by": "", "decided": "pipeline", "floor": ""})
+        self.assertEqual(event.kwargs, {"cell": "", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "pipeline", "floor": ""})  # the board rates the run by these
 
     def test_a_repo_without_copilot_still_loses_the_copilot_step_whatever_the_cell_says(self):
         call, _ = self.begin(sized="L", cfg={"review": {"copilot": False}})

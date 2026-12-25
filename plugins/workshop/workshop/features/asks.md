@@ -58,6 +58,18 @@ Some choices wait for your own key. Once you have tried `decide`, the entry name
 - A PR leaves the list as soon as your merge of it passes.
 - PRs that a run listed wait for `a` on the board, under the same rule.
 
+## An answer lands on one stop
+
+A command can wait while workshop is busy. It checks the stop again once it has the lock. If the run has moved, it sends nothing and says so. It logs no `decided` event either.
+
+A run has moved once it stops again, even with the same words. A new step or reason counts too. So does a new turn of a talk, or going back to work.
+
+- From the board, a command checks against the stop of the card. The board passes it in `WORKSHOP_STOP`. A talk takes no lock, so only the board checks it.
+- In a terminal, `approve`, `send-to`, `answer`, `retry`, `override` and `merge-listed` check. Each notes the stop as it starts. A move before that goes unseen.
+- In a terminal, `drop`, `rethink`, `resume`, `published` and `apply-edit` skip this check.
+- `override` and `send-to` also work on a run with no stop. A run that stops as they wait refuses them.
+- `decide` refuses a run that has moved. From the board, it also refuses a number given to a new question.
+
 ## A gate in the Principal chat
 
 The Principal settles a gate only after [your click in a question box](without_me.md#settling-a-gate-on-your-click). There `decide` refuses a gate with no click, or with another choice than the one you picked.

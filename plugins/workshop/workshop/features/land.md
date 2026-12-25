@@ -113,7 +113,13 @@ Each tick saves what it made of each finished PR in `landing-verdicts.json`, in 
 - **Merging by itself**: the tick waits and tries again, except where the next bullet applies. The row says what it waits for. Red checks stay here too, as `checks red`. A PR stays here after one failed read. A second failed read in a row moves it to Needs you. An offline GitHub or a passing fault never does that. A PR under Needs you stays there after a failed read. A failed read of the events of the PR counts the same.
 - **Needs you**: a draft or a PR the tick marked ready is here once it is left to the Principal. A PR you marked ready yourself is not here for that reason. A failed merge, a cancel or a dropped go puts any PR here. A PR with a second check that only you can clear is also here. The check counts for a draft and for a PR the tick marked ready. A PR stays here while another in its repo merges first.
 
-A work item that finished since the last tick is under Merging by itself, where your config lets the tick merge in that repo. Where no tick has ended for 15 minutes, each row without your go moves to Needs you. That way a stopped schedule can't hide it.
+Without your go, Merging by itself takes only what [`without_me.merge`](without_me.md) allows. That holds whatever verdict the last tick saved. The board goes by the cell each tick saves in `landing-verdicts.json`.
+
+The tick rates finished PRs where it can merge, held ones too. It counts prepare, the labels and the cell of the run. Where it can't read the labels, its last cell stands.
+
+With no saved cell, the board rates the PR from the log. It counts prepare, the labels at the start and a higher run cell. With no size or risk there, the row goes to Needs you.
+
+A work item that finished since the last tick is under Merging by itself. That needs `land` and `merge` in `[lead] act`, and an allowed size and risk. Where no tick has ended for 15 minutes, each row without your go moves to Needs you. That way a stopped schedule can't hide it.
 
 ### Your own go
 

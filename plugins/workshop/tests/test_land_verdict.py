@@ -125,7 +125,7 @@ class Verdicts(test_land.Lands):
         self.assertEqual(self.saved()[URL]["kind"], "wait")
         self.assertEqual(self.engine.store.read(VERDICTS)["at"], self.engine.clock())
         self.tick(act=())
-        self.assertEqual(self.engine.store.read(VERDICTS), {"at": self.engine.clock(), "prs": {}})
+        self.assertEqual(self.engine.store.read(VERDICTS), {"at": self.engine.clock(), "prs": {}, "cells": {}})
 
 
 class StackVerdicts(test_land_stack.Stack):
@@ -146,7 +146,7 @@ class SecondCheckVerdicts(test_second_check.Checks):
     def saved(self):
         """What a tick saves of the merge, and where the board then lists the draft."""
         self.github()
-        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.merge_check", return_value=("", ["S-medium"])), mock.patch("workshop.without_me.merge_check", return_value=("", ["S-medium"])), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.merge_check", return_value=("", ["S-medium"])), mock.patch("workshop.without_me.merge_check", return_value=("", ["S-medium"])), mock.patch("workshop.features.land.pr_cell", return_value=("DE-1", "S-medium")), contextlib.redirect_stdout(io.StringIO()):
             land.tick_ended(self.engine, self.cfg)
         standing = Standing.of(self.engine.store, self.engine.reviewable, self.engine.clock(), landing=saved_landing(self.engine.store, self.cfg))
         (row,) = [row for row in standing.rows if row.url == test_second_check.URL]

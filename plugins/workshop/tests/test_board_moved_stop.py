@@ -464,6 +464,59 @@ class MovedStop(unittest.TestCase):
         self.assertEqual(self.drain()[0][:2], ("approve", "r/1"))
         self.assertEqual(len(self.answered()), 1)
 
+    def refused_by_the_command(self, *args):
+        """The run moves as the command waits for the lock, so the command sends nothing."""
+        self.saved(step=1)
+        raise ToolError("workshop: r/1 has moved on, so nothing was sent.")
+
+    def test_a_refusal_from_the_command_is_shown_as_the_boards_own(self):
+        for queued in (False, True):
+            self.gate()
+            self.type_in("mind the gap")
+            if queued:
+                self.queued()
+            self.tools.workshop.side_effect = self.refused_by_the_command
+            self.enter()
+            self.drain()
+            self.assert_moved()
+            self.assert_printed("mind the gap")
+            self.assertEqual((self.answered(), self.board.asking.stop[1], self.board.follow), ([], "1", {}))
+            self.assertIn("You typed: mind the gap", self.card())
+            self.board.press(27)
+            self.board.drafts.clear()
+
+    def test_a_set_the_command_refuses_logs_none_of_its_cards(self):
+        self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
+        self.type_in("first words")
+        self.enter()
+        self.type_in("second words")
+        self.tools.workshop.side_effect = self.refused_by_the_command
+        self.enter()
+        self.drain()
+        self.assertEqual(self.answered(), [])
+        self.assert_printed("first words / second words")
+
+    def test_a_command_that_fails_another_way_is_logged(self):
+        for reason, cards in (("Right?", 1), (f"Dev asks: {GOOD}{GOOD}", 2)):
+            before = len(self.answered())
+            self.gate(reason=reason)
+            self.tools.workshop.side_effect = ToolError("jira is down")
+            for _ in range(cards):
+                self.type_in("words")
+                self.enter()
+            self.drain()
+            self.assertEqual(len(self.answered()) - before, cards)
+            self.board.press(27)
+
+    def test_a_question_that_has_gone_is_said_to_be_gone(self):
+        self.board.say_moved = said = mock.Mock()
+        self.tools.workshop.side_effect = ToolError("workshop: Decision 3 is gone. `workshop needs-you` lists what waits now.")
+        self.queued()
+        with mock.patch.object(self.board, "stop_now", return_value=("lead|3|then",)):
+            self.board.send("decide", "3", "1", stop=("lead|3|then",))
+            self.drain()
+        said.assert_called_once_with("3", ())
+
     def test_a_resize_keeps_a_failure_message(self):
         for card in (False, True):
             if card:

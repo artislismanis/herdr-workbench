@@ -65,9 +65,7 @@ class Logged(unittest.TestCase):
         self.type_in(typed)
         for key in keys:
             self.board.press(key)
-        with mock.patch("workshop.board.threading.Thread"):
-            self.board.press(10)
-        self.board.pending, self.board.refreshing = [], False  # the fake thread never runs it
+        self.board.press(10)
         return self.logged("board_ask")[-1]
 
     def test_an_ask_is_shown_once_however_often_it_redraws(self):
@@ -181,8 +179,7 @@ class Logged(unittest.TestCase):
     def test_answering_logs_both_times_from_the_clock(self):
         self.board.press(ANSWER)
         self.now += 25.0
-        with mock.patch("workshop.board.threading.Thread"):
-            self.board.press(10)
+        self.board.press(10)
         found = self.logged("board_ask")[-1]
         self.assertEqual((found["what"], found["waited"], found["took"]), ("answered", 125.0, 25.0))
 
@@ -194,21 +191,18 @@ class Logged(unittest.TestCase):
         self.assertEqual(self.answer(typed=TYPED)["chose"], "own")
         self.board.begin_note(Ask("r/1", "Which?", (), (("A", "retry", ""), ("B", "retry", "b"), ("Talk", "talk", "")), "Say", "retry", counted=True))
         self.board.press(curses.KEY_DOWN)
-        with mock.patch("workshop.board.threading.Thread"):
-            self.board.press(10)
+        self.board.press(10)
         self.assertEqual(self.logged("board_ask")[-1]["chose"], "other")
 
     def test_the_option_a_card_recommends_logs_recommended(self):
         self.board.begin_note(Ask("r/1", "Which?", (), (("A", "retry", ""), ("B", "retry", "b"), ("Talk", "talk", "")), "Say", "retry", counted=True, recommended=True))
-        with mock.patch("workshop.board.threading.Thread"):
-            self.board.press(10)
+        self.board.press(10)
         self.assertEqual(self.logged("board_ask")[-1]["chose"], "recommended")
 
     def test_a_card_that_offers_only_a_talk_logs_talk_and_no_options(self):
         self.board.begin_note(Ask("r/1", "Which?", (), (("Talk", "talk", ""),), "Answer", "answer", counted=True))
         self.board.press(curses.KEY_UP)
-        with mock.patch("workshop.board.threading.Thread"):
-            self.board.press(10)
+        self.board.press(10)
         found = self.logged("board_ask")[-1]
         self.assertEqual((found["chose"], found["options"]), ("talk", 0))
 
@@ -239,8 +233,7 @@ class Logged(unittest.TestCase):
         self.board.press(10)
         self.board.press(ANSWER)
         self.type_in(TYPED)
-        with mock.patch("workshop.board.threading.Thread"):
-            self.board.press(10)
+        self.board.press(10)
         self.assertEqual([e["what"] for e in self.logged("board_ask")].count("answered"), 2)
         text = (self.store.root / "events.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(SECRET, text)
