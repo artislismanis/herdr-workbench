@@ -167,9 +167,11 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
                 return GAVE_NONE if other and other.landed else NOT_ENDED
     if by_hand:
         return "its ai-review was passed by hand"
-    if reviewed or cell.endswith("-low") and head == left:
-        return ""
-    return SOMEONE_ELSE if cell.endswith("-low") else NONE_PASSED
+    if not (reviewed or cell.endswith("-low") and head == left):
+        return SOMEONE_ELSE if cell.endswith("-low") else NONE_PASSED
+    if said[-1:] != ["PASS"] and engine.unread_fix(runs, history):
+        return "an agent worked on a conflict, and no AI review has passed since"
+    return ""
 
 
 def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:

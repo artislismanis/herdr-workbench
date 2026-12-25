@@ -149,7 +149,8 @@ class Run:
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
     base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
-    clashes: int = 0  # conflict fixes `ci` has started for this run
+    clashes: int = 0  # conflicts with the base that `ci` started a fix for, and conflicts in a restack that an agent was given
+    restack_clashes: int = 0  # the restacks among `clashes`, which the limit on fixes at `ci` leaves out
     clash_head: str = ""  # the branch's head when the last of those started
     fix_read: bool = False  # both reviewers have read this conflict fix, so the run skips its steps
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
@@ -419,6 +420,10 @@ class Run:
         """A step workshop adds is never one of the two, though it may share an `id`."""
         return not moves_branch(step) and any(step["id"] == one["id"] for one in self.reviewers() or ())
 
+    def on_conflict(self, step_id: str) -> bool:
+        """Whether this step is an agent that writes while the run is on a conflict, however it got into the pipeline."""
+        return (step_id == "restack" or bool(self.base_tip)) and any(s["id"] == step_id and s["kind"] == "agent" and not s.get("read_only") for s in self.pipeline["steps"])
+
     def read_state(self, step: dict[str, Any], said: str = "") -> str:
         """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""
         tree, verdict = ("", said) if said else self.reads.get(step["id"], ["", ""])
@@ -665,6 +670,8 @@ class Store:
             run.ended(fields["step"], fields.get("verdict") or "done")
         if kind == "step":
             fields |= run.arms.get(fields["step"], {})
+            if run.on_conflict(fields["step"]):  # logged, as `_drop_clash_fix` takes the step out of the run
+                fields["conflict"] = True
         elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
             fields["step"] = run.current["id"]  # so a stop counts against its arm
         self._log(run.worktree or run.tidied_from, run.repo, run.key, kind, fields)

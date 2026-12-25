@@ -24,7 +24,7 @@ class Keeping:
     """The part of the engine that looks after an open PR."""
 
     def restack(self, run: Run) -> Run:
-        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, another run is live on its PR, such as a fix, or a step has yet to end clean."""
+        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, another run is live on its PR, such as a fix, a restack step onto the same branch has yet to end, or a step has yet to end clean."""
         if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or run.unvetted or self.other_run(run) or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
@@ -35,6 +35,9 @@ class Keeping:
             return run
         merged = bool(below.merged_by)
         onto = below.base if merged else below.branch
+        waiting = self.store.files(run) / "onto.md"  # there only while a restack has yet to end
+        if not run.phase and run.current and run.current["id"] == "restack" and waiting.exists() and shlex.quote(tracking_refspec(onto)) in waiting.read_text(encoding="utf-8"):
+            return run
         work = Path(run.worktree)
         layer, was = run.below, run.below_head  # kept for the reconcile look, as a merge replaces `below`
         try:
@@ -75,6 +78,7 @@ class Keeping:
         if merged:
             run.base, run.below = below.base, below.below
         run.below_head = tip if run.below else ""
+        self._keep_earlier(waiting)
         self.store.event(run, "restacked", onto=onto, below=layer, was=was, now=tip, merged=merged, head=head)
         self.save(run)
         from .features import protected_edit  # here, as `workshop update` loads no feature file
@@ -163,6 +167,7 @@ class Keeping:
         (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin {shlex.quote(tracking_refspec(onto))} && git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head}\n", encoding="utf-8")
         run.pipeline["steps"].insert(run.step, dict(RESTACK_STEP))
         run.status, run.phase = "running", ""
+        run.clashes, run.restack_clashes = run.clashes + 1, run.restack_clashes + 1
         self.store.event(run, "conflict", onto=onto, below=moved[0], was=moved[1], now=moved[2], merged=moved[3])
         self.save(run)
 
@@ -204,8 +209,8 @@ class Keeping:
             if self.clock() > deadline:
                 raise Park(f"A conflict needs your call: the PR still clashes with {run.base}, the branch below it{named}, and restack hasn't moved it.", "conflict")
             return True
-        if run.clashes >= RESTACKS:
-            raise Park(f"A conflict needs your call: the PR clashes with {run.base} again{named}, after {run.clashes} fixes.", "conflict")
+        if (fixes := run.clashes - run.restack_clashes) >= RESTACKS:
+            raise Park(f"A conflict needs your call: the PR clashes with {run.base} again{named}, after {fixes} fixes.", "conflict")
         self._add_clash_fix(run, work, tip, files)
         return True
 
