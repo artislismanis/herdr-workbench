@@ -172,6 +172,8 @@ class Interventions:
         if retry and ladder.climbs(run, step, retry=True):
             return False
         agent, pane = (run.step_agent, run.step_pane or run.pane) if under_way and run.step_agent else (run.agent, run.pane)
+        if not agent:
+            return False
         try:
             if self.tools.agent_status(agent) != "blocked" or not under_way and self._replaces(run, step, "blocked"):
                 return False

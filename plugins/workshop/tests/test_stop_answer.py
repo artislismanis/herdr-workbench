@@ -311,6 +311,15 @@ class PromptUp(test_send_to.Sends):
         self.tools.unanswered = {self.agent}
         self.assertEqual(self.run_main("answer", "repo/DE-1", "Use v2", **TERMINAL)[0], 0)
 
+    def test_a_run_with_no_agent_asks_herdr_for_none(self):
+        run = self.at("tasks", agent="", reason_code="broken")
+        with mock.patch.object(self.tools, "agent_status", side_effect=FileNotFoundError("herdr")), mock.patch.object(self.engine, "retry", return_value=run) as retried:
+            code, _, err = self.run_main("approve", "repo/DE-1", **TERMINAL)
+            self.assertEqual(code, 1)
+            self.assertIn("takes no `approve`", err)
+            code, _, err = self.run_main("retry", "repo/DE-1", "Use v2", **TERMINAL)
+        self.assertEqual((code, retried.call_count), (0, 1), err)
+
 
 class AnotherStepFirst(test_reviews_together.Case):
     def stopped(self):
