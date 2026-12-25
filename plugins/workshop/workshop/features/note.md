@@ -30,13 +30,14 @@ Workshop marks the text of six commands run from the tab of the Principal. They 
 
 ## Workshop saves who sent the words
 
-Workshop saves the sender next to the words, as `by`. That goes for `answers.jsonl` and for the events `answered`, `retried`, `overridden`, `rejected` and `budget`. A comment on the work item has no `by`. Where the Principal sent the words, [its line](#text-the-principal-sends-on-its-own) comes before them. An old entry with no `by` reads as before.
+Workshop saves the sender next to the words, as `by`. The value is `person` or `principal`. It is in `answers.jsonl` and the events `answered`, `retried`, `overridden`, `rejected` and `budget`. Where one of these has no `by`, workshop names no person. It says `was sent back`, for example.
 
-- `workshop answers`, `workshop catch-up` and the `learn` sweep name the Principal. The board marks such a file `some not yours`.
-- The Operator proposes standing decisions from the answers of the person alone.
-- The `learn` sweep cuts a denied command from words of the Principal. In `feedback.md` it also cuts from all that follows them.
+- The function `_take_back` alone sets `sent_back_by` on the run and `who` on `sent_to`. A check or workshop itself leaves the sender empty. That way no old sender stays.
+- The files `answers.md` and `feedback.md` have no such field, and nor do comments. There [the line of the Principal](#text-the-principal-sends-on-its-own) marks its words.
+- The Operator never proposes a standing decision from words of the Principal.
+- The `learn` sweep cuts denied commands from words unless `by` is `person`. In `feedback.md` it starts at the first line of the Principal.
 
-Code that reads such words takes the label from `said.py`. `test_saved_words.py` lists each place that writes or reads them. It fails on a new place that uses one of the names it looks for.
+Code that reads these words takes the label from `said.py`. `test_saved_words.py` runs each reader with a person, the Principal and no sender.
 
 ## `--stop` ends the step
 

@@ -57,7 +57,7 @@ ENDED = {"outcome": Field("how the run ended, on the event that ended it: `merge
 MOVE = {name: Field(meaning, "2026-12-17", mark) for name, mark, meaning in (("below", ID, "the key of the layer it sat on"), ("was", ID, "the commit of that layer it sat on"), ("now", ID, "the commit it moved, or tried to move, onto"), ("merged", NUMBER, "whether that layer had merged"))}
 ONTO = Field("the branch it moved onto, or tried to", mark=ID)
 PROPOSAL = Field("the proposal's number in its run, from 1", mark=NUMBER)
-BY = {"by": Field("`principal` where the Principal did it, else empty", "2026-12-25", mark=NAME)}  # on `answered` and each event with a NOTE, for said.py
+BY = {"by": Field("`person` or `principal`, for who did it. Empty where workshop or the Operator did", "2026-12-25", mark=NAME)}  # on `answered` and each event with a NOTE, for said.py
 
 EVENTS = {
     "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a work item's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
@@ -295,7 +295,7 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a rerun of checks", mark=NUMBER)},
     ),
     "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a your-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`your-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. On `ai-review`, from `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`, or on older lines the first list", mark=NAME)}),
-    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`. `unknown` on a moved line that doesn't say", mark=NAME), "sender": Field("the step or gate it left, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}),
+    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`. `unknown` on a moved line that doesn't say", mark=NAME), "sender": Field("the step or gate it left, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}, {"who": Field("on a send-back, who sent it: `person` or `principal`, else empty", "2026-12-25", mark=NAME)}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",

@@ -10,7 +10,7 @@ from ..engine_base import REVIEW_CALL, STOPS
 from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import is_security, moves_branch
 from ..reason_codes import ON_HOLD
-from ..said import FROM_PRINCIPAL, LEAD, PRINCIPAL as CHAT, said_by  # who left a note that is no word of a person
+from ..said import FROM_PRINCIPAL, LEAD, PERSON, PRINCIPAL as CHAT  # who left a note that is no word of a person
 from ..shell import ToolError
 from ..store import Run
 from . import Command, hidden_check
@@ -38,7 +38,7 @@ def _owed(run: Run, step: dict[str, Any]) -> list[dict[str, Any]]:
 def _worded(notes: list[dict[str, Any]], yours: str, leads: str, chats: str) -> str:
     """The notes of a person, the picks of the Principal and what it sent by command, each under its own opening."""
     kinds = (
-        (yours, [one["text"] for one in notes if not said_by(one, "")]),
+        (yours, [one["text"] for one in notes if one.get("by") not in (LEAD, CHAT)]),
         (leads, [one["text"] for one in notes if one.get("by") == LEAD]),
         (chats, [one["text"] for one in notes if one.get("by") == CHAT]),
     )
@@ -103,7 +103,7 @@ def back_to_build(engine: Engine, run: Run, step: dict[str, Any] | None) -> bool
 
     ladder.back(run, ran[-1], "note")
     engine._end_github_wait(run)
-    engine.store.event(run, "sent_to", step=steps[ran[-1]]["id"], by="note", sender="note", verdict="REJECTED")
+    engine._take_back(run, "", steps[ran[-1]]["id"], "note", "note")
     return True
 
 
@@ -246,7 +246,7 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
     run.stands, run.reason, run.hold_reason, run.reason_code = was
     if moves:
         try:
-            engine._send_back(run, "", hidden.STEP, stopped=True, go=False)
+            engine._send_back(run, "", hidden.STEP, stopped=True, go=False, who=CHAT if by else PERSON)
         except STOPS as failed:
             _stop(engine, run, f"{before}Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop send-to {name} {hidden.STEP}` tries again. Start it no other way, or the build goes on with the old hidden tests.", by)
             raise ToolError(run.reason) from failed

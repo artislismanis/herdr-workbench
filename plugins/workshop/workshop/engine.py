@@ -441,7 +441,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for name, module in features.having("sent_back").items():
                 self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
-            self.store.event(run, "sent_to", step=rule["goto"], by=self.answered_by() if verdict == "REJECTED" else "check", sender=step["id"], verdict=verdict)
+            no = verdict == "REJECTED"  # a person's or the Principal's, and no check's
+            self._take_back(run, self._by() if no else "", rule["goto"], self.answered_by() if no else "check", step["id"], verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
             elif step["id"] == "ai-review":

@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from .said import said_by
+from .said import PRINCIPAL, said_by
 from .store import Run, Store, now, read_jsonl
 
 LOG = "answers.jsonl"
@@ -20,11 +20,11 @@ def entries(store: Store) -> list[dict[str, Any]]:
     return read_jsonl(store.root / LOG)
 
 
-def of_person(store: Store) -> list[dict[str, Any]]:
-    """Those you gave. What the Principal said settles nothing for you."""
-    return [e for e in entries(store) if not said_by(e, "")]
+def not_principals(store: Store) -> list[dict[str, Any]]:
+    """What the Principal said settles nothing for you. An old entry has no sender, and stays in."""
+    return [e for e in entries(store) if e.get("by") != PRINCIPAL]
 
 
 def listing(store: Store) -> str:
     """Newest first."""
-    return "\n\n".join(f"{e['id']}. {e['at'][:10]} {e['repo']}/{e['key']} {e['act']}{f' by {said}'.rstrip(',') if (said := said_by(e, '')) else ''}\nQ: {e['question']}\nA: {e['answer']}" for e in reversed(entries(store))) or "No answers kept yet."
+    return "\n\n".join(f"{e['id']}. {e['at'][:10]} {e['repo']}/{e['key']} {e['act']}{f' by {said}'.rstrip(',') if (said := said_by(e.get('by'), '')) else ''}\nQ: {e['question']}\nA: {e['answer']}" for e in reversed(entries(store))) or "No answers kept yet."

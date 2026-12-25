@@ -305,22 +305,22 @@ class Prompts(Sent):
         methods = {path.name: path.read_text(encoding="utf-8") for path in (Path(cli.__file__).parent / "prompts").glob("*.md")}
         for name in ("revise.md", "reply-replan.md", "fix-ci.md", "fix-conflict.md", "revise-report.md"):
             for by, note, theirs in ((True, "", False), (True, SAID, False), (False, f"{FROM_PRINCIPAL}\n\n{SAID}", False), (False, SAID, True)):
-                with self.subTest(name, principal_sent=by, note=note):
-                    run.principal_sent = by
+                with self.subTest(name, principal=by, note=note):
+                    run.sent_back_by = "principal" if by else "person"
                     (folder / "feedback.md").write_text(note, encoding="utf-8")
                     found = engine_base.step_prompt(run, {"id": "build", "kind": "agent"}, methods[name], {"{run}": str(folder)}).partition("## Entries from the Principal")[0]
                     self.assertEqual(any(said in found for said in ("heir notes", "their note is", "author wants", "they didn't object")), theirs)
                     self.assertEqual("author read your rework plan" in found, name == "reply-replan.md" and not by)
 
-    def test_a_prompt_that_names_the_person_who_sent_it_back_names_the_principal(self):
+    def test_a_prompt_that_names_the_person_who_sent_it_back_names_whoever_did(self):
         run = self.to_build(PLAIN)
         methods = [path.read_text(encoding="utf-8") for path in (Path(cli.__file__).parent / "prompts").glob("*.md")]
-        for said, true in (*engine_base.PRINCIPAL_WORDING, *engine_base.NOTES_WORDING):
-            method = next(one for one in methods if said in one)
-            for run.principal_sent, wanted, other in ((True, true, said), (False, said, true)):
+        for words in (*engine_base.SENDER_WORDING, *engine_base.NOTES_WORDING):
+            method = next(one for one in methods if words[0] in one)
+            for run.sent_back_by, wanted in zip(("person", "principal", ""), words):  # NOTES_WORDING has no third, as those lines go by the file
                 found = engine_base.step_prompt(run, {"id": "build", "kind": "agent"}, method, {})
-                self.assertIn(wanted, found)
-                self.assertNotIn(other, found)
+                for one in words:
+                    self.assertEqual(one in found, one == wanted, one)
 
 
 class AsThePerson(Sent):

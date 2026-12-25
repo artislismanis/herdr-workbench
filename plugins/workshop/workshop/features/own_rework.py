@@ -76,7 +76,8 @@ def _plan_stops(engine: Engine, run: Run) -> str:
     since = engine.store.events(run)
     since = since[max((at for at, event in enumerate(since) if event["type"] == "claimed"), default=0) :]
     if back := next((event for event in since if event["type"] == "rejected" or event["type"] == "sent_to" and event["step"] == run.current["report"] and event["by"] != "check"), None):
-        return f"{said_by(back, 'you')} sent a plan of this run back"
+        who = said_by(back.get("who" if back["type"] == "sent_to" else "by"), "you")
+        return f"{who} sent a plan of this run back" if who else "a plan of this run was sent back"
     return ""
 
 

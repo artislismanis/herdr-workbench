@@ -9,6 +9,7 @@ from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHE
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
 from .review import as_notes, check_verdict, finding_blocks, findings, load_notes, load_replies, place, read_agent_file, review_report, risk_view, section, verdicts
+from .said import PERSON
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -616,7 +617,7 @@ class Reviews:
         if not self.delivered(run) or not plan.exists() or "build" not in [s["id"] for s in run.pipeline["steps"]]:
             return run
         try:
-            self._take_back(run, "Building the changes agreed in your-review.")
+            self._undeliver(run, "Building the changes agreed in your-review.")
         except STOPS as failed:  # such as a PR merged or closed since: the tick goes on to check_work_items, which lands it
             self.store.event(run, "check_failed", reason=f"rework: {failed}")
             return run
@@ -631,6 +632,7 @@ class Reviews:
 
         run.stands, run.reason, run.step, run.phase = "working", "", run.index_of("build"), ""
         ladder.back(run, run.step, "your-review")
+        self._take_back(run, PERSON, "build", self.answered_by(), "your-review")
         run.next_prompt, run.sent_back = "rework.md", ""
         self.save(run)
         return self.advance(run)
@@ -650,7 +652,7 @@ class Reviews:
         if spent["turns"]:
             self.store.event(run, "spent", step="your-review", **spent)
 
-    def _take_back(self, run: Run, said: str) -> None:
+    def _undeliver(self, run: Run, said: str) -> None:
         """A delivery goes back into the pipeline on your word in your-review."""
         self._end_review(run.repo, run.pr, run)
         self._cost_your_review(run)

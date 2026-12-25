@@ -527,7 +527,7 @@ class Decided(Clashes):
     def test_a_clash_you_settled_on_another_work_item_stands(self):
         for by, pick, other, asks in (("person", "DE-1", "DE-1", True), ("person", "", "DE-1", True), ("person", "DE-5", "DE-1", False), ("lead", "DE-1", "DE-1", False), ("person", "DE-5", "DE-6", False)):
             with self.subTest(by=by, pick=pick, other=other):
-                said = self.weighed(("DE-5", "plan_clash_settled", {"clash": "a", "other": other, "by": by, "pick": pick, "risk": "low", "why": "x"}))
+                said = self.weighed(("DE-5", "plan_clash_settled", {"clash": "a", "other": other, "by": by, "pick": pick, "risk": "low", "why": "x", "who": "person"}))
                 self.assertEqual("you settled its clash with DE-5" in said, asks)
 
     def test_a_merged_work_item_that_would_lose_gives_the_person_the_clash(self):

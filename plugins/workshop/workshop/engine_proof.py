@@ -328,11 +328,11 @@ class Proof:
                 ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
                 said = f"{self._done_line(run, entry['line'])}: its hidden test {ended}."
                 if line := self._passed(run, entry):
-                    passed.append((said_by(line, "you"), said))
+                    passed.append((said_by(line.get("by"), "you"), said))
                 else:
                     problems[at] = said
         run.hidden_notes = [note for note in run.hidden_notes if note != NOT_REACHED]
-        run.hidden_notes += [f"- {line} {who[0].upper()}{who[1:]} passed that line by hand, so it sent nothing back." for who, line in passed]
+        run.hidden_notes += [f"- {line} {f'{who[0].upper()}{who[1:]} passed that line' if who else 'That line was passed'} by hand, so it sent nothing back." for who, line in passed]
         return problems, passed
 
     def _finish_proof(self, run: Run, step: dict[str, Any]) -> None:
@@ -424,7 +424,7 @@ class Proof:
         public = hidden.public_text(tasks, brief)
         reasons = [f"- {self._done_line(run, entry['line'])}: {REASON_LEFT_OUT if hidden.quotes(files / hidden.FOLDER, entry['reason'], run.hidden_entries, public) else entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
         uncovered = ["## Done lines no hidden test covers\n\n" + "\n".join(reasons)] if reasons else []
-        by_hand = [f"## Failed on lines {who} passed by hand, which sends nothing back\n\n" + "\n".join(lines) for who in dict.fromkeys(by for by, _ in waved or []) if (lines := [f"- {line}" for by, line in waved or [] if by == who])]
+        by_hand = [f"## Failed on lines {f'{who} ' if who else ''}passed by hand, which sends nothing back\n\n" + "\n".join(lines) for who in dict.fromkeys(by for by, _ in waved or []) if (lines := [f"- {line}" for by, line in waved or [] if by == who])]
         report.write_text("\n\n".join(["# Proof", result, *listed, *by_hand, *(runs or []), *uncovered, f"VERDICT: {verdict}"]) + "\n", encoding="utf-8")
         rows = criteria(self._built(run)) or []
         if rows:

@@ -190,8 +190,10 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Ro
             if found_at := next(((at, path) for at, path in outputs if at <= stamp(event["at"]) + 1), None):
                 yield Round(f"{found_at[1].name}, qa failed", found_at[0], _read(found_at[1])[-QA_TAIL:], True, found_at[1])
         elif event["type"] in ("rejected", "overridden"):
-            what = said_by(event, "you") + (" rejected it" if event["type"] == "rejected" else f" passed the stopped {event['step']} step")
-            yield Round(what, stamp(event["at"]), event["note"] or "No note.", True)
+            who, no = said_by(event.get("by"), "you"), event["type"] == "rejected"
+            step = "" if no else f"the stopped {event['step']} step"
+            what = (f"{who} rejected it" if no else f"{who} passed {step}") if who else "it was rejected" if no else f"{step} was passed"
+            yield Round(what,stamp(event["at"]), event["note"] or "No note.", True)
 
 
 def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) -> list[Round]:
