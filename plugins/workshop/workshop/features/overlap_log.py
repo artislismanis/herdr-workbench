@@ -32,10 +32,14 @@ def parts_of(engine: Any, run: Run) -> list[str]:
     work = Path(run.worktree)
     if not engine.tools.checked_out(work, run.branch):
         raise ToolError(f"the checkout isn't on {run.branch}")
-    if engine.tools.merging(work) or (run.below and not engine.tools.contains(work, f"origin/{run.base}")):
+    if engine.tools.merging(work):
         return []
     tree = engine.tools.proof_snapshot(work)
-    found = changed(work, run.base, tree=tree)
+    sat = [engine.tools.fork_point(work, layer.base) for layer in (run, *engine.store.stacked_on(run))]
+    if run.below_head and engine.tools.contains(work, run.below_head):
+        sat.append(run.below_head)
+    counted = [set(changed(work, run.base, tree=tree, since=commit)) for commit in dict.fromkeys(sat)]
+    found = sorted(part for part in set().union(*counted) if all(part in parts or bare(part) in parts for parts in counted))  # overlap_log.md, "Whose changes count"
     python = pack.Tree(work, tree, (), time.monotonic() + pack.SECONDS).python(bare(part) for part in found if bare(part).lower().endswith(".py"))
     return [part for part in found if python.get(bare(part), True) is not None]
 

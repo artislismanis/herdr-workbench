@@ -10,6 +10,12 @@ The first time a pair shares a part, workshop logs an `overlap_found` event. The
 
 A restarted ticket is a new build, so its pairs can log again.
 
+## Whose changes count
+
+A build changed a part if its version differs at all its starting points. This keeps the work of others out of the log.
+
+Each build starts where its branch left its base. A stack layer also starts where it left each base lower down. One more is the commit of the PR below that it last moved onto. That one counts while the branch contains it.
+
 ## What counts as shared
 
 A part is shared where it would make one run wait for the other. That wait is the [file hold](../../../../docs/reference/commands.md#json-output). A bare path covers each part of its file. Two builds that only add new members to one class share nothing.
@@ -31,7 +37,6 @@ An overlap with no PR says `no PR yet`. `--json` has the same figures under `ove
 - A build that edits and opens its PR between two ticks.
 - A worktree git cannot read, or one off its branch. A `check_failed` event says why.
 - A build with a merge still open. Workshop counts it after the merge commit.
-- A stack layer that lacks the newest commits below it, until it takes them in.
 
 ## Where it counts too much
 
