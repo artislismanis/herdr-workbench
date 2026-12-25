@@ -17,8 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.launch import HOLDER, QUEUE, busy, locked, unlocked  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
-from workshop.merging import Updating  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
+from workshop.tools import HeadMoved  # noqa: E402
+from workshop.engine_base import CI_SETTLE  # noqa: E402
+from workshop.merging import Updating, merge  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 import test_cli  # noqa: E402
 
@@ -116,8 +118,69 @@ class Queue(unittest.TestCase):
         self.assertEqual(seen, [True, False])
 
 
-class Pause(test_cli.DraftMerge):
-    """The wait after leaving draft runs with the lock let go, and the merge looks again once it has it back."""
+class Pause(test_cli.DraftCase):
+    """The tick waits inside its merge of a draft with the lock let go, and looks again once it has it back."""
+
+    def merge(self, sha="head1234"):
+        with cli_patch("repo_of", return_value=("r", "9")), mock.patch("workshop.merging.hold_stack", return_value=("", "")):
+            return merge(self.engine, {"repos": {"r": {"path": "/clone", "merge": "admin"}}}, self.URL, sha, tick={self.URL: sha})
+
+    def waited(self):
+        return sum(call.args[0] for call in self.engine.wait.call_args_list)
+
+    def leaving_draft_shows(self, *after):
+        """The checks as they were before mark_ready, then as each read after it finds them."""
+        before = [{"name": "ci", "state": "SUCCESS", "link": ""}]
+        reads = iter([before])
+        self.engine.tools.checks.side_effect = lambda url: ("head1234", next(reads, list(after)))
+
+    def test_a_check_that_leaving_draft_starts_holds_the_merge(self):
+        green, evals = {"name": "ci", "state": "SUCCESS", "link": ""}, {"name": "evals", "state": "IN_PROGRESS", "link": ""}
+        rerun = green | {"state": "QUEUED"}
+        for after, names in (([green, evals], ["ci", "evals"]), ([rerun], ["ci"]), ([green, evals | {"state": "SUCCESS"}], ["ci", "evals"]), ([green | {"state": "FAILURE"}], ["ci"])):
+            with self.subTest(after=after):
+                self.setUp()
+                self.leaving_draft_shows(*after)
+                said = self.merge()
+                self.assertIsInstance(said, Updating)
+                self.assertIn("It merges once they pass.", said)
+                self.engine.tools.merge.assert_not_called()
+                name, saved = self.engine.store.write.call_args.args
+                entry = {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": names, "since": 1000.0, "rounds": 0, "run": "", "ready": True, "tick": True}
+                self.assertEqual((name, saved[self.URL]), ("merging.json", entry))
+
+    def test_a_required_check_that_leaving_draft_does_not_start_holds_the_merge(self):
+        self.engine.tools.required_checks.return_value = ["test"]
+        with self.assertRaisesRegex(ToolError, "requires test, not started yet"):
+            self.merge()
+        self.engine.tools.merge.assert_not_called()
+
+    def test_with_no_check_started_it_waits_briefly_and_merges_in_the_same_call(self):
+        self.merge()
+        self.assertTrue(0 < self.waited() <= CI_SETTLE)
+        self.engine.tools.merge.assert_called_once_with(self.URL, True, "head1234")
+        self.engine.store.write.assert_any_call("checkouts-merged.json", {"r": 1000.0})
+        self.assertNotIn("merging.json", [c.args[0] for c in self.engine.store.write.call_args_list])
+
+    def test_a_push_during_the_wait_is_refused(self):
+        heads = iter(["head1234"])
+        self.engine.tools.checks.side_effect = lambda url: (next(heads, "pushed99"), [])
+        with self.assertRaises(HeadMoved):
+            self.merge()
+        self.engine.tools.merge.assert_not_called()
+
+    def test_checks_that_cant_be_read_during_the_wait_stop_the_merge(self):
+        self.engine.tools.checks.side_effect = [("head1234", []), Offline("no network")]
+        with self.assertRaises(Offline):
+            self.merge()
+        self.engine.tools.merge.assert_not_called()
+
+    def test_the_base_moving_during_the_wait_brings_it_up_to_date(self):
+        current = self.engine.tools.against_base.return_value
+        self.engine.tools.against_base.side_effect = [current, current | {"behind": 1}]
+        self.merge()
+        self.engine.tools.merge.assert_not_called()
+        self.engine.tools.update_branch.assert_called_once_with(self.URL, "head1234")
 
     def test_the_lock_is_let_go_for_the_wait_only(self):
         order = []
@@ -152,7 +215,7 @@ class Pause(test_cli.DraftMerge):
 
     def test_a_push_meanwhile_is_refused(self):
         pushed = lambda: setattr(self.engine.tools.checks, "return_value", ("pushed99", []))  # noqa: E731
-        with self.assertRaises(test_cli.HeadMoved):
+        with self.assertRaises(HeadMoved):
             self.meanwhile(pushed)
         self.engine.tools.merge.assert_not_called()
 
