@@ -12,7 +12,7 @@ from typing import Any
 from . import causes, features, hidden, ticket_copy, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings, gate_code, route_code
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, TICKET_CLOSED, at_rework_gate, outside_plan, pr_text, spoken, template_headings, gate_code, route_code
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -93,9 +93,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
-        from .features.versions import digest  # here, as `workshop update` loads no feature file
+        from .features.versions import digest, parts_of  # here, as `workshop update` loads no feature file
 
-        version = digest(pipeline, cell, settings or {}, repo_path, repo)  # what the run starts with: features/versions.md
+        made = pipeline, cell, settings or {}, repo_path, repo  # what the run starts with: features/versions.md
+        version, parts = digest(*made), parts_of(*made)
         kinds = {s["id"]: s["kind"] for s in pipeline["steps"]}
         if (commands or {}).get("touched") and not pr and "qa" in kinds and "ci" not in list(kinds.values())[list(kinds).index("qa") :]:
             raise Park(f"{repo} sets `touched`, so qa leaves the full suite to CI, and pipeline {pipeline['name']} has no `ci` step after `qa` to wait for it. Add one, or take `touched` out.")
@@ -164,7 +165,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
             if run.worktree:  # a new checkout gets its brief when it's made
                 self._write_brief(run)
-        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version)
+        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version, parts=parts)
         if override:
             self._intervened(run, "override", "")
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -265,7 +266,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 elif step["kind"] == "gate":
                     if not (run.on_a_pr or run.preparing or run.sweeping or run.merged_by) and step["id"] != "release":
                         self._shadow(run, step["id"])
-                    self._wait(run, step.get("ask") or f"{step['report']} needs your approval.", gate_code(step))
+                    ask = step.get("ask") or f"{step['report']} needs your approval."
+                    if not at_rework_gate(run):
+                        self._wait(run, ask, gate_code(step))
+                    else:
+                        from .features import own_rework  # here, as `workshop update` loads no feature file
+
+                        if why := own_rework.starts(self, run):
+                            self._wait(run, f"{ask}\nWorkshop didn't start it: {why}.", gate_code(step))
                 else:
                     self._draft_pr(run)
             except Park as stop:
@@ -280,6 +288,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._stopped(run, step, f"{step['id']} failed: {stop}", code_of(stop))
             except STOPS as stop:
                 self._stopped(run, step, self._prompt_failed(run, step, stop), code_of(stop))
+            if run.restarted and (run.phase or run.step != before[0]):
+                self._restart_under_way(run)
             if before[1] or run.phase:
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.status != "running":
@@ -692,6 +702,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_github_wait(run)
         run.ci_owed = owed  # its push is out, so your retry still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.restarted = []  # so your retry is never taken for the rule's: docs/reference/lead-agent.md
         run.stopped_by(code)
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)

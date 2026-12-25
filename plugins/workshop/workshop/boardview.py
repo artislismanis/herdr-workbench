@@ -46,7 +46,7 @@ REASONS = {"needs review": "asked of you", "open": "not asked of you", "checks f
 OWNER = {True: "", False: "theirs"}  # the colour of a row's tab symbol: yours plain like the titles, others' grey, and darker than the selection when selected
 SIGNS = {"Now": "✱", "Backlog": "☰", "Delivery": "▸", "Review": "⌕", "Operate": "⟳", "Shipped": "✓", "Usage": "⧖"}  # on each tab, and on Now rows to say which tab they belong to. One column wide, so rows line up
 NEXT_UP = ("fix", "decide", "ask", "check", "merge", "respond", "review")  # what waiting on you says: what you do next, closest to done first, as finishing frees someone. Unstopping a run comes before all of it
-YOUR_MOVE = {"draft": "draft", "checks failing": "fix", "approved": "merge", "you approved": "merge"}  # your own PR, by its state. The rest of yours is respond
+YOUR_MOVE = {"draft": "draft", "checks failing": "fix", "approved": "merge", "ready to merge": "merge", "you approved": "merge"}  # your own PR, by its state. The rest of yours is respond
 CI_DOTS = {"SUCCESS": "green", "FAILURE": "red", "ERROR": "red", "PENDING": "yellow", "EXPECTED": "yellow"}
 PACE_AMBER, PACE_RED = 10, 25  # points ahead of an even pace, so a busy start isn't an alarm
 MACHINE_AMBER, MACHINE_RED = 75, 90
@@ -1028,6 +1028,8 @@ def next_move(pr: dict[str, Any], run: Run | None, advice: str, lost: list[str] 
         return "a has an agent draft the fixes and replies, for you to check."
     if pr["mine"] and pr["state"] == "approved":
         return "It's approved, so it's ready to merge."
+    if pr["mine"] and pr["state"] == "ready to merge":
+        return "Nobody has to review it, so it's ready to merge."
     if pr["move"] == "you" and not pr["mine"] and pr["state"] != "draft":
         return "a starts the AI review: a brief to read first, then notes on the diff to keep or drop, with the reviewer beside you."
     return ""

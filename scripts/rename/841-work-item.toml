@@ -1,6 +1,7 @@
 # Work item for the unit of work, and the names of the leads. `ticket` and `brief` alone are hand edits.
 [names]
 "ticket_copy" = "work_item_copy"
+"brief_changed" = "work_item_changed"
 
 [words]
 "ticket_copy" = "work_item_copy"
@@ -54,3 +55,23 @@
 [files]
 "ticket_copy" = "work_item_copy"
 "brief" = "work-item"
+
+[saved.fields]
+"ticket_stage" = "work_item_stage"
+
+[saved.run_fields]
+"brief_changed" = "work_item_changed"
+
+[saved.event_fields]
+"ticket" = "work_item"
+"tickets" = "work_items"
+
+[saved.files]
+"brief" = "work-item"
+
+# The step of a `spent` line, where a role and no step spent it.
+[saved.roles]
+"lead-chat" = "principal"
+"workstream-lead" = "lead"
+"lead" = "operator"
+"lead-stops" = "operator"

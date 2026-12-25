@@ -8,7 +8,7 @@ from . import stops
 from .boardview import EDIT_HALF, edit_counts, files_name
 from .card import Card, parse, shaped
 from .engine import Engine
-from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, fix_step, listed_prs, merge_heads
+from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, at_gate, at_rework_gate, fix_step, listed_prs, merge_heads
 from .lead import question, repeated, seen_of, suggestion
 from .review import decisions
 from .store import Run
@@ -183,7 +183,9 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
     agent = bool(re.match(r"\S+ asks: ", run.reason)) or source is not run.reason  # a question workshop puts itself has lists that run on
     overview, found, problems = parse(source, words=agent)
     options = options if agent else weighed(options)
+    rework = at_gate(run) and at_rework_gate(run)
     fits = [f"Overview: {overview}"] * bool(overview) + [*listed_heads(engine, run), *again_lines(engine, run)]
+    fits += run.reason.splitlines()[1:] if rework else []  # why workshop didn't start the build itself
     if problems:
         title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
         return [Ask(named(run), title, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]
@@ -197,7 +199,8 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
         lines += [] if agent else [f"- {words}" for _, words in ordered]
         if reason := shown.reason():
             lines.append(f"Recommendation: {reason}" if agent else f"Recommendation: {dict(ordered)[first].rstrip('.')}, {reason}")
-        mine = tuple((f"{words} (recommended)" if first and i == 0 else words, f"send-to {fix}" if fix and number in card.fixes else command, words) for i, (number, words) in enumerate(ordered)) if agent else ()
+        yes = first if rework and len(found) == 1 and first in card.fixes else None  # sent as typed words, the pick would plan again
+        mine = tuple((f"{words} (recommended)" if first and i == 0 else words, *(("approve", "") if number == yes else (f"send-to {fix}" if fix and number in card.fixes else command, words))) for i, (number, words) in enumerate(ordered)) if agent else ()
         numbers = tuple(number for number, _ in ordered) if agent else ()
         lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
         title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"

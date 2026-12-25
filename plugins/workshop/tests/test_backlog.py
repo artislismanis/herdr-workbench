@@ -86,6 +86,13 @@ class Poll(unittest.TestCase):
         self.prs = ToolError("gh api failed")
         self.assertEqual(self.poll(200.0)["prs"], {"polled_at": 100.0, "error": "gh api failed", "items": [{"url": "u"}]})
 
+    def test_saves_your_unreviewed_green_pr_as_ready_to_merge(self):
+        self.prs = [{"url": "u", "mine": True, "move": "others", "state": "awaiting review", "checks": "SUCCESS", "waiting_on": [], "decision": "", "base": "main"}]
+        tools = mock.Mock(**{"open_below.return_value": [], "review_asked.return_value": False})
+        with mock.patch("workshop.backlog.Tools", return_value=tools):
+            (saved,) = self.poll()["prs"]["items"]
+        self.assertEqual((saved["move"], saved["state"]), ("you", "ready to merge"))
+
     def test_prs_default_to_the_configured_repos(self):
         tmp = Path(tempfile.mkdtemp())
         for name, url in (("a", "git@github.com:org/a.git"), ("b", "https://github.com/org/b")):

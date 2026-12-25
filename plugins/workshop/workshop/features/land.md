@@ -95,6 +95,8 @@ A ticket that finished since the last tick is under Merging by itself, where you
 
 ### Your own go
 
+Your go needs an approval where the base asks for one. It also needs one where workshop can't read the rule. Requested changes refuse your go as well. `merge = "admin"` skips the approval and the requested changes. In a stack, the base is the branch under the stack. [The PR list](../../../../docs/reference/tickets.md#prs) says when a PR with no approval shows under Needs you.
+
 You give a go with `M`, `workshop merge` or `merge-listed`. The tick may have a merge of the PR waiting. Your go then reads the head from GitHub first. The saved merge of the tick ends where you named that head, or named no commit. Your go then runs like any other. The rules on this page don't hold it.
 
 A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, it leaves the PR to the Lead unless a review passed on the new head.

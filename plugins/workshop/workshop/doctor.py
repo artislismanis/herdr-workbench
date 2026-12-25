@@ -439,18 +439,19 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Itera
             if step["kind"] != "agent":
                 continue
             where = f"{pipeline['name']}.{step['id']}"
-            trial = step.get("trial", {}).get("model", "")
+            trial = step.get("trial", {})
             if step.get("advisor"):
                 repos = advised.setdefault((f"{where} in cell {pipeline['cell']}" if "cell" in pipeline else where, step["advisor"]), {})
                 if "repo" in pipeline:
                     repos[pipeline["repo"]] = None
-            for used_model in (step.get("model"), trial):
+            for used_model in (step.get("model"), trial.get("model")):
                 if used_model:
                     named.setdefault(used_model, {})[where] = None
-            if trial and trial.removesuffix("[1m]") == step.get("model", "").removesuffix("[1m]") and "prompt" not in step["trial"]:
+            main, other = (((found.get("model") or "").removesuffix("[1m]"), found.get("effort", EFFORT)) for found in (step, step | trial))
+            if trial and main == other and "prompt" not in trial:
                 same[where] = None
     yield from (Result(f"advisor {where}", True, note=f"warning: advisor is {advisor}{' in ' if repos else ''}{', '.join(repos)}. Claude Code turns the advisor off on 5 January 2027, so take the setting out") for (where, advisor), repos in advised.items())
-    yield from (Result(f"trial {where}", True, note="warning: the trial model is the step's own, so both arms run on it and the trial measures nothing") for where in same)
+    yield from (Result(f"trial {where}", True, note="warning: the model and effort of the trial are the step's own, so both arms run alike and the trial measures nothing") for where in same)
     if not launch:
         yield Result("models", True, note="not probed under --no-launch")
         return
