@@ -386,7 +386,7 @@ class LeadOnStops(Lead):
 
     def test_stops_have_a_daily_cap_of_their_own(self):
         run = self.held()
-        self.engine.store.event(run, "spent", step="lead-stops", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
+        self.engine.store.event(run, "spent", step="operator", stops=True, usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
         lead.look_stopped(self.engine, run, {"stops_usd": 6})

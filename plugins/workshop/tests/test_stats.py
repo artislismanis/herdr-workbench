@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop.stats import stats, stats_data  # noqa: E402
 
 
@@ -18,7 +19,7 @@ def done(key):
 
 
 def back(key, by, verdict):
-    return {"type": "sent_to", "repo": "a", "key": key, "step": "build", "by": by, "verdict": verdict}
+    return {"type": "sent_to", "repo": "a", "key": key, "step": "build", "sender": by, "verdict": verdict}
 
 
 def rejected(key):
@@ -47,7 +48,7 @@ LOG = [
 def at(kind, key, day, hour, minute=0, **fields):
     """An event at a local time in November 2026, where the 9th is a Monday, stamped as the log stamps it."""
     stamp = datetime(2026, 11, day, hour, minute).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"at": stamp, "type": kind, "repo": "a", "key": key, **fields}
+    return {"at": stamp, **logged_as(kind), "repo": "a", "key": key, **fields}
 
 
 def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
@@ -222,7 +223,7 @@ def shadow(key, verdict="passes", step="handover", source="ticket", head="h"):
 
 
 def then(kind, key, **fields):
-    return {"at": "2026-11-09T10:00:00Z", "type": kind, "repo": "a", "key": key, **fields}
+    return {"at": "2026-11-09T10:00:00Z", **logged_as(kind), "repo": "a", "key": key, **fields}
 
 
 def merged(key, head="h"):
@@ -427,7 +428,7 @@ class RatedRisk(unittest.TestCase):
 
 def on(kind, key, month, day, hour, minute=0, repo="a", **fields):
     """An event at a UTC time in 2026."""
-    return {"at": f"2026-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z", "type": kind, "repo": repo, "key": key, **fields}
+    return {"at": f"2026-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z", **logged_as(kind), "repo": repo, "key": key, **fields}
 
 
 def utc(month, day, hour, minute=0):

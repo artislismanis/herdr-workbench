@@ -1051,6 +1051,18 @@ def _repos(cfg: dict[str, Any], say: Callable[[Result], Result], tables: dict[st
     return {name: job.result() for name, job in jobs.items()}
 
 
+OLD_KEYS = {"pause_new_at": "hold_new_at", "pause_steps_at": "hold_steps_at", "independent_review": "second_ai_review"}
+
+
+def old_keys(cfg: dict[str, Any], where: str = "") -> Iterator[str]:
+    """Each key with an old name, which nothing reads. It gives the key and never its value."""
+    for key, value in cfg.items():
+        if key in OLD_KEYS:
+            yield f"`{where}{key}` to `{OLD_KEYS[key]}`"
+        elif isinstance(value, dict):
+            yield from old_keys(value, f"{where}{key}.")
+
+
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "", say: Callable[[Result], None] = lambda result: None) -> list[Result]:
     """Every check's result. Each is also given to say as it lands, one at a time."""
     # A command's output or an agent's screen can show the token, and a report mustn't.
@@ -1068,6 +1080,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     results = _Landed(show)
     results.extend(_tools())
     results.extend(_scanners())
+    if old := list(old_keys(cfg)):
+        results.append(Result("config keys", False, f"config.toml has old names, which workshop ignores. Rename {', '.join(old)}"))
     results.append(settings_check("your Claude settings", claude_settings()))
     results.extend(temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder)
     if token:

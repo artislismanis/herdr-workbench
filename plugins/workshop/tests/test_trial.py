@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import events, profiles, scoring, share  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.doctor import models, trials  # noqa: E402
@@ -245,7 +246,7 @@ class Running(Case):
 
 
 def ev(kind, key="1", day=10, **fields):
-    return {"at": f"2026-12-{day:02d}T00:00:00Z", "type": kind, "repo": "alpha", "key": key, **fields}
+    return {"at": f"2026-12-{day:02d}T00:00:00Z", **logged_as(kind), "repo": "alpha", "key": key, **fields}
 
 
 def step(state, arm="", key="1", verdict="", name="ai-review", **more):
@@ -284,7 +285,7 @@ class Figures(unittest.TestCase):
         self.assertEqual([row["stops"] for row in trial.rows(log)], [3])
         self.assertEqual([row["stops"] for row in trial.rows(log, "2026-12-01")], [3])
         later = ev("stop", reason="The push was refused.")
-        for ended in ([step("done", "trial", verdict="PASS")], [step("done", "trial")], [*capped[:1], ev("sent_to", step="build", by="ai-review")]):
+        for ended in ([step("done", "trial", verdict="PASS")], [step("done", "trial")], [*capped[:1], ev("sent_to", step="build", sender="ai-review", verdict="CHANGES_NEEDED")]):
             with self.subTest(ended=ended):
                 self.assertEqual([row["stops"] for row in trial.rows([ev("claimed"), step("running", "trial"), *ended, later])], [0])
 

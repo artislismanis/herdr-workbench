@@ -24,7 +24,7 @@ from workshop.features import shipped  # noqa: E402
 from workshop.features.hide_tokens import HIDDEN  # noqa: E402
 from workshop.learn import ledger  # noqa: E402
 from workshop.stats import _shadow, stats_data  # noqa: E402
-from workshop.store import Run, Store, run_fields, run_from, write_json  # noqa: E402
+from workshop.store import FORMAT, Run, Store, run_fields, run_from, write_json  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -66,7 +66,7 @@ def made(fields, key="7"):
 
 def before(run):
     """The run as a version with no `outcome` saved it."""
-    saved = json.loads(json.dumps({name: value for name, value in vars(run).items() if name not in NEW}))
+    saved = json.loads(json.dumps({name: value for name, value in vars(run).items() if name not in NEW} | {"format": FORMAT}))
     return run_from(json.dumps(saved), Path("r--7.json"))
 
 
@@ -315,7 +315,7 @@ class Loads(unittest.TestCase):
             fields, outcome, *_ = rng.choice(SHAPES)
             noise = {"reason": rng.choice(["", "x"]), "moved": rng.choice(["", "review"]), "claimed": rng.random() < 0.5, "sent": rng.randrange(3), "cleared": rng.random() < 0.5, "begun": rng.uniform(0, 9)}
             run, path = made(noise | fields), self.store.path("r", "7")
-            write_json(path, {name: value for name, value in vars(run).items() if name not in NEW})
+            write_json(path, {name: value for name, value in vars(run).items() if name not in NEW} | {"format": FORMAT})
             old, first = path.read_bytes(), self.store.load("r", "7")
             self.assertEqual((first.outcome, path.read_bytes()), (outcome, old))
             self.store.save(first)
@@ -325,7 +325,7 @@ class Loads(unittest.TestCase):
     def test_a_saved_empty_outcome_never_hides_an_ending(self):
         for fields, outcome, label, word, *_ in SHAPES:
             with self.subTest(fields):
-                saved = json.loads(json.dumps(vars(made(fields)))) | {"outcome": "", "outcome_text": ""}
+                saved = json.loads(json.dumps(vars(made(fields)))) | {"outcome": "", "outcome_text": "", "format": FORMAT}
                 run = run_from(json.dumps(saved), Path("r--7.json"))
                 self.assertEqual((run.outcome, bool(run.outcome_text), run.label, doing(run)), (outcome, bool(outcome), label, word))
                 run = made({})
@@ -368,7 +368,7 @@ class Loads(unittest.TestCase):
 
     def test_words_this_version_does_not_know(self):
         self.assertEqual(before(made({"landed": "paused"})).outcome, "")
-        saved = vars(made({"landed": "merged"})) | {"outcome": "archived", "outcome_text": "Put away."}
+        saved = vars(made({"landed": "merged"})) | {"format": FORMAT, "outcome": "archived", "outcome_text": "Put away."}
         run = run_from(json.dumps(saved), Path("r--7.json"))
         self.assertEqual((run.outcome, run.outcome_text), ("archived", "Put away."))
 

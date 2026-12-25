@@ -28,7 +28,7 @@ class LeadOnUsage(unittest.TestCase):
     def test_the_usage_tab_shows_what_the_lead_agent_did_this_week(self):
         events = [
             {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "operator", "usd": 0.25, "key": "1"},
-            {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "lead-stops", "usd": 0.5, "key": "1"},
+            {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "operator", "usd": 0.5, "key": "1"},
             {"at": "2026-11-23T10:00:01Z", "type": "lead_left", "suggest": "Merge them yourself.", "key": "DE-1"},
             {"at": "2026-11-22T09:00:00Z", "type": "lead_answered", "rule": "Profile: dev", "key": "DE-2"},
             {"at": "2026-11-01T09:00:00Z", "type": "lead_answered", "rule": "Old", "key": "DE-3"},

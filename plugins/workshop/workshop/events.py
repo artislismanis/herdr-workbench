@@ -29,13 +29,18 @@ class Refused(ValueError):
     """An event that isn't in the table, or lacks a field it must have. A ValueError, so it stops one run and not the whole tick."""
 
 
+def logged_as(kind: str) -> dict[str, str]:
+    """The type of an event logged for this, with what `held` is for."""
+    return {"type": "held", "held_as": kind} if kind in HELD_AS else {"type": kind}
+
+
 def came_back(event: dict[str, Any]) -> dict[str, Any] | None:
-    """The send-back in this line, with the sender in `by` as an old `sent_back` has it, or nothing."""
-    if event["type"] == "sent_to" and event["verdict"] != "PASSED":
-        return event | {"by": event["sender"]}
-    return event if event["type"] == "sent_back" else None
+    """The send-back in this line, with the sender in `by`, or nothing."""
+    return event | {"by": event["sender"]} if event["type"] == "sent_to" and event["verdict"] != "PASSED" else None
 
 
+STOPS = ("stop", "wait")
+HELD_AS = (*STOPS, "limit")  # what a `held` event is logged for, which the store takes in place of its type
 ID, NAME, NUMBER = "id", "name", "number"  # a flag is a NUMBER
 COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
@@ -150,7 +155,12 @@ EVENTS = {
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub work item it mentions.", {"pr": Field("the PR followed", mark=ID), "fix": Field("the fixing PR's URL", mark=ID)}),
     "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
     "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your work item comments it acted on", mark=NUMBER), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01", mark=NUMBER)}),
-    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting. GitHub's hourly limit logs it too.", {"reason": Field("why it's held, empty once the hold lifts")}, {"reason_code": replace(CODE["reason_code"], meaning="what holds it, as one word from the list in `docs/reference/run-files.md`, empty once the hold lifts")}),
+    "held": Event(
+        "2026-10-31",
+        "A run was held, or a limit on it ended. `held_as` says what for, and an empty `reason` that the limit ended.",
+        {"held_as": Field("`stop` where something went wrong or your no at a gate left it nowhere to go, `wait` where it stopped for you as planned, or `limit` where a usage limit or the hourly limit of GitHub began or stopped holding it", mark=NAME), "reason": Field("why it's held or what it asks, empty once a limit lifts")},
+        {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID), "round_cap": Field("whether it stopped at a round cap, read before its text is hidden", "2026-12-24", mark=NUMBER), "reason_code": replace(CODE["reason_code"], meaning="why, as one word from the list in `docs/reference/run-files.md`, empty once a limit lifts")},
+    ),
     "hooks_accepted": Event("2026-11-29", "You retried a run held over changed hooks, which accepts them for that run.", {"hooks": Field("a fingerprint of each one accepted", mark=ID)}),
     "intervened": Event(
         "2026-11-29",
@@ -201,7 +211,6 @@ EVENTS = {
     "part_filed": Event("2026-12-23", "A sign-off filed one of the work items a split needs.", {"part": Field("its key", mark=ID)}),
     "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting", mark=NUMBER)}),
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
-    "stop": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID), "round_cap": Field("whether it stopped at a round cap, read before its text is hidden", "2026-12-24", mark=NUMBER), **CODE}),
     "overridden": Event("2026-10-31", "A step was taken as good enough by hand: the one the run stopped at, or one that `send-to` went past.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR.", optional=ENDED),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
@@ -284,8 +293,7 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a rerun of checks", mark=NUMBER)},
     ),
     "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a your-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`your-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. On `ai-review`, from `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`, or on older lines the first list", mark=NAME)}),
-    "sent_back": Event("2026-11-08", "A step's verdict, or your own word, sent the work back to an earlier step. On older lines only, as `sent_to` took its place.", {"step": Field("the step it went back to", mark=ID), "by": Field("the step that sent it, the gate you rejected at, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` for your no", mark=NAME)}),
-    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`", mark=NAME), "sender": Field("the step or gate it left, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}),
+    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`. `unknown` on a moved line that doesn't say", mark=NAME), "sender": Field("the step or gate it left, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",
@@ -327,7 +335,7 @@ EVENTS = {
         "2026-10-31",
         "What a round of an agent step, your talk with a draft's agent in your-review, an Operator's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises, a scorer's grade or a `workshop rate` read used.",
         {
-            "step": Field("the step's id, `your-review`, `lead`, `principal` for the Principal, `lead`, `score`, `publish` for an agent publisher, `size` or `risk` for `workshop rate`, or a chat call's name", mark=ID),
+            "step": Field("the step's id, `your-review`, `principal`, `lead`, `operator`, `score`, `publish` for an agent publisher, `size` or `risk` for `workshop rate`, or a chat call's name", mark=ID),
             "turns": Field("the agent's turns", mark=NUMBER),
             "model": Field("the model most turns used, empty if there were none", "2026-11-01", mark=NAME),
             "tokens_in": Field("input tokens, cache writes and reads included", mark=NUMBER),
@@ -336,6 +344,7 @@ EVENTS = {
             "usd": Field("API-equivalent dollars, null when unpriced", mark=NUMBER),
         },
         {
+            "stops": Field("whether an Operator's look was at a stop, which has a cap of its own", "2026-12-25", mark=NUMBER),
             "round": Field("an agent step's round, as in its agent's telemetry tags", "2026-12-22", mark=NUMBER),
             "session_id": Field("the session with the most turns in an agent step's round", "2026-12-22", mark=ID),
             "asked": Field("whether an agent step's round stopped to ask you something", mark=NUMBER),
@@ -369,7 +378,6 @@ EVENTS = {
     "write_dropped": Event("2026-12-07", "A pending work item write was dropped, as its run's file had gone.", {"write": Field("`comment` or `move`", mark=NAME)}),
     "write_gave_up": Event("2026-12-07", "A work item write failed too often, so it's no longer retried each tick and you were told.", {"write": Field("`comment` or `move`", mark=NAME), "tries": Field("how often it was tried", mark=NUMBER), "reason": REASON}),
     "write_retried": Event("2026-12-07", "A pending work item write landed on a retry.", {"write": Field("`comment` or `move`", mark=NAME), "tries": Field("failures before it landed", mark=NUMBER)}),
-    "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}, {"step": Field("the step, where it has a trial", "2026-12-22", mark=ID), **CODE}),
     "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
     "worktree_gone": Event("2026-12-01", "A run's worktree was removed under it, so workshop made it again.", {"path": Field("the folder that had gone")}),
 }

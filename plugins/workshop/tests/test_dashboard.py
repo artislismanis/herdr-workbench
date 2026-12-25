@@ -133,7 +133,7 @@ class Dashboard(unittest.TestCase):
         panel = panels()[15]
         self.assertEqual((panel["title"], panel["type"]), ("Lead spend per merged work item", "stat"))
         spend, work_items = queries(panel)[0].split(" / ")
-        self.assertIn('| role="lead" | unwrap cost_usd', spend)
+        self.assertIn('| role=~"principal|lead" | unwrap cost_usd', spend)
         self.assertTrue(work_items.startswith('count(count by (repo, ticket) (count_over_time({service_name="workshop"} | type="merged"'), work_items)
 
     def test_more_work_items_than_loki_allows_is_an_error_and_not_a_cut_list(self):
@@ -182,7 +182,7 @@ class GapNames(unittest.TestCase):
     def test_each_split_names_a_lead_and_your_own_session(self):
         for pid, label, template in self.templates():
             with self.subTest(panel=pid, label=label):
-                self.assertIn('{{ else if eq .role "lead" }}lead', template)
+                self.assertIn('{{ else if or (eq .role "principal") (eq .role "lead") (eq .role "operator") }}{{ .role }}', template)
                 self.assertIn("{{ else if not (or .repo .ticket .step .role .cell .round) }}own session", template)
 
     def test_each_split_but_host_names_a_one_shot_call(self):
@@ -192,7 +192,7 @@ class GapNames(unittest.TestCase):
 
     def test_doc_explains_each_gap_name(self):
         doc = DOC.read_text(encoding="utf-8")
-        for name in ("lead", "own session", "one-shot", "no host", "no work item", "none", "untagged"):
+        for name in ("principal", "lead", "operator", "own session", "one-shot", "no host", "no work item", "none", "untagged"):
             with self.subTest(name=name):
                 self.assertRegex(doc, rf"(?m)^- `{name}`: ")
 
@@ -307,7 +307,7 @@ class StepCosts(unittest.TestCase):
     def test_a_blank_step_gets_the_gap_name_of_the_other_panels(self):
         cases = {
             "qa": {"step": "qa", "role": "run", "repo": "r"},
-            "lead": {"role": "lead", "repo": "r"},
+            **{role: {"role": role, "repo": "r"} for role in ("principal", "lead", "operator")},
             "own session": {},
             "one-shot": {"repo": "r", "ticket": "1"},
             "untagged": {"role": "run", "repo": "r", "ticket": "1"},
@@ -321,7 +321,7 @@ class StepCosts(unittest.TestCase):
                         gap = ";".join(tags.get(label, "") for label in re.findall(r"\w+", joined))
                         step = tags.get("step", "")
                         for value, pattern in rules:
-                            step = value if re.fullmatch(pattern, gap) else step
+                            step = found.expand(value.replace("$", "\\")) if (found := re.fullmatch(pattern, gap)) else step
                         self.assertEqual(step, name)
 
     def test_each_chart_marks_a_new_version_and_a_new_main_model(self):

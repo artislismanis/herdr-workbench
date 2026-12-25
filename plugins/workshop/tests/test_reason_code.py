@@ -23,7 +23,7 @@ from test_stop_kinds import CLI_ONLY
 from workshop import lead, rules, tick
 from workshop.engine import Engine
 from workshop.engine_base import Park, route_code
-from workshop.events import EVENTS, render
+from workshop.events import EVENTS, render, logged_as
 from workshop.features import hold
 from workshop.launch import state_root
 from workshop.leaks import SecretRefused

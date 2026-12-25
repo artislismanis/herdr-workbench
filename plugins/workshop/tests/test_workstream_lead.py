@@ -160,7 +160,7 @@ class Spend(Lead):
     def test_only_its_own_spend_counts_and_a_claim_does_not_clear_it(self):
         self.on(1.0)
         self.spend(5.0, step="build")
-        self.spend(5.0, step="lead")
+        self.spend(5.0, step="operator")
         self.open()  # the parent's own build and lead spend leave it able to start
         self.alive["p1"] = False
         self.spend(1.0)

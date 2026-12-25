@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop import stats, workstreams  # noqa: E402
 from workshop.engine_base import outside_plan  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -178,7 +179,7 @@ class Editing(Case):
 
 
 def event(kind, key, at="2026-12-05T10:00:00Z", **more):
-    return {"at": at, "type": kind, "repo": "r", "key": key, **more}
+    return {"at": at, **logged_as(kind), "repo": "r", "key": key, **more}
 
 
 class Reporting(unittest.TestCase):

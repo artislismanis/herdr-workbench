@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import __main__ as cli  # noqa: E402
 from workshop.boardview import refs  # noqa: E402
 from workshop.board import BACKLOG, DELIVERY, NOW, OPERATE, REVIEW, TABS, Board  # noqa: E402, F401
@@ -127,7 +128,7 @@ class World(unittest.TestCase):
 
     def log(self, key, kind, hours_ago, **fields):
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps({"at": self.at(hours_ago), "type": kind, "repo": "r", "key": key, **fields}) + "\n")
+            log.write(json.dumps({"at": self.at(hours_ago), **logged_as(kind), "repo": "r", "key": key, **fields}) + "\n")
 
     def pr(self, number, move="you", mine=False, state="needs review", quiet=5.0, **fields):
         item = {"repo": "r", "number": number, "title": f"Change {number}", "url": url(number), "head": f"head{number}", "author": "you" if mine else "them", "mine": mine, "move": move, "state": state, "checks": "SUCCESS", "threads": 0, "reviews": {}, "waiting_on": [], "beaten": [], "updated": self.at(quiet), **fields}

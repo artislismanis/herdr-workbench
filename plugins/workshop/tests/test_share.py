@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import causes  # noqa: E402
 from workshop import events as event_table  # noqa: E402
 from workshop import share  # noqa: E402
@@ -29,7 +30,7 @@ NONE = {"n": 0, "median": None, "p90": None, "max": None}
 
 
 def ev(kind, day, hour=0, repo="alpha", key="1", **fields):
-    return {"at": f"2026-12-{day:02d}T{hour:02d}:00:00Z", "type": kind, "repo": repo, "key": key, **fields}
+    return {"at": f"2026-12-{day:02d}T{hour:02d}:00:00Z", **logged_as(kind), "repo": repo, "key": key, **fields}
 
 
 def spent(day, key, step, usd, repo="alpha", hour=0, **fields):
@@ -68,7 +69,7 @@ LOG = [
     spent(8, "x", "build", 1.0, repo="chat"),
     spent(8, "lead", "lead", 1.0, repo="workshop"),
     ev("sent_to", 5, key="1", step="build", sender="qa", verdict="FAILED"),
-    ev("sent_to", 6, key="2", step="build", by="build", verdict="FAILED"),
+    ev("sent_to", 6, key="2", step="build", sender="mine", verdict="FAILED"),
     ev("rejected", 6, key="2", note="n"),
     ev("rework", 6, key="2"),
     ev("intervened", 5, what="approve", step="tasks"),
@@ -111,7 +112,7 @@ class Aggregates(unittest.TestCase):
         self.assertEqual(whole["send_backs"], [{"by": "you", "count": 2}, {"by": "other", "count": 1}, {"by": "qa", "count": 1}])
 
     def test_the_spend_on_looks_at_stops_keeps_its_name(self):
-        self.assertEqual(share.word("lead-stops", share.STEPS), "lead-stops")
+        self.assertEqual(share.word("operator", share.STEPS), "operator")
 
     def test_the_spend_of_the_lead_tab_keeps_its_name(self):
         self.assertEqual(share.word("principal", share.STEPS), "principal")
@@ -291,7 +292,7 @@ def every_event():
     found = []
     for kind, one in event_table.table().items():
         names = {*one.required, *one.optional, *one.retired}
-        found.append({"at": "2026-12-05T10:00:00Z", "type": kind, "repo": f"zq-repo-{kind}", "key": f"zq-key-{kind}", **{name: f"zq-{kind}-{name}" for name in names}, **NUMBERS.get(kind, {})})
+        found.append({"at": "2026-12-05T10:00:00Z", **logged_as(kind), "repo": f"zq-repo-{kind}", "key": f"zq-key-{kind}", **{name: f"zq-{kind}-{name}" for name in names}, **NUMBERS.get(kind, {})})
     return found
 
 

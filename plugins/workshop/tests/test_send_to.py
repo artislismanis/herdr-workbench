@@ -1,22 +1,19 @@
 import isolation  # noqa: F401
-import contextlib
 import json
 import random
 from unittest import mock
 
 import test_retry_hooks_person
-from workshop import boardview, share, stats
 from workshop.autoapprove import eligibility
 from workshop.board import Board
 from workshop.card import spell
 from workshop.engine_base import Park
-from workshop.features import design_note, diff_rules, focus, ladder, trial
+from workshop.features import diff_rules
 from workshop.pipeline import blocks, load
 from workshop.shell import ToolError
 from workshop.sources import Comment
 from workshop.stopcards import cards
 from fakes import Case
-from test_delivery_dashboard import frame, panels
 from test_retry_hooks_person import BOARD, TERMINAL
 
 CARD = "Ask: Is {0} right?\nWhy now: The review can't tell.\nOption 1: Fix {0} now.\nOption 2: Keep {0}, look again.\n{1}Recommendation: 1, as it is wrong.\n"
@@ -286,88 +283,3 @@ class Sends(Case):
         self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: It breaks\n\nVERDICT: CHANGES_NEEDED\n")
         self.assertEqual(self.sent(), [("build", "check", "ai-review", "CHANGES_NEEDED")])
         self.assertEqual([e for e in self.engine.store.history() if e["type"] == "sent_back"], [])
-
-
-def old_came_back(event):
-    """How each reader took a line at 9c37eedf, when `sent_back` was the only name."""
-    return event if event["type"] == "sent_back" else None
-
-
-class Figures(Case):
-    """Old and new code agree on old lines, and the same sends as new lines give the same figures."""
-
-    SENDERS = {"qa": "FAILED", "proof": "FAILED", "ai-review": "CHANGES_NEEDED", "security": "CHANGES_NEEDED", "approve": "REJECTED", "your-review": "REJECTED"}
-
-    def log(self, dice):
-        """Made-up work items: what a step did, who sent it back, what a person passed."""
-        found = []
-
-        def add(type, key, **fields):
-            found.append({"at": f"2026-12-{1 + len(found) // 60 % 28:02}T{len(found) // 60 % 24:02}:{len(found) % 60:02}:00Z", "type": type, "repo": "repo", "key": key, **fields})
-
-        for key in ("DE-1", "2", "3", "4"):
-            add("claimed", key)
-            for turn in range(1, dice.randint(2, 7)):
-                sender = dice.choice(list(self.SENDERS))
-                add("step", key, step="build", state="running", round=turn, model="opus")
-                add("spent", key, step="build", usd=1.5, model="opus", turns=1, tokens_in=1, tokens_out=1, minutes=1)
-                add("step", key, step=sender, state="running", round=turn, model="opus", arm=dice.choice(("main", "trial")))
-                add("proof", key, hidden_failed=dice.randint(0, 1))
-                if dice.random() < 0.3:
-                    add("passed", key, step="qa", note="")
-                    add("forward", key, step="ai-review", sender="qa")
-                add("sent_back", key, step="build", by=sender, verdict=self.SENDERS[sender])
-                add("stepped_up", key, step="build", by=sender, rung=turn, effort="high", model="opus")
-                add("design_note", key, step="build", by=sender, round=turn)
-            if dice.random() < 0.7:
-                add("finished", key)
-                add("merged", key, pr=f"https://github.com/o/r/pull/{key[-1]}", seconds=60)
-        return found
-
-    def written(self, log, new):
-        """The log with the lines `new` picks written as `sent_to`. No old line stood for a send forward."""
-        for e in log:
-            if e["type"] == "sent_back" and new():
-                yield e | {"type": "sent_to", "by": "check" if e["verdict"] != "REJECTED" else "board", "sender": e["by"]}
-            elif e["type"] != "forward":
-                yield e
-            elif new():
-                yield e | {"type": "sent_to", "by": "board", "verdict": "PASSED"}
-
-    def figures(self, log):
-        look = focus.Look(self.engine, {}, None)
-        look.now, look.__dict__["events"] = focus.stamp(log[-1]["at"]), log
-        look.limits |= {"send_backs": 1, "rework": 0, "growing": 1}
-        [expr] = [t["expr"] for p in panels().values() for t in p["targets"] if "sent_back" in t.get("expr", "")]
-        return {
-            "stats": stats.stats(log),
-            "data": stats.stats_data(log),
-            "share": share.build(log, "2026-01-01", "2026-12-24", None, None),
-            "focus": [list(check(look)) for check in (focus.send_backs, focus.rework, focus.growing)],
-            "timeline": [boardview.sent_back([e for e in log if e["key"] == key]) for key in ("DE-1", "2", "3", "4")],
-            "trial": trial.rows(log),
-            "ladder": ladder.figures(log),
-            "design_note": design_note.figures(log),
-            "dashboard": sorted(frame(expr, [e | {"ticket": e["key"]} for e in log])[1]),
-        }
-
-    def test_the_figures_agree_for_old_new_and_mixed_lines(self):
-        run = self.to_verify()
-        run.begun = 0.0
-        self.engine.save(run)
-        (self.kept() / "ai-review.md").write_text("## Findings\n\n### F1 blocking: It breaks\n", encoding="utf-8")
-        dice, told = random.Random(1230), set()
-        for turn in range(40):
-            log = self.log(dice)
-            old = list(self.written(log, lambda: False))
-            with contextlib.ExitStack() as stack:
-                for module in (stats, share, boardview, focus, ladder):
-                    stack.enter_context(mock.patch.object(module, "came_back", old_came_back))
-                was = self.figures(old)
-            told.add(json.dumps([was["data"]["sent_back"], was["focus"], was["ladder"], was["design_note"]], sort_keys=True))
-            for name, lines in (("old", old), ("new", self.written(log, lambda: True)), ("mixed", self.written(log, lambda: dice.random() < 0.5))):
-                now = self.figures(list(lines))
-                for reader in was:
-                    with self.subTest(turn=turn, lines=name, reader=reader):
-                        self.assertEqual(now[reader], was[reader])
-        self.assertGreater(len(told), 30)

@@ -42,11 +42,11 @@ class TickOnABudget(Case):
         self.engine.store.event(run, "spent", step="operator", **SPENT)
         tick(self.engine, CFG)
         self.assertEqual(self.load(run).stands, "working")
-        self.assertEqual(lead.spent_today(self.engine, lead.STOPS_SPEND), 0.5)
+        self.assertEqual(lead.spent_today(self.engine, stops=True), 0.5)
 
     def test_a_spent_stop_budget_leaves_the_stop_but_not_a_question(self):
         run = self.held()
-        self.engine.store.event(run, "spent", step=lead.STOPS_SPEND, **SPENT)
+        self.engine.store.event(run, "spent", step="operator", stops=True, **SPENT)
         asking = self.engine.start("repo", "DE-2", self.root, "main", run.pipeline, self.source)
         (self.engine.store.files(asking) / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[asking.agent] = "idle"

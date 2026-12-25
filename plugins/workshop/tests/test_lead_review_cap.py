@@ -119,7 +119,7 @@ class Capped(Case):
                     stacked_on_a_conflict(self, run)
                     tick.restack_all(self.engine)
                     stands="working" if way == "low" else "stop"
-                    self.assertEqual(self.engine.store.load(run.repo, run.key).stands, status)
+                    self.assertEqual(self.engine.store.load(run.repo, run.key).stands, stands)
 
     def test_a_run_an_open_question_names_is_left(self):
         run = self.at_cap()
@@ -193,7 +193,7 @@ class Capped(Case):
     def test_it_pays_from_the_budget_for_stops(self):
         run = self.at_cap()
         lead.look_stopped(self.engine, run, {"daily_usd": 0})
-        self.assertEqual((len(self.looks()), [e["step"] for e in self.events("spent") if e["step"].startswith("lead")]), (1, [lead.STOPS_SPEND]))
+        self.assertEqual((len(self.looks()), [e["stops"] for e in self.events("spent") if e["step"] == "operator"]), (1, [True]))
 
     def test_off_or_out_of_budget_it_gets_no_look(self):
         run = self.at_cap()

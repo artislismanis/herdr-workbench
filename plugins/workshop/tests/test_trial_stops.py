@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakes import FakeThrottle, FakeTools
+from workshop.events import logged_as
 from workshop.engine import Engine
 from workshop.features import trial
 from workshop.pipeline import load
@@ -14,7 +15,7 @@ from workshop.store import Store
 
 
 def ev(kind, **fields):
-    return {"at": "2026-12-10T00:00:00Z", "type": kind, "repo": "alpha", "key": "1", **fields}
+    return {"at": "2026-12-10T00:00:00Z", **logged_as(kind), "repo": "alpha", "key": "1", **fields}
 
 
 def step(state, name, verdict=""):

@@ -22,7 +22,6 @@ LEAD = "lead.json"  # the question the Operator looked at, and what it said
 MODEL = "claude-opus-5-5"
 DAILY_USD = 5.0
 STOPS_USD = 5.0  # looks at stops have their own, so drafts and questions never use it up
-STOPS_SPEND = "lead-stops"  # the step their spend is logged as
 AGAIN = "The Operator retried {step} once, and it stopped again for the same reason."
 AGAIN_UNSORTED = "The Operator retried {step} once, and it stopped again."
 GUIDANCE = 20_000  # characters of each of the repo's AGENTS.md and CLAUDE.md, enough for its rules
@@ -183,9 +182,10 @@ def set_aside(engine: Engine, run: Run) -> bool:
     return run.reason_code == UNKNOWN or bool(run.hold_reason) or f"{run.repo}/{run.key}" in held_up(engine.store)
 
 
-def spent_today(engine: Engine, step: str = "operator") -> float:
+def spent_today(engine: Engine, step: str = "operator", stops: bool = False) -> float:
+    """What a role spent today. Looks at stops have a cap of their own, so they count apart."""
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == step and e["at"].startswith(today))
+    return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == step and bool(e.get("stops")) == stops and e["at"].startswith(today))
 
 
 def read(path: Path, limit: int = 0) -> str:
@@ -278,7 +278,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     step = run.current["id"] if run.current else ""
     earlier = seen_of(files)
     stop = stop_count(engine, run)
-    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or tried(earlier, step, run) or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
+    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or tried(earlier, step, run) or spent_today(engine, stops=True) >= settings.get("stops_usd", STOPS_USD):
         return None
     named = re.search(r"See (\S+?)\.?$", reason)
     report = Path(named[1]) if named else files / f"{step}.md"
@@ -295,8 +295,8 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
 def judge_stop(engine: Engine, run: Run, settings: dict[str, Any], step: str, prompt: str) -> dict[str, Any] | None:
     """What the model made of a stop, empty where the look failed, or None where the usage limit put it off."""
     try:
-        reply = engine.tools.claude(prompt, settings.get("model", MODEL), ["Read", "Grep", "Glob"], tags={"repo": run.repo, "ticket": run.key, "step": step})
-        engine.store.event(run, "spent", step=STOPS_SPEND, **{k: v for k, v in reply.items() if k != "result"})
+        reply = engine.tools.claude(prompt, settings.get("model", MODEL), ["Read", "Grep", "Glob"], tags={"repo": run.repo, "ticket": run.key, "role": "operator", "step": step})
+        engine.store.event(run, "spent", step="operator", stops=True, **{k: v for k, v in reply.items() if k != "result"})
         found = loads(reply["result"])
         if not isinstance(found, dict):
             raise ValueError("the Operator gave no object")
@@ -312,7 +312,7 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
     """One look for each stop at the cap. The note is built from the report, so no finding the model skips is lost."""
     files = engine.store.files(run)
     earlier, stop = seen_of(files), stop_count(engine, run)
-    if settings.get("enabled") is False or earlier.get("after", 0) > engine.clock() or earlier.get("stop") == stop or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
+    if settings.get("enabled") is False or earlier.get("after", 0) > engine.clock() or earlier.get("stop") == stop or spent_today(engine, stops=True) >= settings.get("stops_usd", STOPS_USD):
         return None
     try:  # after the cheap checks, as it can read the work item
         if engine.high_risk(run)[0]:

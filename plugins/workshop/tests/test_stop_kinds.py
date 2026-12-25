@@ -100,6 +100,7 @@ class StopKinds(unittest.TestCase):
             "tool error": ["open-pr failed: HTTP 502", "Attaching r.md to 1 failed: x. Retry posts it again."],
             "login": ["login: preflight failed, so qa didn't run. See r."],
             "command died": ["preflight process died without an exit code, so qa never ran."],
+            "question": [f"The {word} needs clarifying: which one?" for word in ("work item", "issue")],  # the log keeps the word of its day
         }
         for kind, texts in groups.items():
             for text in texts:

@@ -31,6 +31,13 @@ show_doctor({"repos": {name: {"path": path, "commands": {"preflight": sys.argv[1
 """
 
 
+class OldKeys(unittest.TestCase):
+    def test_each_old_key_is_named_by_its_place_and_never_its_value(self):
+        cfg = {"throttle": {next(iter(module.OLD_KEYS)): 12345, "hold_steps_at": 90}, "repos": {"r": {"path": "/x"}}}
+        self.assertEqual(list(module.old_keys(cfg)), ["`throttle.%s` to `hold_new_at`" % next(iter(module.OLD_KEYS))])
+        self.assertEqual(list(module.old_keys({"throttle": {"hold_new_at": 80}})), [])
+
+
 def checkout() -> str:
     folder = tempfile.mkdtemp()
     subprocess.run(["git", "init", "-q", folder], check=True)
