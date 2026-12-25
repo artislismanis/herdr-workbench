@@ -251,6 +251,15 @@ class TwiceRed(Checked):
         run = self.engine.advance(self.engine.store.load("repo", "DE-1"))
         self.assertEqual((len(self.calls()), run.current["id"], run.hidden_rewrites), (1, "acceptance-tests", ["A locked account is refused."]))
 
+    def test_a_tick_killed_as_the_writer_starts_has_counted_the_rewrite(self):
+        run = self.build(self.red(self.to_proof(), 1, 0))
+        self.tools.replies = ["1 | test | too much"]
+        run = self.ran(run, "hidden-0", 1, LOG)
+        with patch.object(self.tools, "prompt", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.ran(run, "hidden-1", 0, LOG)
+        saved = self.engine.store.load("repo", "DE-1")
+        self.assertEqual((saved.current["id"], saved.hidden_rewrites), ("acceptance-tests", ["A locked account is refused."]))
+
     def test_a_note_that_changes_the_done_line_clears_the_record(self):
         run = self.twice("1 | test | too much")
         note(self.engine, ["note", "DE-1", "Refuse it for a day.", "--done-line", "1", "A locked account is refused for a day."])
