@@ -3,9 +3,9 @@
 import fcntl
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from math import inf, isclose
+from math import isclose
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -16,7 +16,7 @@ from ..events import NAME, NUMBER, Event, Field, ended_as
 from ..launch import work_of
 from ..outcomes import DAY
 from ..share import NOT_A_TICKET
-from ..stats import _by, _causes, _machine_send_backs, _merges, _step_of, _stops, _ticket_of, _totals, _waits
+from ..stats import PR_RUN, _by, _causes, _machine_send_backs, _merges, _step_of, _stops, _ticket_of, _totals, _waits
 from ..store import read_state
 from ..usage import spent_at
 from . import verdict
@@ -54,12 +54,12 @@ class Week:
     rounds: int
     unset: int  # send-backs with no cause
     unpriced: int
-    paid: float  # on merged tickets
-    lost: float  # on runs that never merged
+    paid: float  # on tries that merged
+    lost: float  # on tries dropped with no merge
     minutes: dict[str, float]
     causes: dict[str, float]
     stops: dict[str, float]
-    usd: dict[str, float]  # on merged tickets, by step
+    usd: dict[str, float]  # on tries that merged, by step
 
     def each(self, total: float) -> float | None:
         return total / self.merged if self.merged else None
@@ -68,26 +68,42 @@ class Week:
         return 100 * self.lost / (self.paid + self.lost) if self.paid + self.lost else None
 
 
+@dataclass
+class Try:
+    """One go at a ticket: week_figures.md."""
+
+    spent: list[dict[str, Any]] = field(default_factory=list)
+    end: dict[str, Any] | None = None  # its merge, or else its drop
+
+
+def _tries(log: list[dict[str, Any]], before: float) -> list[Try]:
+    """Each with its end as the whole log has it, and its rounds up to `before`."""
+    found: dict[str, list[Try]] = {}
+    for e in log:
+        tries = found.setdefault(_ticket_of(e), [Try()])
+        last = tries[-1]
+        if e["type"] == "claimed" and last.end:
+            tries.append(Try())
+        elif e["type"] == "spent" and spent_at(e) < before and not PR_RUN.fullmatch(e["key"]):  # `_merges` gives those to a merge by PR number
+            last.spent.append(e)
+        elif e["type"] == "merged" or ended_as(e) == "dropped" and not last.end:
+            last.end = e
+    return [one for tries in found.values() for one in tries]
+
+
 def _week(log: list[dict[str, Any]], end: float, claimed: dict[tuple[str, str], float], work: Work) -> Week:
-    """The work of the 7 days up to `end`. A ticket that ended in them brings all it spent before `end`."""
+    """The work of the 7 days up to `end`. A try that ended in them brings all its rounds logged before `end`."""
     past = [e for e in log if spent_at(e) < end]
     events = [e for e in past if spent_at(e) >= end - WEEK]
-    every = _merges(past)
-    merges = [m for m in every if spent_at(m.event) >= end - WEEK]
+    merges = [m for m in _merges(past) if spent_at(m.event) >= end - WEEK]
     first = {(m.repo, m.key): m.at for m in reversed(merges)}
     hours = [(at - claimed[ticket]) / 3600 for ticket, at in first.items() if ticket in claimed]
     spent = [e for e in events if e["type"] == "spent"]
     causes = _causes(events)
-    ends = {_ticket_of(e): e for e in past if (e["type"] == "claimed" or ended_as(e) == "dropped") and not NO_MERGE.fullmatch(e["key"])}
-    dropped = {ticket for ticket, e in ends.items() if ended_as(e) and spent_at(e) >= end - WEEK}
-    merged = {f"{m.repo}/{m.key}": spent_at(m.event) for m in every}
-    again = {_ticket_of(e): spent_at(e) for e in reversed(past) if e["type"] == "claimed" and spent_at(e) > merged.get(_ticket_of(e), inf)}
-
-    def second_try(e: dict[str, Any]) -> bool:
-        return spent_at(e) >= again.get(_ticket_of(e), inf)
-
-    paid = [e for m in merges for e in m.spent if not second_try(e)]
-    lost = [e for e in past if e["type"] == "spent" and _ticket_of(e) in dropped and (second_try(e) or _ticket_of(e) not in merged)]
+    on_pr = {id(m.event): [e for e in m.spent if PR_RUN.fullmatch(e["key"])] for m in merges}
+    ended = [one for one in _tries(log, end) if one.end and end - WEEK <= spent_at(one.end) < end]
+    paid = [e for one in ended if one.end["type"] == "merged" for e in one.spent + on_pr[id(one.end)]]
+    lost = [e for one in ended if one.end["type"] != "merged" and not NO_MERGE.fullmatch(one.end["key"]) for e in one.spent]
     return Week(
         merged=len(first),
         hours=median(hours) if hours else None,

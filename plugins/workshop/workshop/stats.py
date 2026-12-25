@@ -42,6 +42,7 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
 
 TALKED = {"requirements", "design", "grill-plan", *(id for id, (step, _) in PREPARES.items() if step == INTERVIEW)}  # the talks a draft can turn into, or a later prepare runs. The first three are in old logs
 DRAFTED = {"draft-plan", *(id for id, (step, _) in PREPARES.items() if step == WRITE)}
+PR_RUN = re.compile(r"(?:ci|conflict|reply)-(\d+)")  # a run on the PR, keyed by its number
 
 
 def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
@@ -412,7 +413,7 @@ def _merges(events: list[dict[str, Any]]) -> list[Merged]:
     for e in events:
         if e["type"] != "spent":
             continue
-        if fix := re.fullmatch(r"(?:ci|conflict|reply)-(\d+)", e["key"]):  # a run on the PR, keyed by its number
+        if fix := PR_RUN.fullmatch(e["key"]):
             if m := by_pr.get((e["repo"], fix[1])):
                 m.spent.append(e)
         elif rounds := by_ticket.get((e["repo"], e["key"].removeprefix("prep-"))):

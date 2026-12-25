@@ -4,9 +4,17 @@ The first tick of a UTC day works out [the figures for Grafana](../../../../docs
 
 Each figure is for the 7 whole UTC days up to the last midnight, with the 7 days before beside it. The helpers behind [`workshop stats`](stats.md) work them out, from the events logged in those days. `workshop stats --json` has the same rows under `week_figures`.
 
-The `cost` rows also count older spend. They take the tickets that merged or were dropped in the 7 days. Such a ticket brings what it spent up to the end of them.
+### Spend by try
 
-A second try after a merge adds no spend to that merge. If you drop the try, its spend goes in the share on runs with no merge. Stopping the checks after a merge adds nothing to that share.
+The `cost` rows count spend by try, older spend too. A try is one go at a ticket. A claim after a merge or a drop starts a new one. A claim under `prep-` is part of the try it prepares. A round stays with its try until a new one starts.
+
+- A merged try counts in the 7 days of the merge, even after a drop.
+- A try with no merge counts as lost once you drop it. Closing its PR drops it. It counts in the 7 days of the drop.
+- A try still going is in no `cost` row.
+
+A try brings its spend up to the end of its 7 days. A run on a PR counts if that PR merges. No round counts twice.
+
+### The log of rows
 
 - Workshop logs the same rows each day, with `none` where there is nothing to list. No row from an older day is left on the page.
 - If a tick is killed halfway, the next one logs every row again.

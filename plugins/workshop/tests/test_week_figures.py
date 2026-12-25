@@ -67,7 +67,9 @@ def made_up(count):
                 log += [ev(at + 5, "sent_to", key, step="build", by="check", sender=dice.choice(("ai-review", "qa")), verdict=dice.choice(("CHANGES_NEEDED", "REJECTED"))), ev(at + 6, "send_back_cause", key, source="ai-review", causes=["tests", dice.choice(("docs", "other"))])]
             if dice.random() < 0.5:
                 log += [ev(at + 7, "parked", key, reason=WORDS, reason_code=dice.choice(("question", "budget", "rule"))), ev(at + dice.randint(8, DAY), "intervened", key, what="retry", step="")]
-            log += [ev(at + dice.randint(0, DAY), dice.choice(("merged", "merged", "dropped")), key, reason="")] if dice.random() < 0.8 else []
+            if dice.random() < 0.8:
+                when, end = at + dice.randint(0, DAY), dice.choice(("merged", "merged", "dropped"))
+                log.append(ev(when, end, key.removeprefix("prep-") if end == "merged" else key, reason=""))
         yield sorted(log, key=lambda e: e["at"])
 
 
@@ -171,13 +173,41 @@ class Figures(unittest.TestCase):
                 found = rows(log)
                 self.assertEqual([(found["cost", n]["now"], found["cost", n]["before"]) for n in (1, 2)], [spend, share])
 
-    def test_a_second_try_is_paid_only_once_it_merges(self):
-        at = MONDAY - DAY
-        second = [*ticket(at - DAY, "50"), ev(at, "claimed", "50"), spent(at + 1, "50", 5.0)]
-        for name, more, wanted in (("still going", [], (1.0, 0.0)), ("merged", [ev(at + 2, "merged", "50")], (2.25, 0.0))):
+    def test_each_try_counts_once_in_the_week_it_ends(self):
+        start = MONDAY - 7 * DAY + 3600
+
+        def go(usd, claimed, ended=0, end=""):
+            return [ev(claimed, "claimed", "50"), spent(claimed + 1, "50", usd), *([ev(ended, end, "50", reason="")] if end else [])]
+
+        def one(claimed, end):
+            return go(3.0, claimed, start + 3 * DAY, end)
+
+        def two(claimed, first, second):
+            return [*go(3.0, claimed, claimed + 2, first), *go(5.0, start + 3 * DAY, start + 3 * DAY + 2, second)]
+
+        inside, across = start + DAY, start - 3 * DAY
+        idle = (1.0, 0.0)  # the one merge of $1 that each week has beside the tries
+        # Spend for each merge and the share, for this week and then the week before
+        for name, log, this, before in (
+            ("one try merged, inside", one(inside, "merged"), (2.0, 0.0), idle),
+            ("one try merged, across", one(across, "merged"), (2.0, 0.0), idle),
+            ("one try dropped, inside", one(inside, "dropped"), (1.0, 75.0), idle),
+            ("one try dropped, across", one(across, "dropped"), (1.0, 75.0), idle),
+            ("one try still going, inside", one(inside, ""), idle, idle),
+            ("one try still going, across", one(across, ""), idle, idle),
+            ("merged then dropped, inside", two(inside, "merged", "dropped"), (2.0, 55.5556), idle),
+            ("merged then dropped, across", two(across, "merged", "dropped"), (1.0, 83.3333), (2.0, 0.0)),
+            ("dropped then merged, inside", two(inside, "dropped", "merged"), (3.0, 33.3333), idle),
+            ("dropped then merged, across", two(across, "dropped", "merged"), (3.0, 0.0), (1.0, 75.0)),
+            ("dropped, then merged with no new claim, across", [*go(3.0, across, across + 2, "dropped"), ev(start + DAY, "merged", "50")], (2.0, 0.0), idle),
+            ("dropped twice, inside", two(inside, "dropped", "dropped"), (1.0, 88.8889), idle),
+            ("dropped twice, across", two(across, "dropped", "dropped"), (1.0, 83.3333), (1.0, 75.0)),
+            ("merged, second still going, inside", two(inside, "merged", ""), (2.0, 0.0), idle),
+            ("merged, second still going, across", two(across, "merged", ""), idle, (2.0, 0.0)),
+        ):
             with self.subTest(name):
-                found = rows([*weeks(3, 0), *second, *more])
-                self.assertEqual((found["cost", 1]["now"], found["cost", 2]["now"]), wanted)
+                found = rows([*weeks(1, 1), *log])
+                self.assertEqual([(found["cost", 1][side], found["cost", 2][side]) for side in ("now", "before")], [this, before])
 
     def test_the_same_cost_in_both_weeks_is_not_worse_when_only_one_was_built_ahead(self):
         late = [e for n in range(12) for e in (spent(MONDAY - 8 * DAY, f"8{n}", 11.0), ev(MONDAY - 7 * DAY + n, "merged", f"8{n}"))]

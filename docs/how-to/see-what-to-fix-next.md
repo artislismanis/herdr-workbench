@@ -27,7 +27,7 @@ A row with no verdict is there to explain the others, so it never turns amber. A
 
 If a panel scrolls, close the Grafana menu at the left.
 
-To check a figure, run `workshop stats --json` on that machine the same day. [Week figures](../../plugins/workshop/workshop/features/week_figures.md) has the rules for each verdict.
+To check a figure, run `workshop stats --json` on that machine the same day. [Week figures](../../plugins/workshop/workshop/features/week_figures.md) has the rules for spend and for each verdict.
 
 ## The figures of each question
 
@@ -35,7 +35,7 @@ To check a figure, run `workshop stats --json` on that machine the same day. [We
 - **Where does the time go?** The three slowest steps, in minutes for each merged ticket. `waits on you` counts your working hours, from a stop to the first thing you did.
 - **Why is work sent back?** How often a step sent work back, for each merged ticket. Then come the top three causes, and the count with no cause.
 - **What stops for me?** Stops for each merged ticket, then the top three kinds.
-- **What does a merge cost?** Spend for each merged ticket. Below it is the share spent on dropped runs and closed PRs. Then come the dearest step and the rounds with no price.
+- **What does a merge cost?** Spend for each merged ticket. Below it is the share spent on tries that ended with no merge. Then come the dearest step and the rounds with no price.
 
 ## Work left out of the figures
 
@@ -51,10 +51,9 @@ To check a figure, run `workshop stats --json` on that machine the same day. [We
 The spend comes from the events of workshop. The other two dashboards add up what Claude Code reports, and their totals differ.
 
 - A round with no price counts as $0. With many of them, the real spend is higher.
-- A ticket counts in the week it merged or was dropped. It brings all it spent up to the end of that week. One dropped in one week and merged in a later one counts in both.
-- A second try after a merge adds no spend to that merge. If you drop the try, its spend goes in the share.
+- A try still going is in no spend figure.
 - Stopping the checks after a merge adds no lost spend.
-- The share leaves out runs still going, reviews and analysis runs.
+- Reviews, analysis runs and runs on an unmerged PR are not lost spend.
 
 ## Compare the arms of one trial
 
