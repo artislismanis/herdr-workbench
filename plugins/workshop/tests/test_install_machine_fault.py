@@ -101,16 +101,33 @@ class Wait(Machine):
         self.broken(TOKEN)
         new = self.merge()
         self.tick()
-        before = self.left()
+        head, _, *told = self.left()
         self.well()
         self.fake.commit_checks.return_value = RED
         self.tick()
-        self.assertEqual(self.left(), before)
+        now, _, *since = self.left()
+        self.assertEqual((now, since), (head, told))
         self.fake.commit_checks.return_value = GREEN
         self.ran()
         self.tick()
         self.assertEqual(self.ran(), [self.doctored(self.first), f"install {new[:7]} main", self.doctored(new)])
         self.assertEqual((self.head(self.clone), self.saved()), (new, {}))
+
+    def test_a_fault_back_after_a_red_check_is_given_again_with_no_second_notice(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        self.tick()
+        before = self.left()
+        self.well()
+        self.fake.commit_checks.return_value = RED
+        for _ in range(2):
+            self.tick()
+            self.assertEqual(self.saved(), {"waits": new, "faults": []})
+            self.assertEqual(self.line(), ["1 merged commits of workshop aren't installed: `workshop update`"])
+        self.broken(TOKEN)
+        self.tick()
+        self.assertEqual((self.left(), self.saved()["waits"]), (before, new))
+        self.assertIn(TOKEN, self.line()[0])
 
     def test_a_fault_that_changes_or_comes_back_has_one_notice(self):
         self.broken(TOKEN)

@@ -27,10 +27,15 @@ def saved(store: Store) -> dict[str, Any]:
 
 
 def reason(store: Store) -> str:
-    """Why the tick hasn't installed, on one line, or nothing."""
+    """Why the tick hasn't installed, on one line, or nothing. The text of the fault is in quotes: "Quotes mark text from an agent" in lead_wait.md."""
+    from .lead_wait import quoted  # here, as lead_wait imports focus, which imports this file
+
     state = saved(store)
-    said = f"The machine is at fault, and the tick will try again: {'; '.join(state['faults'])}" if "waits" in state else state.get("reason", "")
-    return textwrap.shorten(hide(said), REASON_ROOM)
+    if "waits" in state:
+        why, said = "The machine is at fault, and the tick will try again", "; ".join(state["faults"]) if updates.behind(updates.CHECKOUT) else ""
+    else:
+        why, said = "The install from the tick failed", state.get("reason", "")
+    return f"{why}: {quoted(textwrap.shorten(hide(said), REASON_ROOM))}" if said else ""
 
 
 def likeness(lines: list[str]) -> Counter[str]:
@@ -38,6 +43,12 @@ def likeness(lines: list[str]) -> Counter[str]:
     from .lead_wait import NUMBERED  # here, as lead_wait imports focus, which imports this file
 
     return Counter(NUMBERED.sub("N", line) for line in lines)
+
+
+def kept(before: dict[str, Any], faults: list[str]) -> list[str]:
+    """The saved lines where `faults` match them, else `faults`. The line of `workshop focus` then changes only with the fault."""
+    old = before.get("faults", [])
+    return old if likeness(old) == likeness(faults) else faults
 
 
 def standing(store: Store) -> tuple[Any, ...]:
@@ -70,8 +81,7 @@ def install(engine: Engine, seen: tuple[Any, ...] | None = None, faults: list[st
     if not new or new == before.get("failed"):
         return
     if faults:
-        if likeness(faults) != likeness(before["faults"]):
-            engine.store.write(STATE, before | {"faults": faults})
+        engine.store.write(STATE, before | {"faults": kept(before, faults)})
         print(f"install: {new[:7]} waits, as the installed version fails the doctor")
         return
 
@@ -82,13 +92,14 @@ def install(engine: Engine, seen: tuple[Any, ...] | None = None, faults: list[st
         # Never call `mark` sooner, or a commit that only had to wait gets skipped: install.md
         said = updates.update(engine.store, engine.tools, updates.CHECKOUT, updates.LINK, by_tick=mark, tip=new)
     except updates.Waiting as waiting:
-        engine.store.write(STATE, before)  # a git lock is met after `mark`
+        # Always write, as a git lock is met after `mark`, and drop the lines of a fault that is over: install.md
+        engine.store.write(STATE, before | {"faults": []} if "waits" in before else before)
         print(f"install: {waiting}")
     except ToolError as failed:
         # No write until both doctors are compared, so a tick killed here leaves the commit marked: install.md
         there = updates.doctor_faults(updates.CHECKOUT) if isinstance(failed, updates.DoctorFailed) else []
         if there and likeness(failed.lines) <= likeness(there):
-            engine.store.write(STATE, {"waits": new, "faults": there})
+            engine.store.write(STATE, {"waits": new, "faults": kept(before, there)})
             if "waits" in before:
                 return
             why = f"The machine is at fault, as the installed version fails the doctor too: {'; '.join(there)}. The tick will try again once that version passes it."
