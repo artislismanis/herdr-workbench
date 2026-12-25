@@ -31,12 +31,30 @@ The tick leaves the clone as it was when git meets a lock. A crashed git can lea
 
 Git can move the files and then stop at its own lock. The tick puts the files back. It leaves them alone where `HEAD` has moved, say by your own `git pull`.
 
+### A fault on the machine
+
+A dead GitHub token is a fault on the machine. It fails the doctor on any commit.
+
+After a failed doctor, the tick puts the old commit back. It then runs `workshop doctor --no-launch` on it. The new commit waits where the old one prints all its `FAIL` lines.
+
+Lines match in any order. Any two words with a digit match, unless they hold a `/`. With no `FAIL` line, the two doctors must say the same.
+
+- You get one notice with the `FAIL` lines. The log gets one `check_failed` event.
+- While it waits, each tick runs the doctor of the installed version. It installs nothing.
+- Once that doctor passes, the same tick tries the newest commit on `main`.
+
+The installed doctor can be wrong itself. While a commit waits, a fix for that doctor waits too. Run `workshop update` by hand to install the fix.
+
 ### What fails
 
 A failed install or doctor puts the clone back. A clone the tick can't move fails too, and stays as it is. That covers local changes, a detached `HEAD`, another branch and commits of its own.
 
 A git lock can end here too. That takes an undo that fails, or a `HEAD` that moves during it.
 
-You get one notice with the commit and the reason. The log gets one `check_failed` event. The tick leaves that commit alone until `main` has a newer one, but `workshop update` can try it.
+The tick marks a failed commit and leaves it alone, unless that commit waits. A waiting commit is marked once it fails in some other way.
 
-The tick saves the commit in `workshop-install-failed.json` before the clone moves. Where something kills a tick during the install, later ticks leave that commit alone. They don't finish a half-done install, so press `u` on the board.
+You get one notice with the commit and the reason. The log gets one `check_failed` event.
+
+The tick leaves a marked commit alone until `main` has a newer one. You can still try it with `workshop update`. [`workshop focus`](focus.md#the-lines-worst-first) gives the reason.
+
+The tick saves the commit in `workshop-install-failed.json` before the clone moves. A tick killed during the install or the doctor runs leaves it marked. Later ticks don't finish a half-done install, so press `u` on the board.

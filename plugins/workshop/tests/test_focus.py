@@ -512,6 +512,18 @@ class Command(World):
         rows = [line.split("`")[1] for line in page.split("### Limits")[0].splitlines() if line.startswith("| `")]
         self.assertEqual(rows, [check.__name__ for check, _ in focus.CHECKS])
 
+    def test_the_line_on_commits_not_installed_gives_the_reason_on_one_line(self):
+        self.missing.append("A fix")
+        plain = "1 merged commits of workshop aren't installed: `workshop update`"
+        states = {
+            "marked": ({"failed": "abc", "reason": "The doctor failed on abc:\nFAIL a: bad\nFAIL b: bad"}, "The doctor failed on abc: FAIL a: bad FAIL b: bad"),
+            "waiting": ({"waits": "abc", "faults": ["FAIL a: bad", "FAIL b:\nbad"]}, "The machine is at fault, and the tick will try again: FAIL a: bad; FAIL b: bad"),
+        }
+        for name, (state, reason) in states.items():
+            with self.subTest(name):
+                self.store.write("workshop-install-failed.json", state)
+                self.assertEqual(self.said("not_installed"), f"{plain}. {reason}")
+
     def test_json_has_the_top_item_and_the_lines(self):
         self.top()
         self.event("step", 3)

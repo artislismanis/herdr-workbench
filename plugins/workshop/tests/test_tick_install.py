@@ -20,7 +20,7 @@ from workshop.features import install  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 
 
-class TickInstall(Clone):
+class Ticking(Clone):
     """A timed tick on a throwaway clone. The work on runs is a stand-in."""
 
     def setUp(self):
@@ -50,6 +50,8 @@ class TickInstall(Clone):
     def state(self):
         return self.head(self.clone), self.git(self.clone, "branch", "--show-current"), self.git(self.clone, "status", "--porcelain")
 
+
+class TickInstall(Ticking):
     def test_it_installs_a_new_main_whose_checks_passed(self):
         new = self.merge()
         self.tick()
@@ -251,7 +253,7 @@ class TickInstall(Clone):
             self.tick()
         ((_, body),) = self.told()
         self.assertIn(f"The files are at {new[:7]}", body)
-        self.assertEqual(self.store.read(install.STATE), {"failed": new})
+        self.assertEqual(self.store.read(install.STATE)["failed"], new)
 
     def test_a_lock_does_not_forget_an_install_that_was_cut_off(self):
         cut = self.merge("Cut off")
@@ -270,7 +272,7 @@ class TickInstall(Clone):
         self.tick()
         self.tick()
         self.assertEqual((self.head(self.clone), len(self.told()), len(self.failures())), (self.first, 1, 1))
-        self.assertEqual(self.store.read(install.STATE), {"failed": new})
+        self.assertEqual(self.store.read(install.STATE)["failed"], new)
         self.assertEqual((self.clone / "uv.lock").read_text(), "kept")
 
     def test_a_failed_install_or_doctor_is_told_once_and_only_a_newer_commit_is_tried(self):

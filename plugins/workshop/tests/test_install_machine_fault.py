@@ -1,0 +1,351 @@
+import isolation  # noqa: F401
+import contextlib
+import io
+import random
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_updates  # noqa: E402
+from test_tick_install import Ticking  # noqa: E402
+from test_updates import GREEN  # noqa: E402
+from workshop import updates  # noqa: E402
+from workshop.features import focus, install  # noqa: E402
+
+DOCTOR = """#!/bin/sh
+sha=$(git rev-parse --short HEAD)
+echo "doctor $sha $*" >> "$LOG"
+failed=0
+for said in "$LOG.machine" "$LOG.own-$sha"; do [ -e "$said" ] && cat "$said" && failed=1; done
+echo "ok   fine"
+exit $failed
+"""
+TOKEN = "FAIL web agent token: Bad credentials (HTTP 401)"
+JIRA = "FAIL api jira: no answer after 3 tries, request AB12:9F"
+RED = [{"name": "ci", "state": "FAILURE", "link": ""}]
+
+
+class Machine(Ticking):
+    def setUp(self):
+        with mock.patch.object(test_updates, "DOCTOR", DOCTOR):
+            super().setUp()
+
+    def broken(self, *lines):
+        """Every commit's doctor fails on these."""
+        Path(f"{self.log}.machine").write_text("".join(f"{line}\n" for line in lines))
+
+    def well(self):
+        Path(f"{self.log}.machine").unlink(missing_ok=True)
+
+    def own(self, commit, *lines):
+        """Only this commit's doctor fails on these."""
+        Path(f"{self.log}.own-{commit[:7]}").write_text("".join(f"{line}\n" for line in lines))
+
+    def ran(self):
+        """What the stand-in scripts did since the last call."""
+        lines = self.lines()
+        self.log.unlink(missing_ok=True)
+        return lines
+
+    def doctored(self, commit):
+        return f"doctor {commit[:7]} doctor --no-launch"
+
+    def tried(self, new, old):
+        """The log of an install that went back."""
+        return [f"install {new[:7]} main", self.doctored(new), f"install {old[:7]} main", self.doctored(old)]
+
+    def saved(self):
+        return self.store.read(install.STATE)
+
+    def left(self):
+        return self.head(self.clone), self.saved(), self.told(), self.store.history()
+
+    def line(self):
+        return list(focus.not_installed(SimpleNamespace(engine=self.engine)))
+
+
+class Wait(Machine):
+    def test_a_fault_both_versions_fail_on_leaves_the_commit_waiting(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        self.tick()
+        self.assertEqual(self.ran(), self.tried(new, self.first))
+        self.assertEqual((self.head(self.clone), self.saved()), (self.first, {"waits": new, "faults": [TOKEN]}))
+        ((title, body),) = self.told()
+        self.assertIn(f"{new[:7]} wasn't installed", title)
+        for said in ("machine is at fault", TOKEN, "try again"):
+            self.assertIn(said, body)
+
+    def test_a_waiting_commit_runs_only_the_doctor_and_is_told_once(self):
+        self.broken("Traceback: no such file")  # with no `FAIL` line, the two doctors match on all they said
+        self.merge()
+        self.tick()
+        self.ran()
+        before = self.left()
+        for title in ("Third", "Fourth"):  # a newer commit waits too
+            self.merge(title)
+            self.tick()
+            self.assertEqual(self.left(), before)
+            self.assertEqual(self.ran(), [self.doctored(self.first)])
+        self.assertEqual((len(self.told()), len(self.failures())), (1, 1))
+
+    def test_the_tick_that_finds_the_machine_well_installs_the_newest_commit(self):
+        self.broken(TOKEN)
+        self.merge()
+        self.tick()
+        new = self.merge("Third")
+        before = self.left()
+        self.well()
+        self.fake.commit_checks.return_value = RED
+        self.tick()
+        self.assertEqual(self.left(), before)
+        self.fake.commit_checks.return_value = GREEN
+        self.ran()
+        self.tick()
+        self.assertEqual(self.ran(), [self.doctored(self.first), f"install {new[:7]} main", self.doctored(new)])
+        self.assertEqual((self.head(self.clone), self.saved()), (new, {}))
+
+    def test_a_fault_that_changes_or_comes_back_has_one_notice(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        self.tick()
+        self.broken(JIRA)
+        self.tick()
+        self.assertEqual(self.saved(), {"waits": new, "faults": [JIRA]})
+        self.assertIn(JIRA, self.line()[0])
+        self.well()
+        real = updates.doctor_faults
+
+        def passes_once(checkout):
+            found = real(checkout)
+            self.broken(TOKEN)  # the fault is back before the doctor of the new commit
+            return found
+
+        self.ran()
+        with mock.patch.object(updates, "doctor_faults", side_effect=passes_once):
+            self.tick()
+        self.assertEqual(self.ran(), [self.doctored(self.first), *self.tried(new, self.first)])
+        self.assertEqual((self.saved(), len(self.told()), len(self.failures())), ({"waits": new, "faults": [TOKEN]}, 1, 1))
+
+    def test_another_order_and_other_numbers_are_the_same_lines(self):
+        new = self.merge()
+        self.own(new, JIRA.replace("AB12:9F", "CD34:7A").replace("3 tries", "4 tries"), TOKEN)
+        self.own(self.first, TOKEN, JIRA)
+        self.tick()
+        self.assertEqual(self.saved()["waits"], new)
+        before = self.left()
+        self.own(self.first, JIRA.replace("AB12:9F", "EF56:1B"), TOKEN)
+        self.tick()
+        self.assertEqual(self.left(), before)
+
+
+class Marked(Machine):
+    def marked(self, new):
+        self.assertEqual((self.head(self.clone), self.saved()["failed"]), (self.first, new))
+        self.assertNotIn("waits", self.saved())
+        self.assertNotIn("machine is at fault", self.told()[-1][1])
+        self.ran()
+        before = self.left()
+        self.tick()
+        self.assertEqual((self.left(), self.ran()), (before, []))
+
+    def test_a_commit_that_alone_fails_is_marked_with_one_notice(self):
+        cases = {
+            "the commit alone": ((), ("FAIL thing: bad",)),
+            "a line of its own beside the machine's": ((TOKEN,), ("FAIL thing: bad",)),
+            "a crash of the commit alone": ((), ("Traceback: boom",)),
+            "a crash beside a fault of the machine": ((TOKEN,), ("Traceback: boom",)),
+        }
+        for told, (name, (machine, own)) in enumerate(cases.items(), 1):
+            with self.subTest(name):
+                self.well()
+                if machine:
+                    self.broken(*machine)
+                new = self.merge(name)
+                if name == "a crash beside a fault of the machine":
+                    self.well()
+                    self.own(self.first, TOKEN)
+                self.own(new, *own)
+                self.tick()
+                self.marked(new)
+                self.assertEqual((len(self.told()), len(self.failures())), (told, told))
+
+    def test_a_waiting_commit_that_then_fails_alone_gets_its_own_notice(self):
+        new = self.merge()
+        self.own(new, TOKEN)
+        self.own(self.first, TOKEN)
+        self.tick()
+        self.assertEqual(self.saved()["waits"], new)
+        Path(f"{self.log}.own-{self.first[:7]}").unlink()
+        self.tick()
+        self.assertEqual(len(self.told()), 2)
+        self.marked(new)
+
+    def test_where_going_back_fails_no_second_doctor_runs(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        (self.root / f"log.fail-install-{self.first[:7]}").write_text("")
+        self.tick()
+        self.assertEqual(self.ran(), self.tried(new, self.first)[:3])
+        self.assertEqual(self.saved()["failed"], new)
+        self.assertNotIn("waits", self.saved())
+
+    def test_a_tick_killed_in_the_second_doctor_leaves_the_commit_marked(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        real = updates.doctor_faults
+
+        def killed(checkout):
+            if self.head(self.clone) == self.first:
+                raise KeyboardInterrupt
+            return real(checkout)
+
+        with mock.patch.object(updates, "doctor_faults", killed), self.assertRaises(KeyboardInterrupt):
+            self.tick()
+        self.assertEqual(self.saved(), {"failed": new})
+        self.ran()
+        self.well()
+        self.tick()
+        self.assertEqual((self.head(self.clone), self.ran(), self.told()), (self.first, [], []))
+
+
+class Saved(Machine):
+    def test_a_state_file_with_failed_alone_marks_the_commit_and_gives_no_reason(self):
+        new = self.merge()
+        self.store.write(install.STATE, {"failed": new})
+        self.tick()
+        self.assertEqual((self.head(self.clone), self.ran(), self.told()), (self.first, [], []))
+        self.assertEqual(self.line(), ["1 merged commits of workshop aren't installed: `workshop update`"])
+
+    def test_focus_gives_the_reason_on_one_line_without_a_token(self):
+        secret = "ghp_" + "a1" * 18
+        self.broken(TOKEN, f"FAIL web probe: {secret}")
+        self.merge()
+        self.tick()
+        (line,) = self.line()
+        self.assertIn(TOKEN, line)
+        self.assertNotIn("\n", line)
+        self.assertNotIn(secret, line)
+
+    def test_what_a_command_moves_during_the_doctor_ends_the_tick(self):
+        self.broken(TOKEN)
+        new = self.merge()
+        self.tick()
+        self.well()
+        real = updates.doctor_faults
+        record = {"commit": self.first, "trying": new}
+        moves = {
+            "a record another update wrote": lambda: self.store.write(updates.INSTALLED_STATE, record),
+            "a pull by hand": lambda: self.git(self.clone, "pull", "-q", "--ff-only"),
+        }
+        for name, move in moves.items():
+            with self.subTest(name):
+                self.store.write(updates.INSTALLED_STATE, {"commit": self.first})
+                self.ran()
+
+                def moved(checkout):
+                    found = real(checkout)
+                    move()
+                    return found
+
+                with mock.patch.object(updates, "doctor_faults", moved):
+                    self.tick()
+                self.assertEqual((self.ran(), self.saved()["waits"], len(self.told())), ([self.doctored(self.first)], new, 1))
+
+    def test_a_wait_that_began_after_the_look_moves_nothing(self):
+        new = self.merge()
+        self.store.write(install.STATE, {"waits": new, "faults": [TOKEN]})
+        self.git(self.clone, "fetch", "-q")
+        install.install(self.engine)
+        self.assertEqual((self.head(self.clone), self.ran()), (self.first, []))
+
+    def test_a_reason_for_a_commit_installed_by_hand_counts_for_nothing(self):
+        self.broken(TOKEN)
+        self.merge()
+        self.tick()
+        self.well()
+        with contextlib.redirect_stdout(io.StringIO()):
+            updates.update(self.store, self.fake, self.clone, self.link)
+        installed = self.head(self.clone)
+        newer = self.merge("Third")
+        self.git(self.clone, "fetch", "-q")
+        self.assertEqual(self.line(), ["1 merged commits of workshop aren't installed: `workshop update`"])
+        self.broken(TOKEN)
+        self.ran()
+        self.tick()
+        self.assertEqual(self.ran(), self.tried(newer, installed))
+        self.assertEqual((self.saved()["waits"], len(self.told())), (newer, 2))
+
+
+class Properties(Machine):
+    def test_a_waiting_commit_never_moves_the_clone_before_the_installed_version_passes(self):
+        rng = random.Random(1228)
+        lock = self.clone / ".git/index.lock"
+        steps = {
+            "break": lambda: self.broken(*rng.sample([TOKEN, JIRA], rng.randint(1, 2))),
+            "well": self.well,
+            "merge": lambda: self.merge(f"Commit {rng.random()}"),
+            "bad": lambda: self.own(self.merge(f"Bad {rng.random()}"), "FAIL thing: bad"),
+            "red": lambda: setattr(self.fake.commit_checks, "return_value", RED),
+            "green": lambda: setattr(self.fake.commit_checks, "return_value", GREEN),
+            "lock": lambda: lock.write_text(""),
+            "unlock": lambda: lock.unlink(missing_ok=True),
+        }
+        held = moved = 0
+        for number in range(120):
+            name = rng.choice(["break", "merge", *steps])
+            steps[name]()
+            waits, head, told = "waits" in install.saved(self.store), self.head(self.clone), len(self.told())
+            broken = Path(f"{self.log}.machine").exists()
+            self.ran()
+            self.tick()
+            ran, now = self.ran(), self.head(self.clone)
+            if not waits:
+                continue
+            with self.subTest(number=number, step=name):
+                if broken:
+                    held += 1
+                    self.assertEqual((now, len(self.told())), (head, told))
+                    self.assertLessEqual(set(ran), {self.doctored(head)})
+                elif now != head:
+                    moved += 1
+                    self.assertEqual(ran[0], self.doctored(head))
+        self.assertGreater(min(held, moved), 0)
+
+    def test_a_second_tick_during_the_same_fault_changes_nothing(self):
+        rng = random.Random(8221)
+        parts = ["Bad credentials (HTTP 401)", "no answer after {} tries", "request {}:{} failed", "host does not resolve", "sha {} refused"]
+
+        def fault(shapes):
+            """The same lines each time, in another order and with other words that hold digits."""
+            lines = [f"FAIL {name}: {part.format(rng.randrange(10**6), rng.randrange(10**6))}" for name, part in shapes]
+            return rng.sample(lines, len(lines))
+
+        for number in range(25):
+            shapes = [(rng.choice(["web", "api", "docs"]), rng.choice(parts)) for _ in range(rng.randint(1, 4))]
+            with self.subTest(number=number, shapes=shapes):
+                self.well()
+                new = self.merge(f"Commit {number}")
+                old = self.head(self.clone)
+                self.own(new, *fault(shapes))
+                self.own(old, *fault(shapes))
+                self.tick()
+                before = self.left()
+                self.assertEqual(before[1]["waits"], new)
+                self.ran()
+                self.own(old, *fault(shapes))
+                self.tick()
+                self.assertEqual((self.left(), self.ran()), (before, [self.doctored(old)]))
+                for commit in (new, old):
+                    Path(f"{self.log}.own-{commit[:7]}").unlink()
+                self.tick()
+                self.assertEqual(self.head(self.clone), new)
+
+
+if __name__ == "__main__":
+    unittest.main()
