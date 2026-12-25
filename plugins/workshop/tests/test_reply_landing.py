@@ -428,6 +428,7 @@ class Rules(Replied):
 for borrowed, cls in ((test_land.Lands, Replied), (test_land_stack.Stack, LayeredLanding)):
     for name in [name for name in dir(borrowed) if name.startswith("test_")]:
         setattr(cls, name, None)  # its tests run in its own file
+del borrowed, cls  # pytest collects a class under any name, so these would run twice
 
 
 if __name__ == "__main__":
