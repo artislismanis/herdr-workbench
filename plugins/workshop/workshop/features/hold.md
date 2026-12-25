@@ -12,6 +12,7 @@ While the hold stands:
 - The run takes no slot.
 - No [second check](second_check.md) or independent review starts. One already running carries on, so [stop it with a note](note.md#--stop-ends-a-check-or-a-review).
 - A `not safe` sends the run back only after the hold ends.
+- A [rework plan](own_rework.md) that arrives waits for your yes, also after `hold off`.
 - The tick doesn't [merge](land.md) its PR.
 - The board lists the run under Parked with the reason. Where another run on its PR waits for you, the row is under Needs you instead.
 - `workshop status` and `workshop explain` give the reason. In `--json` it is `hold_reason`.

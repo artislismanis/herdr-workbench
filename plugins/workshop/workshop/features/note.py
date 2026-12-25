@@ -243,10 +243,9 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
         run.heed_note = False  # the text is in the prompts, and feedback.md has none of it
     if going and stop or rewrite and not going:
         moved = f" It waits at {hidden.STEP}." if moves else ""
-        way = "workshop answer" if run.current and run.current["kind"] == "agent" else "workshop retry"
         failed = f" {engine._failed_so_far(run)}".rstrip()
         did = "The Lead changed its plan" if by == LEAD else "You stopped it"
-        _stop(engine, run, f"{before}{did} at {at} with a note.{moved}{wrong}{failed} `{way} {name} \"<text>\"` sets it going again.", by)
+        _stop(engine, run, f"{before}{did} at {at} with a note.{moved}{wrong}{failed} `workshop retry {name} \"<text>\"` sets it going again.", by)
         return f"{name} is stopped, and its next build step gets the note."
     if step and going and not rewrite:
         deliver(engine, run, step)

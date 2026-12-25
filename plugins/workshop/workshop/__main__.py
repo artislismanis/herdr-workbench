@@ -17,17 +17,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import acting, answers, autoapprove, causes, events, features, followups, gh_login, label_check, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, gh_login, label_check, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, stops, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, LISTED, Standing, Work, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor, Result
-from .engine_base import BASES, DATA_WAIT, DROPPED
+from .engine_base import BASES, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .card import spell
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
 from .launch import (
     FOLLOW_UP_FIELDS,
@@ -509,6 +508,19 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
 
         return question_guard.settle(engine, cfg, run, sent, words, act)
 
+    def fitting(sent: str) -> Run:
+        """The run as it stands once the command holds the lock, where its stop takes this command."""
+        from .features import question_guard  # here, as `workshop update` loads no feature file
+
+        run = engine.store.find(argv[1])
+        try:
+            stops.check(run, sent)
+        except stops.Refused as refused:
+            if question_guard.needs_click(engine, run):
+                raise stops.Refused(f"{refused.args[0]} {question_guard.to_the_box(f'{run.repo}/{run.key}')}") from None
+            raise
+        return run
+
     try:
         if scans and after is not None:
             from .features import asks  # here, as `workshop update` loads no feature file
@@ -586,25 +598,12 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             case "approve":
                 if awaits_go(engine, run := engine.store.find(argv[1])):
                     return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
-                waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), "approve", " ".join(argv[2:]), lambda run: engine.approve(run, " ".join(argv[2:]))))))
+                waited(root, lambda: print(engine.explain(settle(fitting("approve"), "approve", " ".join(argv[2:]), lambda run: engine.approve(run, " ".join(argv[2:]))))))
             case "send-to":
                 to, note = argv[2], " ".join(argv[3:])
-                waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), f"send-to {to}", note, lambda run: engine.send_to(run, to, note, accept_hooks=engine.person)))))
+                waited(root, lambda: print(engine.explain(settle(fitting("send-to"), f"send-to {to}", note, lambda run: engine.send_to(run, to, note, accept_hooks=engine.person)))))
             case "answer":
-                run = engine.store.find(argv[1])
-                if run.status == "waiting" and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
-                    waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), "answer", DATA_WAIT, engine.wait_on_data))))
-                elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
-                    # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
-                    options, _, typed = engine.choices(run)
-                    act, words = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), (typed, argv[2]))
-                    if act == "answer":  # a gate with no step to go to takes the words themselves
-                        waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), act, words, lambda run: engine.reject(run, words)))))
-                        return 0
-                    os.environ["WORKSHOP_VIA"] = via  # popped above, and the command below asks for it again
-                    return dispatch(spell(act, argv[1], words), still=still)
-                else:
-                    waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
+                waited(root, lambda: print(engine.explain(settle(run := fitting("answer"), *stops.reply(engine, run, argv[2], "on the board" if via == "board" else "with workshop answer")))))
             case "merge-listed":
                 waited(root, lambda: print(merge_listed(engine, cfg, engine.store.find(argv[1]))))
             case "merge-cancel":
@@ -631,11 +630,11 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 else:
                     waited(root, lambda: print(followups.decide(engine, cfg, argv[1], argv[2:])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry"))))
+                waited(root, lambda: print(engine.explain(engine.retry(fitting("retry"), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry"))))
             case "rethink":
                 waited(root, lambda: print(engine.explain(engine.rethink(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "pass":
-                waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
+                waited(root, lambda: print(engine.explain(engine.accept(fitting("pass"), " ".join(argv[2:])))))
             case "drop":
                 waited(root, lambda: print(engine.explain(engine.drop(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "tidy":

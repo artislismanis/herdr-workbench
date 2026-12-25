@@ -51,6 +51,11 @@ def _entry(ledger: Ledger, finding: dict[str, str], step: str, round_: int, mode
     return ledger.setdefault(key(step, finding["id"]), {"id": finding["id"], "kind": finding["kind"], "summary": finding["summary"], "files": [], "step": step, "round": round_, "model": model, "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False})
 
 
+def noted(entry: dict[str, Any]) -> int:
+    """The round a finding became a `note`: the one that raised it, or a later one that changed its kind."""
+    return entry.get("noted", entry["round"])
+
+
 def _caused(entry: dict[str, Any], finding: dict[str, Any]) -> None:
     """A round that gives no cause keeps an earlier round's."""
     if finding.get("cause", UNKNOWN) != UNKNOWN:
@@ -67,6 +72,8 @@ def take(ledger: Ledger, step: str, round_: int, model: str, tree: str, found: l
         entry = _entry(ledger, finding, step, round_, model)
         if entry["outcome"] and entry["settled"] < round_:  # raised again, so it isn't settled after all
             entry.update(outcome="", reason="", settled=0, tree="")
+        if finding["kind"] == "note" != entry["kind"]:
+            entry["noted"] = round_
         entry.update(kind=finding["kind"], summary=finding["summary"])  # a `needs you` becomes `blocking` once answered
         _caused(entry, finding)
         entry["files"] = sorted({*entry["files"], *named(blocks_of.get(finding["id"], ""))})

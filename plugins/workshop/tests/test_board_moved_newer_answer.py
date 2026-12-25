@@ -38,7 +38,7 @@ class MovedNewerAnswer(unittest.TestCase):
             self.type_in("new words")
             self.enter()
         self.tools.workshop.side_effect = lambda *args: self.saved(status="running", step=1)
-        self.assertEqual(self.drain(), [("retry", "r/1", "new words")])
+        self.assertEqual(self.drain(), [("answer", "r/1", "new words")])
         self.assertEqual(self.board.asking and self.board.asking.command, "keep")
 
 

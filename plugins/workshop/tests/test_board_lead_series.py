@@ -39,7 +39,7 @@ class LeadSeries(Keys):
         self.led(FIRST.replace("Store widgets in the existing table?", asked), long)
         self.assertIn(f"Your answer goes to: {asked}", self.card_text())
         self.type_in("yes")
-        self.assertEqual(self.sent(), ("retry", "r/1", "yes"))
+        self.assertEqual(self.sent(), ("answer", "r/1","yes"))
         self.board.follow_up()
         self.assertIn(f"Kept with: {asked} yes", self.card_text())
 
@@ -49,7 +49,7 @@ class LeadSeries(Keys):
         self.answer("yes")
         self.assertIn("Your answer goes to: Keep the old API?", self.card_text())
         self.type_in("yes")
-        self.assertEqual(self.sent(), ("retry", "r/1", "Store widgets in the existing table? yes\nKeep the old API? yes"))
+        self.assertEqual(self.sent(), ("answer", "r/1","Store widgets in the existing table? yes\nKeep the old API? yes"))
         self.board.follow_up()
         self.assertIn("Store widgets in the existing table? yes Keep the old API? yes", self.card_text())
 
@@ -68,7 +68,7 @@ class LeadSeries(Keys):
         long = " ".join(["word"] * 30)
         self.led(FIRST, FIRST)
         self.type_in(long)
-        self.assertEqual(self.sent(), ("retry", "r/1", long))
+        self.assertEqual(self.sent(), ("answer", "r/1",long))
         self.board.follow_up()
         self.assertIn("word…", self.card_text())
         self.assertEqual(self.board.asking.options[0][2], long)
@@ -89,7 +89,7 @@ class LeadSeries(Keys):
         self.board.press(ord("a"))
         self.assertEqual(self.board.asking.question, "1 of 2: Drop the old tables too?")
         self.board.press(10)
-        self.assertEqual(self.sent(), ("retry", "r/1", "Store widgets in the existing table? Use the existing table.\nKeep the old API? Keep it."))
+        self.assertEqual(self.sent(), ("answer", "r/1","Store widgets in the existing table? Use the existing table.\nKeep the old API? Keep it."))
 
 
 if __name__ == "__main__":

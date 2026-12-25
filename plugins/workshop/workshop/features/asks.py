@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import followups, workstreams
+from .. import followups, stops, workstreams
 from ..backlog import SNAPSHOT
 from ..boardview import APPLY, ASK_AGAIN, DONE_HOURS, LISTED, YOUR_MOVE, Row, Standing, ago, doing, heading, moved_at, name, next_move, number_of, rank, red_advice
 from ..card import parse, spell
@@ -570,7 +570,7 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
     found = option(one, choice)
     if found is None:
         if not one.cards:
-            ways = f"`workshop drop {one.ref}`" if one.kind == "gate" else f"`workshop retry {one.ref}` or `workshop drop {one.ref}`"  # a gate takes no retry
+            ways = " or ".join([*([stops.ways(one.run)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"])  # a gate can't be settled unread
             unread = f"Decision {number}'s card can't be read. Run {ways}."
             raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)

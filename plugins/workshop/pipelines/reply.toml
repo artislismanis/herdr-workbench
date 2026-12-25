@@ -2,7 +2,8 @@
 # unless they change check config or may hold a secret. Those wait for your go, as do fixes on a PR open
 # to your team. The replies always wait.
 # Replies alone end there. A small fix runs the repo's checks. Rework waits for your yes to its plan,
-# then is built, checked and reviewed as a ticket is.
+# then is built, checked and reviewed as a ticket is. On a low-risk ticket it can start
+# with no yes: workshop/features/own_rework.md.
 steps = ["reply", "approve", "implement", "qa", "ai-review"]
 
 [step.reply]

@@ -346,10 +346,11 @@ class FixingCi(OnAPr):
         self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
         return self.later(run)
 
-    def test_answer_goes_on_from_the_prs_head(self):
+    def test_retry_goes_on_from_the_prs_head(self):
         run = self.stopped()
-        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["answer", "pass"])
-        run = self.engine.answer(run, "That was me")
+        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry", "pass"])
+        run = self.engine.retry(run, "That was me")
+        self.assertEqual(acted(self.engine), [("retry", "ci")])
         self.assertEqual((run.status, self.tools.head(self.tools.work)), ("running", "theirs1"))
         self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
         self.assertEqual(self.later(run).status, "done")
@@ -359,10 +360,12 @@ class FixingCi(OnAPr):
         self.assertEqual(run.status, "done")
         self.assertIn(("pass", "ci"), acted(self.engine))
 
-    def test_the_lead_agent_cant_answer_it(self):
+    def test_the_lead_agent_cant_clear_it(self):
         run = self.stopped()
         with self.assertRaises(KeyError):
             self.engine.answer(run, "Carry on", who="The lead agent", person=False)
+        self.assertEqual(self.later(self.engine.retry(run, "Carry on", person=False)).status, "parked")
+        self.assertNotEqual(self.tools.head(self.tools.work), "theirs1")
 
     def test_a_checkout_that_cant_move_stops_with_why(self):
         run = self.pushed()
@@ -804,11 +807,11 @@ class FixingConflicts(OnAPr):
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
 
-    def answered(self, run, text):
-        """`workshop answer`, run through the CLI's main against this engine."""
+    def commanded(self, run, command, *words):
+        """One command, run through the CLI's main against this engine."""
         with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root / "xdg")}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):
             (self.root / "config.toml").write_text("[repos]\n", encoding="utf-8")
-            code = main(["answer", run.key, text])
+            code = main([command, run.key, *words])
         self.assertEqual(code, 0)
         return self.engine.store.find(run.key)
 
@@ -825,17 +828,17 @@ class FixingConflicts(OnAPr):
                 self.assertEqual(self.engine.approve(run).status, status)
                 self.assertEqual([(e["act"], e["answer"]) for e in answers.entries(self.engine.store)], [("approve", "approve")])
 
-    def test_answering_push_it_pushes_the_conflict_fix_once(self):
-        run = self.answered(self.waiting_for_your_go(), " push IT ")
+    def test_approve_pushes_the_conflict_fix_once(self):
+        run = self.commanded(self.waiting_for_your_go(), "approve")
         self.assertEqual(self.tools.pushes, 1)
         self.assertNotEqual(run.status, "waiting")
         self.assertEqual(acted(self.engine), [("approve", "ci")])
 
-    def test_any_other_answer_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
+    def test_send_to_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
         for text in ("push", "yes"):
             with self.subTest(text=text):
                 self.setUp()
-                run = self.answered(self.waiting_for_your_go(), text)
+                run = self.commanded(self.waiting_for_your_go(), "send-to", "fix-conflict", text)
                 self.assertEqual((self.tools.pushes, run.current["id"]), (0, "fix-conflict"))
                 self.assertIn(text, (self.engine.store.files(run) / "feedback.md").read_text())
                 self.assertEqual(acted(self.engine), [("reject", "ci")])
@@ -975,29 +978,29 @@ class MovedBeforeThePush(OnAPr):
 
     def test_only_you_can_clear_that_stop(self):
         run = self.foreign()
-        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["answer", "pass"])
+        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry", "pass"])
         self.assertEqual(lead.stopped(run), "")
         with self.assertRaises(KeyError):
             self.engine.answer(run, "Carry on", who="The lead agent", person=False)
 
-    def test_answer_merges_the_prs_head_in_pushes_and_watches(self):
+    def test_retry_merges_the_prs_head_in_pushes_and_watches(self):
         for branch in self.BRANCHES:
             with self.subTest(branch):
                 run = self.foreign(branch)
-                run = self.engine.answer(run, "That was me")
+                run = self.engine.retry(run, "That was me")
                 self.assertEqual((run.status, run.phase, *self.sent()), ("running", "pushed", ["theirs1"], 1, []))
                 self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
 
-    def test_answer_where_you_pushed_the_fix_yourself_follows_the_head(self):
+    def test_retry_where_you_pushed_the_fix_yourself_follows_the_head(self):
         run = self.foreign()
         self.tools.behind, self.tools.ci_head = 0, "theirs1"
-        run = self.engine.answer(run, "I pushed both")
+        run = self.engine.retry(run, "I pushed both")
         self.assertEqual((run.status, run.phase, self.tools.head(self.tools.work), self.tools.pushes), ("running", "pushed", "theirs1", 0))
 
-    def test_an_answer_that_cant_merge_stops_again_with_only_a_retry(self):
+    def test_a_retry_that_cant_merge_stops_again_with_only_a_retry(self):
         run = self.foreign()
         self.tools.merge_fails = True
-        run = self.engine.answer(run, "That was me")
+        run = self.engine.retry(run, "That was me")
         self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
         self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry"])
 
@@ -1613,9 +1616,11 @@ class RulePatterns(unittest.TestCase):
             gh + "net/http: TLS handshake timeout": rules.GITHUB,
             "Agent ws-fd420d-de-1 showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x": rules.QUIET,
             "tasks finished without writing tasks.md, as its last turn ended on a passing API error: Request timed out.": rules.API,
+            "qa process died without an exit code. See /runs/qa.md.": rules.DIED,
+            "tasks finished without writing tasks.md.": rules.MISSING,
         }
         for reason, rule in taken.items():
-            self.assertEqual(rules.match(reason, "report" if rule is rules.API else "broken"), rule, reason)
+            self.assertEqual(rules.match(reason, "report" if rule in (rules.API, rules.MISSING) else "broken"), rule, reason)
         left = (
             "qa ran past its time limit and changed files, which would land in the PR. See qa.md.",
             "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
@@ -1633,7 +1638,11 @@ class RulePatterns(unittest.TestCase):
             "ci failed: git push failed: connection reset by peer",
             "The PR's head is abc1234, not the fix workshop pushed, so someone else has pushed. Look before going on.",
             "implement committed what looks like a secret: .env",
-            "tasks finished without writing tasks.md.",
+            "qa process died without an exit code and changed files, which would land in the PR. See qa.md.",
+            "qa process died without an exit code, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
+            "build process died without an exit code. See build.md.",
+            "preflight process died without an exit code, so qa never ran. See qa.md.",
+            "tasks gave no valid verdict.",
             "tasks finished without writing tasks.md, as its last turn ended on an API error: Failed to authenticate. API Error: 401",
             "tasks asks: it finished without writing tasks.md, as its last turn ended on a passing API error: x",
         )
@@ -1758,9 +1767,9 @@ class RetryRules(Case):
             self.parks(self.ends_turn(self.start()), "ended on an API error: You've hit your limit.")
         self.assertEqual(self.ruled(), [])
 
-    def test_a_missing_report_with_no_api_error_parks_as_before(self):
-        run = self.ends_turn(self.start())
-        self.assertEqual((run.status, run.reason, self.ruled()), ("parked", "tasks finished without writing tasks.md.", []))
+    def test_a_missing_report_with_no_api_error_parks_the_second_time(self):
+        run = self.ends_turn(self.ends_turn(self.start()))
+        self.assertEqual((run.status, run.reason, [e["rule"] for e in self.ruled()]), ("parked", "tasks finished without writing tasks.md.", ["no report"]))
 
     def test_a_talks_gone_agent_is_yours(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}, self.source)
@@ -1807,7 +1816,10 @@ class RetryRules(Case):
                     run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
                 agent, again = self.tools.prompts[-1]
                 self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-fd420d-de-1-implement-3", 1))
-                self.assertEqual(again.replace("implement-3.md`", "implement-2.md`"), first)  # only the prompt's own name moves on
+                if how == "past its time limit":  # told of that too, and nothing else
+                    again, _, added = again.rpartition("\n\nThe last agent on this step ran out of time.")
+                    self.assertEqual(added.strip(), "Its commits and edits are in the worktree. Keep them, commit what is there and finish in small steps.")
+                self.assertEqual(again.replace("implement-3.md`", "implement-2.md`").strip(), first.strip())  # only the prompt's own name moves on
                 for words in (str(self.kept() / "ai-review.md"), str(self.kept() / "implement-1.md")):
                     self.assertIn(words, again)
 

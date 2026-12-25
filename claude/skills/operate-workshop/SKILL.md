@@ -41,13 +41,26 @@ Opens something on the person's screen. Run only when they ask: `talk`, `board`,
 
 ## Holds and how each ends
 
-See `docs/reference/commands.md` in the `herdr-workshop` repo.
+See `docs/reference/commands.md` in the `herdr-workshop` repo. Each kind of stop takes these commands, and `drop` ends any of them:
+
+| Kind of stop | Commands |
+| --- | --- |
+| A gate | `approve`, `send-to` |
+| A gate that names no step for a change | `approve`, `send-to`, `answer` |
+| A question | `answer` |
+| A question a review asks before it ends | `answer`, `send-to` |
+| A failure | `retry`, `pass`, `send-to` |
+| A diff to a protected file | `apply-edit`, `retry`, `pass`, `send-to` |
+| A page that waits to be published | `published`, `retry`, `send-to` |
+
+Of `approve`, `send-to`, `answer`, `retry` and `pass`, workshop refuses any the row lacks. It changes nothing and prints the commands that fit. Take the command from the choices in `explain --json`, or from that message.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `pass`. To end the run, use `drop`.
-- A gate ends with `approve`, or with a change: `workshop send-to <repo>/<key> <step> "<note>"`. A change with no step to go to, or a no to a proposal, goes with `answer`. A stopped step ends with `answer`, `retry`, `send-to`, `pass` or `drop`. `send-to` takes an earlier or a later step. Some choices in `explain --json` have a step of their own. Put it after the key. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
-- A run that wants a protected file changed stops for `apply-edit`. No session can run that for the person. Tell them to press "a" on the board and pick the first row. That opens a terminal, where they read the diff and type "yes". `answer` and `retry` send a note and leave the diff unapplied, even where the note says "apply".
+- A gate ends with `approve`, or with a change: `workshop send-to <repo>/<key> <step> "<note>"`. A change with no step to go to, or a no to a proposal, goes with `answer`.
+- On a failure, `send-to` takes an earlier or a later step. Some choices in `explain --json` have a step of their own. Put it after the key. Where someone else pushed, `retry` goes on from the PR's head. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
+- A run that wants a protected file changed stops for `apply-edit`. No session can run that for the person. Tell them to press "a" on the board and pick the first row. That opens a terminal, where they read the diff and type "yes". `retry` sends a note and leaves the diff unapplied, even where the note says "apply".
 - A hold from `workshop hold <repo>/<key> <reason>` keeps the tick off a stopped run. It ends with `workshop hold off <repo>/<key>`, or once an act sets the run going. `hold_reason` in `status --json` gives the reason.
-- An analysis run can wait for the Lead tab to publish its page as an artifact. It ends with `workshop published <repo>/<key> <publisher> "<link>"`, or with `drop`. To change the page first, use `workshop send-to <repo>/<key> write-up "<note>"`. `approve`, `pass` and `answer` don't work there.
+- An analysis run can wait for the Lead tab to publish its page as an artifact. It ends with `workshop published <repo>/<key> <publisher> "<link>"`, or with `drop`. To change the page first, use `workshop send-to <repo>/<key> write-up "<note>"`.
 - A usage hold shows as `held` on a run. It ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.
@@ -57,7 +70,7 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo.
 `note` is for a run at work:
 
 - `workshop note <repo>/<key> "<text>"` gives it guidance, and the run carries on. Use it where the agent can take the note and keep its work.
-- Add `--stop` where the work in hand is wrong or wasted. It ends the step and stops the run. End that stop with `answer` at an agent step and `retry` at any other.
+- Add `--stop` where the work in hand is wrong or wasted. It ends the step and stops the run. End that stop with `retry`.
 - Once the run has a plan, say whether the note changes a done line. Pass `--no-done-line`, or `--done-line <n> "<new line>"`. Where the pipeline writes hidden tests, a changed line gets new ones before the build goes on.
 - `unread_note` in `status --json` is true while a note waits for a builder.
 

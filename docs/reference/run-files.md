@@ -181,6 +181,8 @@ The retry rules, [the lead agent](lead-agent.md) and the cards read the code fir
 - The card of a review at a real round cap offers the rethink.
 - For a held run, the card goes by `code_before_hold`.
 
+The code also helps set the [kind of a stop](commands.md#answering-a-stop), and so the commands it takes. A run that waits with the code `budget` or `broken` counts as a failure.
+
 `on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The lead agent then reads a denied question and a round cap from the text too.
 
 A stop with the code `unknown` waits for you. The lead agent takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.

@@ -74,10 +74,12 @@ class Recording(Case):
         self.one(self.parked, self.comment("/ai retry Use v2"), ("retry", "Use v2"))
         self.one(self.parked, self.comment("/ai pass"), ("pass", "pass"))
 
-    def test_an_answer_the_cli_routes_at_a_gate_is_kept_once(self):
+    def test_an_answer_the_cli_routes_at_a_gate_with_no_step_to_go_to_is_kept_once(self):
         for typed, expected in (("", ("approve", "approve")), ("Split it", ("reject", "Split it"))):
             self.setUp()
             run = self.gate()
+            run.current.pop("then")
+            self.engine.save(run)
             text = typed or self.engine.choices(run)[0][0][0]  # the option's own label
             config = self.root / "config.toml"
             config.write_text("", encoding="utf-8")

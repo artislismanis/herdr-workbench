@@ -486,10 +486,12 @@ class Gates(Box):
             with mock.patch("workshop.engine_interventions.on_change", return_value="reject"):
                 self.assertEqual(self.ask(box), "")
                 self.assertIn("is saved", self.answer({box[0]: "split it"}))
-            for way in (("answer", "1", "split it"), ("send-to", "1", "plan", "split it")):
-                sent, err = self.settle(*way)
-                self.assertEqual((sent, "that click doesn't count. Open a question box" in err), ([], True), err)
+            sent, err = self.settle("send-to", "1", "plan", "split it")
+            self.assertEqual((sent, "that click doesn't count. Open a question box" in err), ([], True), err)
             self.assertIn("`workshop send-to r/1 plan 'split it'`", self.click(box, "split it"))
+            for way in (("answer", "1", "split it"), ("retry", "1"), ("pass", "1")):  # refused by the table, which leaves the click
+                sent, err = self.settle(*way)
+                self.assertEqual((sent, f"takes no `{way[0]}`" in err, "Open a question box" in err), ([], True, True), err)
             for step, words in (("other", "split it"), ("plan", "split")):
                 self.assertEqual(self.settle("send-to", "1", step, words)[0], [], (step, words))
             self.assertEqual(self.settle("send-to", "1", "plan", "split it")[0], [("reject", "split it")])

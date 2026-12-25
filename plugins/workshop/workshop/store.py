@@ -181,6 +181,7 @@ class Run:
     offered: bool = False  # its clean verdict was put to you as a merge offer
     found_late: bool = False  # an independent review whose findings are on a card, as its PR merged before anything could act on them
     handed: bool = False  # its blocking finding went to a reply run
+    own_rework: str = ""  # why a reply run built its rework with no yes, which `explain` says
     review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on
@@ -190,7 +191,7 @@ class Run:
     signed: str = ""  # the sign-off last commented on the ticket, so it isn't commented twice
     github_until: float = 0.0  # set while a step waits for GitHub's hourly limit: features/github_limit.md
     unlinked: str = ""  # a part of a split whose issue exists and whose links aren't made yet
-    head_owed: str = ""  # the PR's head at an answer the limit held, until it's carried out
+    head_owed: str = ""  # the PR's head at a retry the limit held, until it's carried out
     ci_owed: bool = False  # a push is out and its ci command waits for that limit
     cut_step: str = ""  # the step that has had its one retry after a cut-off
     adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
@@ -214,6 +215,7 @@ class Run:
     premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change
     premise_round: list[str] = field(default_factory=list)  # the [prompt, sender] of the fix that diagnostic holds back, so it's asked again however the step restarts
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
+    restarted: list[str] = field(default_factory=list)  # the [step, rule, stop] of a rule's restart, until its step has started again
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
     scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder

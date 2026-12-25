@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+from . import stops
 from .boardview import EDIT_HALF, edit_counts, files_name
 from .card import Card, parse, shaped
 from .engine import Engine
-from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, fix_step, listed_prs, merge_heads
+from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, at_gate, at_rework_gate, fix_step, listed_prs, merge_heads
 from .lead import question, repeated, seen_of, suggestion
 from .reason_codes import leaked, pushed_over
 from .review import decisions
@@ -140,7 +141,7 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
     options, typed, command = engine.choices(run)
     if run.edit_digest:  # the diff and its yes are in a terminal: see features/protected_edit.md
         asked, *reasons = run.reason.splitlines()
-        rows = ((f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, ""), ("Drop it", DROP_IT, ""))
+        rows = (*[(f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, "")] * stops.fits(run, APPLY_EDIT), ("Drop it", DROP_IT, ""))
         return [Ask(named(run), asked, (*edit_counts(run), *reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
     merge, own = [], options
     if (engine.store.files(run) / MERGES).exists():
@@ -177,7 +178,7 @@ def stop_card(engine: Engine, run: Run, fits: list[str], options: list[tuple[str
     if reading := (repeated if guard else suggestion)(engine, run):
         why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The lead agent: {reading}"]
     if options == [("Run it again", "retry", "")]:
-        options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
+        options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if stops.fits(run, "send-to") and engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
     mine = [(f"{label} (recommended)" if n == 0 and not guard else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
     rows = [*mine[:1], *merge, *mine[1:]]
     rows += [("Drop it", DROP_IT, "")] * bool(rows)
@@ -205,11 +206,13 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
     agent = bool(re.match(r"\S+ asks: ", run.reason)) or source is not run.reason  # a question workshop puts itself has lists that run on
     overview, found, problems = parse(source, words=agent)
     options = options if agent else weighed(options)
+    rework = at_gate(run) and at_rework_gate(run)
     fits = [f"Overview: {overview}"] * bool(overview) + [*listed_heads(engine, run), *again_lines(engine, run)]
+    fits += run.reason.splitlines()[1:] if rework else []  # why workshop didn't start the build itself
     if problems:
         title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
         return [Ask(named(run), title, (*fits, REPORT_ABOVE[0] if report else "The card didn't parse."), tuple(options), typed, command)]
-    fix = fix_step(run)
+    fix = fix_step(run) if stops.fits(run, "send-to") else ""
     asks, lead = [], lead_cards(engine, run, found) if agent and question(run) else []
     for n, card in enumerate(found, 1):
         first = card.picked()
@@ -219,7 +222,8 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
         lines += [] if agent else [f"- {words}" for _, words in ordered]
         if reason := shown.reason():
             lines.append(f"Recommendation: {reason}" if agent else f"Recommendation: {dict(ordered)[first].rstrip('.')}, {reason}")
-        mine = tuple((f"{words} (recommended)" if first and i == 0 else words, f"send-to {fix}" if fix and number in card.fixes else command, words) for i, (number, words) in enumerate(ordered)) if agent else ()
+        yes = first if rework and len(found) == 1 and first in card.fixes else None  # sent as typed words, the pick would plan again
+        mine = tuple((f"{words} (recommended)" if first and i == 0 else words, *(("approve", "") if number == yes else (f"send-to {fix}" if fix and number in card.fixes else command, words))) for i, (number, words) in enumerate(ordered)) if agent else ()
         numbers = tuple(number for number, _ in ordered) if agent else ()
         lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
         title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
