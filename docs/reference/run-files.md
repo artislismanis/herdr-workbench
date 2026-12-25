@@ -56,22 +56,22 @@ One such file stops each command that reads, starts, merges or changes a run. So
 - The install at the end of a tick, where `[lead] act` lists `install`
 - `workshop doctor`, `workshop help` and `workshop events`
 
-Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning. A rename with a row in [the table of saved names](#the-names-in-the-saved-files) needs no raise.
+Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning. A rename that [keeps the saved name](#the-names-in-the-saved-files) needs no raise.
 
 A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
 
 ## The names in the saved files
 
-The files keep the old names until the last item of #843 lands. That work gives each idea one word. `plugins/workshop/workshop/saved_names.py` maps them to the names in the code. An older workshop can then read what a newer one writes.
+A rename in the code leaves the saved files alone. The files keep the old names of format 2 until the last work item of #843 is merged. Until then, any workshop that knows format 2 can read them. `plugins/workshop/workshop/saved_names.py` turns a saved name into the one in the code, and back on a save.
 
-A rename in the code adds a row to `ROWS` in that file:
+Each rename adds a row to `ROWS` in that file. A row holds the file, the saved name and the name in the code, in that order:
 
-- `Row(EVENTS, "type=landed", "ended")` maps the type of an event, or any other value of a field.
-- `Row(EVENTS, "ticket", "work_item")` maps a field of an event. With `RUNS` it maps a field of a run.
-- `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` maps a key deep in a state file. Its path is made of saved names.
-- With `read_only=True`, workshop reads an old name and never writes it. Use it where two old names become one. The other old name needs a row too, as workshop writes that one.
+- `Row(EVENTS, "ticket", "work_item")` is a field of an event. With `RUNS` it is a field of a run.
+- `Row(EVENTS, "type=landed", "ended")` is a value. The part before `=` is its field.
+- `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` is a key deep in a state file. The path has the saved names, and `*` stands for each item.
+- `read_only=True` marks an old name that workshop reads and never writes. Where two old names become one, give each a row and mark all but one.
 
-The rows for events hold for `audit.jsonl` too. Code that opens a saved file without the `Store` has to call `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
+Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
 
 ## Moving saved runs to the new names
 
