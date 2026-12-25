@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
 from .edit_rights import NONE, counted, rights
-from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, YOUR_REVIEW_FILES, hidden_notes, hooks_of
+from .engine_base import BASES, CHECKED, CI_SETTLE, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, YOUR_REVIEW_FILES, hidden_notes, hooks_of
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -721,7 +721,12 @@ class Landing:
         if entry := self.entry(url):
             if entry.get("tick") and self.refused(url):
                 return ""
-            return later if later and entry.get("tick") else f"{entry['fixing']} is at work on it" if entry.get("fixing") and not entry.get("fixed") else "its checks haven't finished"
+            if later and entry.get("tick"):
+                return later
+            if entry.get("fixing") and not entry.get("fixed"):
+                return f"{entry['fixing']} is at work on it"
+            settling = entry.get("ready") and not entry.get("fixed") and now - entry["since"] < CI_SETTLE
+            return "it left draft and waits for checks to start" if settling else "its checks haven't finished"
         if url in self.dropped or url in self.cancelled or work_item is None or work_item.held or work_item.repo not in self.repos:
             return ""
         if not (work_item.with_you or self.marks.get(url, {}).get("ready")):

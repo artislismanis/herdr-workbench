@@ -1,0 +1,501 @@
+"""A merge from draft waits in merging.json, so the command ends at once: features/merge_wait.md."""
+
+import isolation  # noqa: F401
+import collections
+import contextlib
+import dataclasses
+import io
+import json
+import random
+import subprocess
+import threading
+import unittest
+from unittest import mock
+
+from workshop import board as boards
+from workshop import launch
+from workshop.board import DELIVERY, Board
+from workshop.boardview import Landing, Standing
+from workshop.engine_base import BASES, CANCELLED, CI_SETTLE, DROPPED, MERGING
+from workshop.features import asks, merge_wait
+from workshop.finishing import on_its_own
+from workshop.launch import HOLDING, locked
+from workshop.merging import Updating, cancel, finish_merges, merge, merge_listed
+from workshop.shell import Offline, ToolError
+from workshop.tools import HeadMoved, refuses_words
+from board_fakes import run
+from cli_patch import cli_patch
+from fakes import Case, to_draft
+from test_board_keys import Screen
+
+URL = "https://github.com/o/r/pull/9"
+
+
+def ours(*args, **fields):
+    return dataclasses.replace(run(*args, **fields), repo="repo")
+
+
+def check(name, state):
+    return {"name": name, "state": state, "link": ""}
+
+
+class Waits(Case):
+    """Your go on a green draft, with each process a test starts run by hand."""
+
+    def setUp(self):
+        super().setUp()
+        self.root_ = self.engine.store.root
+        self.cfg = {"repos": {"repo": {"merge": "admin", "path": str(self.root)}}}
+        self.merged, self.started, self.starts = [], [], []
+        self.fresh()
+        self.tools.required, self.tools.open_threads = ("ci",), lambda url: 0
+        self.tools.merge, self.tools.mark_ready = self.land, self.leave_draft
+        self.engine.person, self.engine.wait = True, mock.Mock()
+        for patch in (cli_patch("repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.on_its_own", side_effect=lambda *command: self.started.append(command))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def fresh(self):
+        self.tools.pr = {"isDraft": True, "baseRefName": "main", "reviewDecision": ""}
+        self.tools.heads, self.tools.ci_head, self.tools.ci, self.tools.drafted = ["a1"], "a1", [check("ci", "SUCCESS")], ""
+        self.engine.store.write(BASES, {})  # else the last merge would have this PR catch up first
+
+    def land(self, url, admin, sha):
+        self.merged.append(sha)
+        self.tools.pr["state"] = "MERGED"
+
+    def leave_draft(self, work, url):
+        self.tools.pr["isDraft"] = False
+        self.tools.ci = self.tools.ci + self.starts
+
+    def go(self):
+        self.engine.person = True
+        return merge(self.engine, self.cfg, URL)
+
+    def saved(self):
+        return self.engine.store.read(MERGING).get(URL)
+
+    def notice(self):
+        return self.engine.store.read(DROPPED).get(URL, {}).get("why", "")
+
+    def background(self, command=None):
+        """The process that the go started, with the clock moved on by its wait."""
+        def wait(seconds):
+            self.now += seconds
+
+        self.engine.wait = wait
+        with contextlib.redirect_stdout(io.StringIO()):
+            merge_wait.merge_wait(self.engine, self.cfg, list(command or self.started[-1]), lambda work: self.assertTrue(locked(self.root_, work)))
+
+    def tick(self, later=0):
+        self.now, self.engine.person = self.now + later, False
+        with contextlib.redirect_stdout(io.StringIO()):
+            finish_merges(self.engine, self.cfg)
+
+    def row(self):
+        """The row of the PR, for its finished run."""
+        self.engine.store.save(ours("9", "finished", pr=URL))
+        return next(row for rows in Standing.of(self.engine.store, lambda one: False, self.now).on("Delivery").values() for row in rows if row.url == URL)
+
+    def lister(self):
+        """A run that listed the PR, waiting on your go."""
+        lister = self.engine.start("repo", "DE-0", self.root, "main", to_draft(), self.source)
+        folder = self.engine.store.files(lister)
+        (folder / "merges.md").write_text(f"{URL}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({URL: "a1"}), encoding="utf-8")
+        self.engine.answer, self.tools.approve = mock.Mock(), lambda url, body: None
+        self.assertIn("Waiting on checks", merge_listed(self.engine, self.cfg, lister))
+        return lister
+
+
+class Command(Waits):
+    def test_the_command_ends_with_the_merge_saved_and_no_wait(self):
+        said = self.go()
+        self.assertIsInstance(said, Updating)
+        self.assertIn("The merge waits for its checks", said)
+        self.engine.wait.assert_not_called()
+        self.assertEqual((self.merged, self.tools.pr["isDraft"]), ([], False))
+        self.assertEqual(self.saved(), {"approved": "a1", "from": "a1", "base": "base1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "", "ready": True, "drafted": True})
+        self.assertEqual(self.started, [("merge-wait", URL, str(self.now))])
+
+    def test_few_calls_follow_leaving_draft_also_where_a_review_is_asked_for(self):
+        for admin in ("admin", ""):
+            with self.subTest(admin=admin):
+                self.fresh()
+                self.engine.store.write(MERGING, {})
+                self.cfg["repos"]["repo"]["merge"], self.tools.stale = admin, 1
+                calls, ready = [], []
+
+                class Counted:
+                    def __getattr__(counted, name):
+                        found = getattr(self.tools, name)
+                        if not callable(found):
+                            return found
+
+                        def call(*args, **kwargs):
+                            calls.extend([name] * bool(ready))
+                            ready.extend([1] * (name == "mark_ready"))
+                            return found(*args, **kwargs)
+
+                        return call
+
+                gap = {"behind": 1, "base": "base1", "branch": "main", "mergeable": "MERGEABLE", "files": ["a.py"], "theirs": ["b.py"]}
+                with mock.patch.object(self.engine, "tools", Counted()), mock.patch.object(self.tools, "against_base", return_value=gap), mock.patch.object(self.tools, "strict", return_value=False, create=True):
+                    self.go()
+                self.assertTrue(ready)
+                self.assertIsNotNone(self.saved())
+                self.assertLessEqual(len(calls), 8, calls)
+
+    def test_a_second_go_says_it_waits_and_starts_nothing(self):
+        self.go()
+        was = self.saved()
+        self.now += 5
+        self.assertIn("is waiting for the checks", self.go())
+        self.assertEqual((self.saved(), len(self.started), self.merged), (was, 1, []))
+
+    def test_a_failure_to_leave_draft_leaves_nothing_saved(self):
+        self.tools.mark_ready = mock.Mock(side_effect=ToolError("no rights"))
+        self.engine.store.write(CANCELLED, {URL: "you cancelled it"})
+        with self.assertRaisesRegex(ToolError, "couldn't be marked ready"):
+            self.go()
+        self.assertEqual((self.saved(), self.started, self.tools.drafted), (None, [], ""))
+        self.assertIn(URL, self.engine.store.read(CANCELLED))  # a refused go lifts nothing
+
+    def test_a_refusal_after_leaving_draft_leaves_nothing_saved(self):
+        self.tools.open_threads = lambda url: 1
+        with self.assertRaisesRegex(ToolError, "1 open thread"):
+            self.go()
+        self.assertEqual((self.saved(), self.started, self.tools.drafted), (None, [], URL))
+
+    def test_a_process_that_never_starts_leaves_the_merge_to_the_tick(self):
+        with mock.patch("workshop.merging.on_its_own", side_effect=FileNotFoundError("no workshop")):
+            self.assertIsInstance(self.go(), Updating)
+        self.assertIn("no workshop", next(e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"))
+        self.tick(CI_SETTLE)
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_a_kill_around_leaving_draft_is_finished_or_told_by_the_tick(self):
+        class Killed(BaseException):
+            pass
+
+        def killed(ready):
+            def mark_ready(work, url):
+                if ready:
+                    self.leave_draft(work, url)
+                raise Killed
+
+            return mark_ready
+
+        for ready in (True, False):
+            with self.subTest(ready=ready):
+                self.fresh()
+                self.merged.clear()
+                self.tools.mark_ready = killed(ready)
+                with self.assertRaises(Killed):
+                    self.go()
+                self.assertTrue(self.saved()["drafted"])
+                self.tick(CI_SETTLE)
+                self.assertEqual((self.merged, self.saved()), (["a1"] if ready else [], None))
+                self.assertEqual("the PR is a draft again" in self.notice(), not ready)
+
+
+class Background(Waits):
+    def test_with_no_check_started_it_lands_at_the_first_look_with_no_tick(self):
+        self.go()
+        self.background()
+        self.assertEqual((self.merged, self.saved(), self.notice(), self.tools.drafted), (["a1"], None, "", ""))
+
+    def test_a_check_that_leaving_draft_starts_holds_it_until_it_passes(self):
+        self.tools.required, self.starts = (), [check("evals", "IN_PROGRESS")]
+        self.go()
+        self.background()
+        self.assertEqual((self.merged, bool(self.saved())), ([], True))
+        self.tools.ci = [check("ci", "SUCCESS"), check("evals", "SUCCESS")]
+        self.tick()
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_a_check_that_runs_again_holds_it(self):
+        self.go()
+        self.tools.ci = [check("ci", "QUEUED")]
+        self.background()
+        self.assertEqual((self.merged, bool(self.saved())), ([], True))
+
+    def test_a_required_check_that_has_not_started_holds_it(self):
+        self.tools.required = ("ci", "evals")
+        self.go()
+        self.background()
+        self.assertEqual((self.merged, bool(self.saved())), ([], True))
+
+    def test_a_check_that_fails_ends_it_with_its_name_on_the_board(self):
+        self.starts = [check("evals", "FAILURE")]
+        self.go()
+        self.background()
+        self.assertIn("Checks failed after it was marked ready: evals", self.notice())
+        self.assertEqual((self.merged, self.tools.drafted), ([], URL))
+        self.assertEqual(self.row().group, "Needs you")
+
+    def test_a_push_during_the_wait_is_never_merged_and_the_board_says_why(self):
+        self.go()
+        self.tools.ci_head = "b2"
+        self.background()
+        self.assertIn("Someone pushed to it", self.notice())
+        self.assertEqual((self.merged, self.saved(), self.tools.drafted), ([], None, ""))  # a push leaves it ready
+        self.assertEqual(self.row().group, "Needs you")
+        self.tools.pr["head"] = "b2"
+        found = [one for one in asks.listing(self.engine, self.cfg) if URL in (one.url, one.run and one.run.pr)]
+        self.assertIn("Someone pushed to it", " ".join(line for one in found for line in one.why_now))
+
+    def test_a_push_as_it_merges_leaves_it_ready_too(self):
+        self.go()
+        self.tools.merge = mock.Mock(side_effect=HeadMoved(URL, "a1", "b2"))
+        self.background()
+        self.assertIn("changed since you approved it", self.notice())
+        self.assertEqual((self.saved(), self.tools.drafted), (None, ""))
+
+    def test_a_thread_opened_during_the_wait_ends_it_on_the_board(self):
+        self.go()
+        self.tools.open_threads = lambda url: 1
+        self.background()
+        self.assertIn("has 1 open thread", self.notice())
+        self.assertEqual((self.merged, self.tools.drafted), ([], URL))
+
+    def test_a_merge_cancelled_or_replaced_during_the_wait_is_left_alone(self):
+        self.go()
+        cancel(self.engine, self.cfg, URL)
+        self.background()
+        self.assertEqual(self.merged, [])
+        self.fresh()
+        self.go()  # its own process looks at it
+        was = self.saved()
+        self.background(self.started[0])
+        self.assertEqual((self.merged, self.saved()), ([], was))
+        self.background()
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_no_answer_from_github_keeps_it_for_the_tick(self):
+        self.go()
+        with mock.patch.object(self.tools, "checks", side_effect=Offline("no network")):
+            self.background()
+        self.assertEqual((self.merged, bool(self.saved())), ([], True))
+        self.tick()
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_no_answer_from_github_at_the_merge_keeps_it_too(self):
+        self.go()
+        with mock.patch.object(self.tools, "merge", side_effect=Offline("no network")):
+            self.background()
+        self.assertEqual((self.notice(), bool(self.saved())), ("", True))
+
+    def test_the_go_stays_yours_and_the_process_gives_none(self):
+        self.go()
+        self.engine.person = True  # as a terminal would have it
+        self.tools.ci = [check("ci", "IN_PROGRESS")]
+        self.background()
+        self.assertFalse(self.engine.person)
+        self.assertFalse({"lead", "tick"} & set(self.saved()))
+
+    def test_a_listed_draft_waits_and_its_run_is_answered_once(self):
+        self.lister()
+        self.engine.answer.assert_not_called()
+        self.background()
+        self.tick()
+        self.assertEqual(self.merged, ["a1"])
+        self.engine.answer.assert_called_once()
+
+    def test_a_listed_draft_refused_at_the_end_has_its_reason_on_the_board(self):
+        self.lister()
+        self.tools.open_threads = lambda url: 1
+        self.background()
+        self.engine.answer.assert_called_once()
+        self.assertIn("has 1 open thread", self.notice())
+        self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_a_listed_draft_pushed_to_is_asked_about_again(self):
+        lister = self.lister()
+        self.tools.ci_head = "b2"
+        self.background()
+        self.assertEqual((self.merged, self.saved()), ([], None))
+        self.assertIn("#9 at b2", "\n".join(path.read_text() for path in self.engine.store.files(lister).iterdir() if path.is_file()) + str(self.engine.store.find("repo/DE-0").__dict__))
+
+
+class Process(Waits):
+    def test_it_starts_in_a_session_of_its_own_with_nothing_of_the_board(self):
+        with mock.patch("workshop.finishing.subprocess.Popen") as popen, mock.patch("workshop.merging.on_its_own", on_its_own):
+            self.go()
+        self.assertEqual(popen.call_args.args[0][1:], ["merge-wait", URL, str(self.now)])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        self.assertEqual({popen.call_args.kwargs[pipe] for pipe in ("stdin", "stdout", "stderr")}, {subprocess.DEVNULL})
+
+    def test_the_lock_is_free_during_the_wait_and_held_for_the_rest(self):
+        self.go()
+        free = []
+        self.engine.wait = lambda seconds: free.append((seconds, locked(self.root_, lambda: None)))
+        merge_wait.merge_wait(self.engine, self.cfg, list(self.started[0]), lambda work: free.append(locked(self.root_, lambda: (free.append(locked(self.root_, lambda: None)), work()))))
+        self.assertEqual(free, [(CI_SETTLE, True), False, True])
+
+    def test_old_code_does_nothing_and_the_next_tick_finishes(self):
+        self.go()
+        self.engine.wait = lambda seconds: None
+        with cli_patch("code_commit", return_value="newer"), self.assertRaisesRegex(ToolError, "was updated while this waited"):
+            merge_wait.merge_wait(self.engine, self.cfg, list(self.started[0]), lambda work: launch.waited(self.root_, work))
+        self.assertEqual((self.merged, bool(self.saved())), ([], True))
+        self.tick(CI_SETTLE)
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_a_run_agent_is_refused_it(self):
+        self.assertTrue(refuses_words(["merge-wait", URL, "1.0"]))
+
+
+class Always(Waits):
+    """What holds for any order of looks, pushes, cancels and checks, on inputs made from a fixed seed."""
+
+    def play(self, rng):
+        """One go, then a few acts in any order. Gives what each merge was made at."""
+        self.fresh()
+        self.merged.clear()
+        self.engine.store.write(MERGING, {})
+        self.starts = rng.choice([[], [check("evals", "IN_PROGRESS")], [check("evals", "SUCCESS")]])
+        self.under_lock(self.go)
+        for act in rng.choices(["background", "tick", "early", "push", "cancel", "again", "pass", "fail"], weights=[4, 4, 2, 1, 1, 1, 2, 1], k=8):
+            if act == "background":
+                self.background(rng.choice(self.started))
+            elif act in ("tick", "early"):
+                self.under_lock(lambda: self.tick(CI_SETTLE if act == "tick" else 1))
+            elif act == "push":
+                self.tools.ci_head = "b2"
+            elif act == "cancel" and self.saved():
+                self.under_lock(lambda: cancel(self.engine, self.cfg, URL))
+            elif act == "again" and self.saved():
+                self.under_lock(self.again)
+            elif act in ("pass", "fail"):
+                self.tools.ci = [check("ci", "SUCCESS"), check("evals", "SUCCESS" if act == "pass" else "FAILURE")]
+
+    def again(self):
+        with contextlib.suppress(ToolError):
+            merge(self.engine, self.cfg, URL, "a1")
+
+    def under_lock(self, act):
+        self.assertTrue(locked(self.root_, act))
+
+    def test_any_order_of_looks_merges_at_most_once_and_only_what_you_saw(self):
+        rng, landed = random.Random(1269), 0
+        for number in range(150):
+            with self.subTest(number=number):
+                self.play(rng)
+                self.assertIn(self.merged, ([], ["a1"]))
+                landed += len(self.merged)
+        self.assertGreater(landed, 20)  # or the rule was never put to the test
+
+    def test_only_a_holder_of_the_lock_merges_or_changes_the_saved_merges(self):
+        write, land, held = self.engine.store.write, self.tools.merge, []
+
+        def writes(name, state):
+            if name == MERGING and self.guarded:
+                held.append(bool(HOLDING))
+            return write(name, state)
+
+        def lands(*args):
+            held.append(bool(HOLDING))
+            return land(*args)
+
+        self.guarded, self.tools.merge = False, lands
+        rng = random.Random(9)
+        with mock.patch.object(self.engine.store, "write", writes):
+            fresh = self.fresh
+
+            def reset():
+                self.guarded = False
+                fresh()
+
+            go = self.go
+
+            def guarded_go():
+                self.guarded = True
+                return go()
+
+            with mock.patch.object(self, "fresh", reset), mock.patch.object(self, "go", guarded_go):
+                for _ in range(100):
+                    self.play(rng)
+        self.assertGreater(len(held), 100)
+        self.assertTrue(all(held))
+
+    def test_each_order_of_the_process_and_the_tick_merges_once(self):
+        for looks in ((self.background, lambda: self.tick(CI_SETTLE)), (lambda: self.tick(CI_SETTLE), self.background)):
+            self.fresh()
+            self.merged.clear()
+            self.go()
+            for look in looks:
+                look()
+            self.assertEqual(self.merged, ["a1"])
+
+
+class OnTheBoard(Waits):
+    def setUp(self):
+        super().setUp()
+        self.engine.store.save(ours("9", "finished", pr=URL))
+        self.engine.store.save(ours("1"))
+        self.engine.store.save(ours("2"))
+        self.tools.workshop = self.workshop
+        engine = mock.Mock(store=self.engine.store, tools=self.tools, **{"queue_place.return_value": 0, "reviewable.return_value": False, "review_ready.return_value": False, "delivered.return_value": False, "handover.return_value": "", "budget.return_value": None})
+        engine.throttle.hold_new.return_value = ""
+        engine.throttle.pace.return_value = {"5h": (10, 3600)}
+        self.board, self.ran = Board(engine, {"repos": {}}, lambda: self.now), []
+
+    def workshop(self, *args):
+        """What the board runs, as its own process would."""
+        self.ran.append((args[0], bool(self.saved())))
+        if args[0] == "merge":
+            return self.go()
+        return cancel(self.engine, self.cfg, URL) if args[0] == "merge-cancel" else ""
+
+    def queue(self, *commands):
+        self.board.pending.extend(commands)
+        self.board.refreshing = True
+        with mock.patch.object(self.board, "catch_up"):
+            self.board.work_through()
+        self.assertFalse(self.board.failed, self.board.message)
+
+    def test_the_next_command_runs_while_the_merge_still_waits(self):
+        self.queue(("merge", URL), ("review", "repo/1"))
+        self.assertEqual(self.ran, [("merge", False), ("review", True)])
+        self.assertEqual((self.merged, bool(self.saved())), ([], True))
+
+    def test_a_cancel_sent_after_the_go_ends_it(self):
+        self.queue(("merge", URL), ("merge-cancel", URL))
+        self.background()
+        self.tick()
+        self.assertEqual(([name for name, _ in self.ran], self.merged, self.saved()), (["merge", "merge-cancel"], [], None))
+
+    def test_with_a_command_held_open_the_board_draws_moves_and_opens_a_row(self):
+        inside, let_go = threading.Event(), threading.Event()
+        self.addCleanup(let_go.set)
+
+        def held(*args):
+            inside.set()
+            let_go.wait(20)
+            return ""
+
+        self.tools.workshop = held
+        self.board.tab = DELIVERY
+        self.board.send("merge", URL)
+        self.assertTrue(inside.wait(20))
+        self.board.draw(Screen(120), collections.defaultdict(int))
+        first = self.board.selected(self.board.lines(120))
+        self.board.press(boards.curses.KEY_DOWN)
+        self.assertNotEqual(self.board.selected(self.board.lines(120)), first)
+        self.board.press(10)
+        self.assertTrue(self.board.open)
+        self.board.draw(Screen(120), collections.defaultdict(int))
+        self.assertTrue(self.board.refreshing)  # the command is still going
+
+    def test_the_row_says_what_the_merge_waits_for(self):
+        self.go()
+        landing = Landing(merging=self.engine.store.read(MERGING))
+        for later, said in ((0, "it left draft and waits for checks to start"), (CI_SETTLE - 1, "it left draft and waits for checks to start"), (CI_SETTLE, "its checks haven't finished")):
+            self.assertEqual(landing.waits_for(URL, None, "", self.now + later), said)
+        self.board.reload()
+        self.assertIn("it left draft and waits for checks to start", [row.why for rows in self.board.standing().on("Delivery").values() for row in rows])
+
+
+if __name__ == "__main__":
+    unittest.main()

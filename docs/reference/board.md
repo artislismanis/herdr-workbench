@@ -31,7 +31,7 @@ Every tab but Backlog, Shipped and Usage groups rows the same way, with a count 
 
 Rows under Merging by itself and On hold have no number on the board. They don't count on a tab and send no reminder. `workshop needs-you` still lists each of their runs that has stopped or finished.
 
-- **Merging by itself** holds a finished work item that [the tick merges](../../plugins/workshop/workshop/features/land.md), and any PR you gave a go. The row says what the merge waits for, such as `after 1132`. It moves to Needs you where [the merge is yours to make](../../plugins/workshop/workshop/features/land.md#where-the-board-lists-it).
+- **Merging by itself** holds a finished work item that [the tick merges](../../plugins/workshop/workshop/features/land.md), and any PR you gave a go. The row says what the merge waits for, such as `after 1132`. After your go on a draft that needs no update, it says for 90 seconds that the PR left draft and waits for checks to start. After that, it says the checks haven't finished. Where your merge fails, the row moves to Needs you with the reason. The row also moves there where [the merge is yours to make](../../plugins/workshop/workshop/features/land.md#where-the-board-lists-it).
 - **On hold** holds a run you put on [hold](../../plugins/workshop/workshop/features/hold.md), with the reason.
 
 Where another run on the same PR waits for you, the row is under Needs you instead.
