@@ -570,7 +570,7 @@ def work_item_cell(work_item: str, width: int) -> str:
 
 def work_item_row(number: int, work_item: str, item: dict[str, Any], skip: str, talk: Run | None, asking: Callable[[Run], bool], sizes: tuple[int, int], width: int) -> Line:
     """The title and its note give way, so the number, size and risk stay. A work item being prepared opens its run, where the talk is answered."""
-    ref = (talk.repo, talk.key) if talk else ("#ticket", work_item)
+    ref = (talk.repo, talk.key) if talk else ("#work-item", work_item)
     title = clean(item["title"])
     note = clean("".join([f"  {doing(talk)}" if talk else "", f"  skipped: {skip}" if skip else ""]))
     lead = f" {number or '':>{sizes[0]}}  " if sizes[0] else "  "
@@ -1281,9 +1281,9 @@ def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line
     return lines + ([plain(), *head, *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
 
 
-def work_item_context(brief: str, width: int) -> list[Line]:
+def work_item_context(work_item: str, width: int) -> list[Line]:
     """What the work is for, so a decision doesn't need a trip to the work item."""
-    parts = [part.text for line in brief.partition("\n")[2].splitlines() if line.strip() for part in wrapped(line, width - 4)]
+    parts = [part.text for line in work_item.partition("\n")[2].splitlines() if line.strip() for part in wrapped(line, width - 4)]
     if not parts:
         return []
     more = [plain("  └ more in work-item.md", "dim")] if len(parts) > WORK_ITEM_LINES else []
@@ -1394,7 +1394,7 @@ EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "ans
 
 
 def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
-    """The step that wrote a file with no step of its own, or None for the work item: the brief and what people added."""
+    """The step that wrote a file with no step of its own, or None for the work item: its own file and what people added."""
     steps = run.pipeline["steps"]
     name = latest_name(path.rsplit("/", 1)[-1])  # an earlier round sits with the latest
     if (wanted := STEP_FILES.get(name)) and (found := [i for i, step in enumerate(steps) if step["id"] == wanted]):
@@ -1544,7 +1544,7 @@ def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:
     return wrapped(f"Merging once checks pass at {pending['approved'][:7]}, {why}", width, "yellow")
 
 
-def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "", merging: dict[str, Any] | None = None) -> list[Line]:
+def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", work_item: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "", merging: dict[str, Any] | None = None) -> list[Line]:
     spent = [e for e in events if e["type"] == "spent" and not e.get("scorer")]  # a grade changes nothing a run shows
     prices = [e["usd"] for e in spent]
     total = f"{sum(e['minutes'] for e in spent):.1f} min  " + ("unpriced" if None in prices else f"${sum(prices):.2f}") if spent else ""
@@ -1552,7 +1552,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
     lines += wrapped(f"PR: {run.pr}" if run.pr else "", width)
     lines += [Line([Span(f" {doing(run)} ", run_style(run)), Span(f"  at {step_id(run)}" if run.current else ""), Span(f"   {total}", "dim"), Span(f"   {budget}" if budget else "", "dim")])]
     if run.stands in ("stop", "wait"):
-        context = work_item_context(brief, width) if not run.sweeping else []
+        context = work_item_context(work_item, width) if not run.sweeping else []
         head, *rest = needs_you(run, stopped[1], width, suggest)
         lines += [plain(), head, *context, *rest]
     elif run.reason:

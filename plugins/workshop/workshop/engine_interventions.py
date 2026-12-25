@@ -1165,7 +1165,7 @@ class Interventions:
         steps = run.pipeline["steps"]
         at_gate = stopped and run.current and run.current["kind"] == "gate"
         return run_fields(run) | {
-            "files": {"folder": str(files), "brief": str(files / "work-item.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command", "proof") and (path := self._report(run, s)).exists()}},
+            "files": {"folder": str(files), "work_item": str(files / "work-item.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command", "proof") and (path := self._report(run, s)).exists()}},
             "why": run.reason if stopped else "",
             "next": self.next_action(run) if stopped else "",
             "report": str(self._report(run, steps[run.index_of(run.current["report"])])) if at_gate else "",

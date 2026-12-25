@@ -101,7 +101,7 @@ class Keeping:
             self._notify(run, "needs you", reason)
 
     def _new_start(self, run: Run) -> None:
-        """The brief said the branch starts from the one below, which has merged. Only where it starts changes, so it needs no apply."""
+        """The work item said the branch starts from the one below, which has merged. Only where it starts changes, so it needs no apply."""
         try:
             self._write_work_item(run)
         except STOPS as failed:  # the move stands

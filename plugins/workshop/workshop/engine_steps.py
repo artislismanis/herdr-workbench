@@ -311,13 +311,13 @@ class Steps:
         if verdicts(said)[-1:] == ["BLOCKED"]:
             return []
         files = self.store.files(run)
-        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "work-item.md"))
+        tasks, work_item = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "work-item.md"))
         from .features import hidden_check  # here, as `workshop update` loads no feature file
 
-        if (wrong := hidden.problems(files / hidden.FOLDER, tasks, said, brief)) or not hidden_check.pending(files / hidden.FOLDER):
+        if (wrong := hidden.problems(files / hidden.FOLDER, tasks, said, work_item)) or not hidden_check.pending(files / hidden.FOLDER):
             return wrong
         moved = hidden.moved(files / hidden.FOLDER, tasks, run.hidden_rewriting) if run.hidden_rewriting else []
-        return moved + hidden_check.repeated(files / hidden.FOLDER, said, hidden.public_text(tasks, brief))
+        return moved + hidden_check.repeated(files / hidden.FOLDER, said, hidden.public_text(tasks, work_item))
 
     def _criteria(self, run: Run) -> list[str]:
         tasks = self.store.files(run) / "tasks.md"
@@ -363,7 +363,7 @@ class Steps:
             if run.below
             else ""
         )
-        workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), work_item.body, decided)
+        workstream, decided = workstreams.for_work_item(self.store, run.repo, run.key.removeprefix("prep-"), work_item.body, decided)
         before = (
             "\n## What the work items before it agreed\n\nThis work item is blocked by the work items below. Work one of them hands to this work item is in scope here.\n"
             + "".join(f"\n### {key}\n\n{text.strip()}\n" for key, text in decided)
@@ -986,7 +986,7 @@ class Steps:
             notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
         if run.replan and step["id"] == "tasks":
             notes += REPLAN
-        if run.work_item_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
+        if run.work_item_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old work item is still to be told
             own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
             notes += workstreams.WORK_ITEM_CHANGED
             run.work_item_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
@@ -1759,8 +1759,8 @@ class Steps:
             diff = self.tools.patch(work, since, tree)
             if len(diff) > CHECK_ROOM:
                 diff = diff[:CHECK_ROOM] + "\n[The diff is cut off here. Read the files for the rest.]"
-            brief = self.store.files(run) / "work-item.md"
-            title = brief.read_text(encoding="utf-8").partition("\n")[0] if brief.exists() else ""
+            path = self.store.files(run) / "work-item.md"
+            title = path.read_text(encoding="utf-8").partition("\n")[0] if path.exists() else ""
             # Not prompt_text: a prompt folder in the repo under review mustn't decide how its findings are judged.
             prompt = contract_text("check-findings.md").format(work=work, title=title, files="\n".join(self.tools.touched(work, since, tree)), diff=diff, findings="\n\n".join(blocks_of[f["id"]] for f in new))
             reply = self.tools.claude(prompt, CHECK_MODEL, CHECK_TOOLS, add_dirs=[work], user_settings_only=True, timeout=CHECK_TIMEOUT, tags=_tags(run, step))

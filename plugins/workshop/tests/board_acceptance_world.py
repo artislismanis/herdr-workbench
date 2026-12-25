@@ -222,11 +222,11 @@ class World(unittest.TestCase):
         lines = self.listing(board, tab)
         if tab != BACKLOG or any(re.match(r"^[\W]*Needs you\b", line.text.strip()) for line in lines):
             return self.under(lines, "Needs you")
-        return list(dict.fromkeys(span.action for line in lines for span in line.spans if isinstance(span.action, tuple) and span.action[0] != "#ticket" and span.text.strip() in ASKS))
+        return list(dict.fromkeys(span.action for line in lines for span in line.spans if isinstance(span.action, tuple) and span.action[0] != "#work-item" and span.text.strip() in ASKS))
 
     def rows(self, lines):
         """What each line lets you select that stands for a run or a PR, cards on the Backlog included."""
-        return [ref for line in lines for _, ref in refs(line) if ref[0] not in ("#file", "#sweep", "#ticket")]
+        return [ref for line in lines for _, ref in refs(line) if ref[0] not in ("#file", "#sweep", "#work-item")]
 
     def done_lately(self, board, tab):
         """The rows behind Done lately, opened with s where the tab keeps them shut."""
