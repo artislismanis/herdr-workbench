@@ -655,7 +655,7 @@ class Interventions:
         if not gated:
             self._check(run, "retry")
             if run.current and to == run.current["id"]:
-                raise KeyError(f"{name} is stopped at {to}. `workshop retry {name}` runs it again")
+                raise KeyError(f"{name} is stopped at {to}. " + (f"`workshop retry {name}` runs it again" if stops.fits(run, "retry") else f"Use {stops.ways(run, but='send-to')}"))
         valid = list(dict.fromkeys(filter(None, [own, *back, *self.ahead(run)])))
         if to not in valid:
             raise KeyError(self._no_way(run, to, valid))
