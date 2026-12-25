@@ -81,10 +81,10 @@ class Item:
 SIZE_NAMES = {"S": "small", "M": "medium", "L": "large"}  # what [backlog] calls each size when you rename its label
 WORK_ITEM_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped", "done")
 CLOSING = ("merged", "done")  # moves that end the work item: a PR in prod, or an analysis run's report posted
-ORIGINAL = "Original ticket"
+ORIGINAL = "Original work item"
 MARKER = re.compile(r"\n\n<!-- workshop:(\w+) -->$")  # ends each comment, so a retry can tell it has landed
 HEADING = r"(?:## |h2\. )"  # Markdown, or Jira's wiki markup
-ORIGINAL_LINE = re.compile(rf"^{HEADING}{ORIGINAL}[ \t]*$", re.MULTILINE)
+ORIGINAL_LINE = re.compile(rf"^{HEADING}(?:{ORIGINAL}|Original ticket)[ \t]*$", re.MULTILINE)  # both headings: docs/reference/work-items.md, "Backlog"
 PREPARED = re.compile(rf"^({HEADING})({'|'.join(SECTIONS)})[ \t]*$", re.MULTILINE)
 JIRA_ROOM = 32000  # Jira refuses a description over 32,767 characters
 TABLE_RULE = re.compile(r"\s*\|?(\s*:?-{3,}:?\s*\|)+(\s*:?-{3,}:?\s*)?")
@@ -196,7 +196,7 @@ def prepared(body: str, section: str, text: str, heading: str = "## ", markup: C
     parts = ORIGINAL_LINE.split(body.replace("\r\n", "\n"), maxsplit=1)
     top, original = parts if len(parts) == 2 else ("", parts[0])
     parts = PREPARED.split(top)
-    sections = {name: (part if mark == heading else markup(part)).strip() for mark, name, part in zip(parts[1::3], parts[2::3], parts[3::3], strict=True)} | {section: markup(text).strip()}
+    sections = {name: (part if mark == heading else markup(part)).strip("\n").rstrip() for mark, name, part in zip(parts[1::3], parts[2::3], parts[3::3], strict=True)} | {section: markup(text).strip()}
     written = [f"{heading}{name}\n\n{sections[name]}" for name in SECTIONS if name in sections]
     return "\n\n".join([*written, f"{heading}{ORIGINAL}\n\n{original.strip()}"]).strip() + ("\n" if not original.strip() else "")
 

@@ -412,7 +412,7 @@ class Drill(unittest.TestCase):
         self.assertIn("round 2", next(line.text for line in lines if "verify-2.md" in line.text))
 
     def test_work_item_files_say_what_they_are(self):
-        self.assertIn("ticket", joined(self.stopped_view()))
+        self.assertIn("work item", joined(self.stopped_view()))
 
     def test_a_dropped_run_still_shows_why_it_stopped(self):
         lines = drill(run(stands="finished", landed="dropped", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", self.report))
@@ -427,7 +427,7 @@ class Drill(unittest.TestCase):
         where = texts(self.stopped_view_with_notes())
         work_item = next(i for i, t in enumerate(where) if "work-item.md" in t)
         note = next(i for i, t in enumerate(where) if "notes.json" in t)
-        self.assertTrue(where[work_item].lstrip("● ").startswith("ticket"))
+        self.assertTrue(where[work_item].lstrip("● ").startswith("work item"))
         self.assertLess(work_item, next(i for i, t in enumerate(where) if t.startswith("◐ verify")))
         self.assertGreater(note, next(i for i, t in enumerate(where) if t.startswith("◐ verify")))
         self.assertFalse(any("Work item and notes" in t for t in where))
@@ -754,18 +754,24 @@ class PRs(unittest.TestCase):
         self.assertEqual((row.title, row.tone), ("docs sweep", ""))
         self.assertNotIn("Left alone", joined(drill(found, [], "docs sweep", "", "", WIDE)))
 
-    def test_a_review_starts_from_its_pr_and_a_sweep_from_its_brief(self):
+    def test_a_review_starts_from_its_pr_and_a_sweep_from_the_backlog(self):
         steps = [{"id": "look", "kind": "agent"}]
-        for fields, word in (({"reviewing": True}, "PR"), ({"sweeping": "docs"}, "brief")):
+        for fields, word in (({"reviewing": True}, "PR"), ({"sweeping": "docs"}, "backlog"), ({}, "work item")):
             found = run("x", "finished", **fields)
             found.pipeline = {"name": "x", "steps": steps}
-            self.assertIn(word, joined(timeline(found, [], ("/x/work-item.md",), WIDE)))
+            [row] = [line.text for line in timeline(found, [], ("/x/work-item.md",), WIDE) if "work-item.md" in line.text]
+            self.assertTrue(row.lstrip("└├│● ─").startswith(word), row)
+
+    def test_a_staged_timeline_with_no_stage_of_its_own_heads_the_work_item(self):
+        found = run("x", "finished")
+        found.pipeline = {"name": "x", "steps": [{"id": "look", "kind": "agent", "stage": "Plan"}]}
+        self.assertTrue(any(line.text.startswith(" Work item   done") for line in timeline(found, [], ("/x/work-item.md",), WIDE)))
 
     def test_every_file_with_the_work_item_says_what_it_is(self):
         draft = run("7", "finished")
         draft.pipeline = {"name": "x", "steps": [{"id": "look", "kind": "agent"}]}
         rows = [line.text for line in timeline(draft, [], ("/x/work-item.md", "/x/answers.md"), WIDE) if ".md" in line.text]
-        self.assertIn("ticket", rows[0])
+        self.assertIn("work item", rows[0])
         self.assertIn("your answers", rows[1])
 
     def test_queued_work_items_show_first_to_go_at_the_top(self):

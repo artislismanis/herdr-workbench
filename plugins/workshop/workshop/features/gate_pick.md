@@ -32,7 +32,7 @@ Workshop saves each question and the words of your pick in `answers.md`. It does
 
 ## A work item that is being planned
 
-A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/tickets.md#backlog). There the pick settles the plan and never queues the work item. A yes to a design is no yes to a build.
+A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/work-items.md#backlog). There the pick settles the plan and never queues the work item. A yes to a design is no yes to a build.
 
 Where the gate has the label `designed`, workshop then asks whether to queue the work item. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. Both give the size and the risk. They also say what the work item waits on and which runs share its files.
 

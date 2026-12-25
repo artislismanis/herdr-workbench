@@ -242,6 +242,13 @@ class InTheEngine(unittest.TestCase):
         pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] == "build"]}
         return engine, engine.start("r", "7", self.root, "main", pipeline, source)
 
+    def test_a_body_with_either_heading_over_the_original_holds_the_same_agreed_text(self):
+        for design, agreed in ((report(), True), ("How", False)):
+            body = prepared("Body", "Design", design)
+            for text in (body, body.replace("## Original work item", "## Original ticket")):
+                with self.subTest(agreed=agreed, old="Original ticket" in text):
+                    self.assertEqual(adr.agreed_on(WorkItem("7", "Title", text)), agreed)
+
     def test_agreed_text_with_no_saved_copy_stops_once_and_a_retry_has_the_builder_write_it(self):
         jira = wiki(report()) + "\n"
         cut = prepared("Body", "Design", shortened("How", 500, "design.md"), "h2. ")
