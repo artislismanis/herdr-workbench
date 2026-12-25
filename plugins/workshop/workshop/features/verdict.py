@@ -120,13 +120,15 @@ def _gap(main: list[float], other: list[float]) -> dict[str, Any]:
 
 def _judged(one: Trial) -> dict[str, Any]:
     decides = one.line.get("decides", trial.DECIDES)
-    guards = list(one.line.get("guards", trial.GUARDS))
-    figures = {name: _gap(one.values["main"][name], one.values["trial"][name]) for name in dict.fromkeys([decides, *guards, *trial.GUARDS])}
+    named = list(one.line.get("guards", trial.GUARDS))
+    figures = {name: _gap(one.values["main"][name], one.values["trial"][name]) for name in dict.fromkeys([decides, *named, *trial.GUARDS])}
+    no_value = [name for name in named if any(one.runs.values()) and not any(one.values[arm][name] for arm in ARMS)]
+    guards = [name for name in named if name not in no_value]
     verdict, more = _verdict(one, figures, decides, guards)
     return {
         "step": one.step, "trial": one.id, "verdict": verdict, "decides": decides, **{key: figures[decides][key] for key in ("gap", "low", "high")},
         "main_runs": one.runs["main"], "trial_runs": one.runs["trial"], "runs_to_come": more,
-        "guards": guards, "arms": {arm: list(one.arms[arm]) for arm in ARMS}, "figures": figures,
+        "guards": guards, "no_value": no_value, "arms": {arm: list(one.arms[arm]) for arm in ARMS}, "figures": figures,
         "no_price": sum(one.runs[arm] - len(one.values[arm]["cost"]) for arm in ARMS), "moved": one.moved,
     }
 
@@ -190,6 +192,7 @@ def render(found: list[dict[str, Any]]) -> str:
             lines.append(f"  {one['no_price']} runs left out of the cost, as a round has no price")
         if one["moved"]:
             lines.append(f"  {one['moved']} runs left out, as each had rounds in both arms")
+        lines += [f"  No guard on {SAID[name]}, as no ended run has a value for it" for name in one["no_value"]]
         lines.append(f"  Verdict: {one['verdict']}" + (f", about {one['runs_to_come']} more runs to come" if one["runs_to_come"] else ""))
     return "\n".join(lines)
 

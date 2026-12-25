@@ -126,10 +126,14 @@ Below the rows, each trial has both arms side by side. The gap is the mean of th
 
 - `cost` and `minutes`: the whole run, as a weak build costs more in later steps.
 - `rounds` and `stops`: the step on trial.
-- `later_bugs`: bugs for each PR that the second check read.
+- `later_bugs`: bugs for each PR that the second check read. That check is the independent review, or [the one workshop starts](second_check.md). With neither, the figure has no value.
 - `ci_failures`: the times the `ci` step ended `FAILED`, for each run that opened a PR.
 
-`cost` decides unless `decides` names another figure. With no `guards` set, `later_bugs` and `ci_failures` guard it. The deciding figure never guards itself. The newest run of the trial says which figures to use. The first rule that fits gives the verdict:
+`cost` decides unless `decides` names another figure. With no `guards` set, `later_bugs` and `ci_failures` guard it. The deciding figure never guards itself. The newest run of the trial says which figures to use.
+
+A guard drops out if no ended run has a value for it. The print says which guards dropped out, and `--json` lists them in `no_value`. The deciding figure stays in. With `decides = "later_bugs"` and no second check, the verdict stays `too early`.
+
+The first rule that fits gives the verdict:
 
 1. `too early`: an arm has fewer than 10 values of one of those figures.
 2. `keep main`: the whole range of the gap is above 0, for the deciding figure or a guard.
