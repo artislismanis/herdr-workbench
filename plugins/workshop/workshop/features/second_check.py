@@ -127,7 +127,7 @@ def _unrecorded(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> str
     """Why a PR with no record waits for its first check, where only its branch or a label says so. A run found that way is marked as due one, so the tick starts it."""
     if pr_key(url) in second_verdicts(engine.store):
         return ""
-    runs = [run for run in engine.store.all() if _builds(run)]
+    runs = [run for run in engine.store.all() if _builds(run) or run.analysing]  # the same ticket can have built the PR before: second_check.md
     building = [run for run in runs if pr_key(run.pr) == pr_key(url)]
     if not building and (ours := [run for run in runs if run.repo == name and run.branch]):
         branch = engine.tools.head_branch(url)

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_second_check as checks  # noqa: E402  a module, so its tests don't run again here
 from workshop.features import second_check  # noqa: E402
+from workshop.launch import begin  # noqa: E402
 from workshop.merging import hold, merge  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
@@ -44,6 +45,17 @@ class LeadMerges(checks.Checks):
     def restart(self, cell="S-medium"):
         self.engine.start("repo", "DE-1", self.root, "main", checks.to_draft(), self.source, restart=True, cell=cell)
         self.assertEqual((self.run_().pr, self.run_().branch), ("", BRANCH))
+
+    def restart_as_analysis(self):
+        """The real start of a ticket that has the analysis label, which a restart reads again."""
+        ticket = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": True, "size.return_value": "S"})
+        with mock.patch("workshop.launch.prepare_source", return_value=ticket):
+            run = begin(self.engine, self.cfg, "repo", "DE-1", restart=True)
+        self.assertEqual((run.analysing, run.cell, run.pr, run.branch), (True, "analysis-S", "", BRANCH))
+
+    def saved(self):
+        root = self.engine.store.root
+        return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
     def lead(self, url=URL):
         self.github(draft=False)
@@ -75,8 +87,17 @@ class LeadMerges(checks.Checks):
         self.labelled()
         self.restart("S-low")
 
+    def analysed(self):
+        """Its old cell alone gave the listed risk, and its new one holds none."""
+        self.delivery(status="done")
+        self.restart_as_analysis()
+
+    def labelled_and_analysed(self):
+        self.labelled()
+        self.restart_as_analysis()
+
     def each(self):
-        for case in (self.restarted, self.labelled, self.both):
+        for case in (self.restarted, self.labelled, self.both, self.analysed, self.labelled_and_analysed):
             with self.subTest(case.__name__):
                 self.setUp()
                 case()
@@ -95,6 +116,31 @@ class Refused(LeadMerges):
 
     def test_a_restarted_run_whose_risk_only_a_label_gives(self):
         self.both()
+        self.refused()
+
+    def test_a_run_restarted_as_an_analysis(self):
+        self.analysed()
+        self.refused()
+
+    def test_a_run_restarted_as_an_analysis_twice(self):
+        self.analysed()
+        self.restart_as_analysis()
+        self.refused()
+
+    def test_a_run_of_the_repos_own_pipeline_restarted_as_an_analysis(self):
+        self.delivery(cell="", risk="medium", status="done")
+        self.restart_as_analysis()
+        self.refused()
+
+    def test_an_analysis_whose_risk_only_a_label_gives(self):
+        self.labelled_and_analysed()
+        self.refused()
+
+    def test_no_check_starts_on_an_analysis(self):
+        self.labelled_and_analysed()
+        self.refused()
+        self.tick()
+        self.assertEqual(self.checks(), [])
         self.refused()
 
     def test_a_pr_above_it_in_the_stack(self):
@@ -121,13 +167,9 @@ class Refused(LeadMerges):
         self.refused()
 
     def test_a_second_try_says_the_same_and_saves_nothing_more(self):
-        def saved():
-            root = self.engine.store.root
-            return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
-
         for _ in self.each():
-            first, before = self.refused(), saved()
-            self.assertEqual((self.refused(), saved(), self.checks()), (first, before, []))
+            first, before = self.refused(), self.saved()
+            self.assertEqual((self.refused(), self.saved(), self.checks()), (first, before, []))
 
     def test_no_answer_from_github_lands_nothing_and_a_later_try_works(self):
         gone = mock.Mock(side_effect=ToolError("no answer"))
@@ -166,12 +208,11 @@ class Refused(LeadMerges):
 
 class Merges(LeadMerges):
     def test_a_risk_the_list_leaves_out(self):
-        for restart in (False, True):
-            with self.subTest(restart=restart):
+        for name, restart in (("as it ran", lambda: None), ("restarted", lambda: self.restart("S-low")), ("restarted as an analysis", self.restart_as_analysis)):
+            with self.subTest(name):
                 self.setUp()
                 self.delivery(cell="S-low", status="done")
-                if restart:
-                    self.restart("S-low")
+                restart()
                 self.merges()
 
     def test_a_repo_with_no_second_check(self):
@@ -254,6 +295,18 @@ class AnyOrder(LeadMerges):
                 went.append(self.play(random.Random(seed)))
         self.assertEqual({True, False}, set(went))  # both answers came up, or this proves nothing
 
+    def twice(self):
+        """A try by the Lead, and a second one where the first is refused, which must change nothing."""
+        checks = self.checks()
+        try:
+            self.lead()
+        except ToolError as refused:
+            before = self.saved()
+            with self.assertRaises(ToolError) as again:
+                self.lead()
+            self.assertEqual(str(again.exception), str(refused))
+            self.assertEqual((self.saved(), self.checks()), (before, checks))
+
     def play(self, rng):
         """One mix of moves, with a try by the Lead after each. Says whether a merge went through."""
         self.setUp()
@@ -262,10 +315,12 @@ class AnyOrder(LeadMerges):
         self.delivery(cell=f"S-{cell}", status=rng.choice(["done", "parked"]))
         self.label(label)
         for _ in range(6):
-            move = rng.choice(["restart", "drop", "tick", "label", "nothing"])
+            move = rng.choice(["restart", "analysis", "drop", "tick", "label", "nothing"])
             if move == "restart":
                 cell = rng.choice(RISKS)
                 self.restart(f"S-{cell}")
+            elif move == "analysis":  # it keeps the risk of the run before it
+                self.restart_as_analysis()
             elif move == "drop" and not self.run_().landed:
                 run = self.run_()
                 run.status = "parked"
@@ -277,8 +332,7 @@ class AnyOrder(LeadMerges):
                 label = rng.choice(RISKS)
                 self.label(label)
             due = "low" != max(cell, label, key=RISKS.index)
-            with contextlib.suppress(ToolError):
-                self.lead()
+            self.twice()
             if self.landed:
                 self.assertFalse(due and not self.verdicts(), (move, cell, label))
                 return True

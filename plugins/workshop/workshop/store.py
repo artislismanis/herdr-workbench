@@ -175,7 +175,7 @@ class Run:
     review_head: str = ""  # the PR's head when that review started, so each head gets one
     of_reply: bool = False  # that review is for a head a reply run pushed, past the one the cell asks for
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
-    risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
+    risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`, or that of the delivery an analysis took over from
     check_of: str = ""  # a second check: the key of the run whose commit it reads
     judged_at: int = 0  # the change time, in ns, of an independent review's report as its verdict was taken
     folder_ino: int = 0  # the inode of the run folder, as an agent was last given a step

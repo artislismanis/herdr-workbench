@@ -125,6 +125,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
+            if run.analysing:  # its cell has no risk, and its PR can still be open: features/second_check.md
+                run.risk = old.risk if old.analysing else old.risk or old.cell.partition("-")[2]
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             if check_of:  # its checkout was for the commit before
