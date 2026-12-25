@@ -122,11 +122,11 @@ class Safety:
                 "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret.", "rule"
             )
 
-    def _check_rules(self, run: Run, step: dict[str, Any], passing: bool = False) -> bool:
-        """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step."""
+    def _check_rules(self, run: Run, step: dict[str, Any], passing: bool = False, quiet: bool = False) -> bool:
+        """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step. `quiet` logs no hit."""
         from .features import diff_rules  # here, as `workshop update` loads no feature file
 
-        if not (hits := diff_rules.find(self, run, step)):
+        if not (hits := diff_rules.find(self, run, step, quiet)):
             if not step.get("read_only") or run.rules_from[2:3] == [step["id"]]:
                 run.rules_from = []
             if not step.get("read_only") or run.unvetted == step["id"]:

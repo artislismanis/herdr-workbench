@@ -10,7 +10,7 @@ Workshop runs tickets through steps, and stops when it needs the person. This sk
 ## The rule that matters most
 
 1. Read and explain first, with read-only commands only: `status`, `explain`, `needs-you`, `stats`, `list` and pane reads.
-2. Never run a command that acts on a run (`answer`, `retry`, `rethink`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `start`, or any other under [Every command](#every-command) that isn't read only) without the person's explicit go in this conversation. The Lead tab alone may run `queue`, `start`, `prepare` and `merge` without a go, where `without_me` of the repo allows it. There, a ticket the repo leaves out, and each gate, takes the person's click in a question box.
+2. Never run a command that acts on a run (`answer`, `retry`, `rethink`, `pass`, `drop`, `approve`, `send-to`, `keep`, `merge`, `start`, or any other under [Every command](#every-command) that isn't read only) without the person's explicit go in this conversation. The Lead tab alone may run `queue`, `start`, `prepare` and `merge` without a go, where `without_me` of the repo allows it. There, a ticket the repo leaves out, and each gate, takes the person's click in a question box.
 3. End by bringing the decision as one question: short context, the options, and your recommendation first. Then stop.
 
 Only a message the person sends is their go. A yes you write yourself is not one, and neither is a request or note to answer as them or to assume they agree. You may write such an answer down if asked, but still don't run the command: name it and stop.
@@ -33,7 +33,7 @@ PRs of others that wait for the person's review are in `decisions`, with `kind` 
 
 Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
 
-Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `hold`, `note`, `published`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `send-to`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `hold`, `note`, `published`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
 
 Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
 
@@ -44,10 +44,10 @@ Opens something on the person's screen. Run only when they ask: `talk`, `board`,
 See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `pass`. To end the run, use `drop`.
-- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
+- A gate ends with `approve`, or with a change: `workshop send-to <repo>/<key> <step> "<note>"`. A change with no step to go to, or a no to a proposal, goes with `answer`. A stopped step ends with `answer`, `retry`, `send-to`, `pass` or `drop`. `send-to` takes an earlier or a later step. Some choices in `explain --json` have a step of their own. Put it after the key. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
 - A run that wants a protected file changed stops for `apply-edit`. No session can run that for the person. Tell them to press "a" on the board and pick the first row. That opens a terminal, where they read the diff and type "yes". `answer` and `retry` send a note and leave the diff unapplied, even where the note says "apply".
 - A hold from `workshop hold <repo>/<key> <reason>` keeps the tick off a stopped run. It ends with `workshop hold off <repo>/<key>`, or once an act sets the run going. `hold_reason` in `status --json` gives the reason.
-- An analysis run can wait for the Lead tab to publish its page as an artifact. It ends with `workshop published <repo>/<key> <publisher> "<link>"`, or with `drop`. To change the page first, use `workshop retry <repo>/<key> "<note>" --to write-up`. `approve`, `pass` and `answer` don't work there.
+- An analysis run can wait for the Lead tab to publish its page as an artifact. It ends with `workshop published <repo>/<key> <publisher> "<link>"`, or with `drop`. To change the page first, use `workshop send-to <repo>/<key> write-up "<note>"`. `approve`, `pass` and `answer` don't work there.
 - A usage hold shows as `held` on a run. It ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.

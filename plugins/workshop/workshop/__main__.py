@@ -1,9 +1,10 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh [--now]] | session-token | label-check | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | send-to <[repo/]key> <step> "<note>" | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh [--now]] | session-token | label-check | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import termios
@@ -26,6 +27,7 @@ from .engine_base import BASES, DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
+from .card import spell
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
 from .launch import (
     FOLLOW_UP_FIELDS,
@@ -113,7 +115,7 @@ JSON_COMMANDS = {"needs-you", "explain", "list", "follow-ups"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0,"reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "label-check": 0, "acting-guard": 0, "workstream": 2, "help": 0, "events": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "send-to": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0,"reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "label-check": 0, "acting-guard": 0, "workstream": 2, "help": 0, "events": 0}
 
 
 def forms(usage: str) -> list[str]:
@@ -301,7 +303,7 @@ def run_update(engine: Engine, root: Path) -> None:
 
 
 ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look included
-NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "reject", "cause", "answer", "keep", "retry", "rethink", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
+NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "send-to", "cause", "answer", "keep", "retry", "rethink", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
 
 
 def main(argv: list[str]) -> int:
@@ -336,10 +338,14 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         if own := [form for form in forms(full_usage(added)) if form.split()[0] == command]:
             print("Usage: workshop " + " | ".join(own))
             return 0
-    to = ""
-    if command in ("reject", "retry") and "--to" in argv[:-1]:
-        at = argv.index("--to")
-        to, argv = argv[at + 1], [*argv[:at], *argv[at + 2 :]]
+    if command == "reject" or command == "retry" and any(re.fullmatch(r"--to(=\S*)?", word) for word in argv):
+        key, *_ = [*(word for at, word in enumerate(argv[1:], 1) if not word.startswith("--to") and argv[at - 1] != "--to"), "<[repo/]key>"]
+        print(f"workshop: nothing was sent. Run `workshop send-to {key} <step> \"<note>\"` to move a run to a step, or `workshop answer {key} \"<note>\"` for a gate with no step to go to.", file=sys.stderr)
+        if command == "reject" and acting.in_lead_tab(state_root()):  # an old click: features/without_me.md
+            from .features.question_guard import to_the_box  # here, as `workshop update` loads no feature file
+
+            print(f"At a gate, a click for this command doesn't count. {to_the_box(key if '/' in key else f'<repo>/{key}')}", file=sys.stderr)
+        return 2
     if argv == ["acting-guard", "lead"]:
         try:
             refusal = label_guard(sys.stdin.read(), config())
@@ -383,7 +389,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         argv = [argv[0], *(word for word in argv[1:] if word != "--json")]
     needs = COMMANDS | {name: one.needs for name, one in added.items()}
     usage = full_usage(added)
-    if command not in needs or len(argv) <= needs[command] or command in ("reject", "retry") and "--to" in argv:
+    if command not in needs or len(argv) <= needs[command]:
         print(usage, file=sys.stderr)
         return 2
     if command == "help":
@@ -581,9 +587,9 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 if awaits_go(engine, run := engine.store.find(argv[1])):
                     return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
                 waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), "approve", " ".join(argv[2:]), lambda run: engine.approve(run, " ".join(argv[2:]))))))
-            case "reject":
-                note = " ".join(argv[2:]) if to else argv[2]
-                waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), f"reject --to {to}" if to else "reject", note, lambda run: engine.reject(run, note, to)))))
+            case "send-to":
+                to, note = argv[2], " ".join(argv[3:])
+                waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), f"send-to {to}", note, lambda run: engine.send_to(run, to, note, accept_hooks=engine.person)))))
             case "answer":
                 run = engine.store.find(argv[1])
                 if run.status == "waiting" and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
@@ -591,11 +597,12 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
                     # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
                     options, _, typed = engine.choices(run)
+                    act, words = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), (typed, argv[2]))
+                    if act == "answer":  # a gate with no step to go to takes the words themselves
+                        waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), act, words, lambda run: engine.reject(run, words)))))
+                        return 0
                     os.environ["WORKSHOP_VIA"] = via  # popped above, and the command below asks for it again
-                    chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
-                    if chosen is None:
-                        return dispatch([typed, argv[1], argv[2]], still=still)
-                    return dispatch([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])], still=still)
+                    return dispatch(spell(act, argv[1], words), still=still)
                 else:
                     waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":
@@ -624,7 +631,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 else:
                     waited(root, lambda: print(followups.decide(engine, cfg, argv[1], argv[2:])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry", to=to))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry"))))
             case "rethink":
                 waited(root, lambda: print(engine.explain(engine.rethink(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "pass":

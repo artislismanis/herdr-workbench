@@ -10,7 +10,7 @@ The note is `design-note.md` in the run folder. Its `KIND:` line says if the fau
 - An agent that leaves no note is asked for it once. The run then goes on.
 - After two failed fixes, workshop can ask first for [proof of what is wrong](../../../../docs/reference/workflow.md). The note follows that.
 
-Your own `reject`, `retry --to` and `rethink` don't count. Nor does work sent back to a step that writes no code.
+Your own `send-to` and `rethink` don't count. Nor does your no at a gate, or work sent back to a step that writes no code.
 
 Workshop keeps each earlier note as `design-note-<n>.md`. `workshop explain <key>` prints the last one written. Each round with a note logs one `design_note` event. `workshop stats` compares rounds with a note and without. A step can stop the run at its limit. Its round before then counts as sent back again.
 

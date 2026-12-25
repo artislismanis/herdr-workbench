@@ -33,11 +33,12 @@ Ask the Lead to queue any ticket. It opens a question box with the title, the si
 
 ### Settling a gate on your click
 
-In the Lead tab, `approve`, `reject`, `answer` and `decide` settle a gate only after your click. A CI or conflict fix that waits to push is a gate too. The command must send the option you picked, or the words you typed in the box. The box offers no merge. The board, your terminal and other sessions work without a click.
+In the Lead tab, `approve`, `send-to`, `answer` and `decide` settle a gate only after your click. A CI or conflict fix that waits to push is a gate too. The command must send the option you picked, or the words you typed in the box. The box offers no merge. The board, your terminal and other sessions work without a click.
 
 - A typed number or yes settles nothing. It doesn't say which option you mean, so pick one.
 - As for a ticket, the Lead can use a click once, within 24 hours.
 - The click ends early if the question, a reason or an option changes. Workshop checks those when you click, and again when the command runs. It checks the title and the risk when the command runs.
+- An update of workshop can drop a command. A click saved with that command settles nothing, so click again.
 
 ### What proves the click
 

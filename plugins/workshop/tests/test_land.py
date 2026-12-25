@@ -489,6 +489,16 @@ class Lands(Case):
         self.engine.store.event(self.run_, "passed", step="ai-review", note="")
         self.assertEqual(self.tick(), [])
 
+    def test_a_send_past_the_ai_review_leaves_the_merge_to_the_lead(self):
+        for to, merges in (("ai-review", [(URL, "a1")]), ("open-pr", [])):
+            with self.subTest(to=to):
+                self.setUp()
+                self.change(pr="", status="parked", step=self.run_.index_of("qa"), phase="")
+                with mock.patch.object(self.engine, "advance", lambda run: run):
+                    self.run_ = self.engine.send_to(self.run_, to, "Go on")
+                self.change(pr=URL, status="done", pushed="a1", opened=False, step=len(self.run_.pipeline["steps"]))
+                self.assertEqual(self.tick(), merges)
+
     def test_an_ai_review_in_a_reply_or_fix_run_is_no_review_of_the_pr(self):
         self.change(pushed="a0")
         for risk in ("low", "medium"):

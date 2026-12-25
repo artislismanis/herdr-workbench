@@ -26,6 +26,9 @@ class Logged(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        inline = mock.patch("workshop.board.threading.Thread", side_effect=lambda target, daemon: mock.Mock(start=target))  # a real one can log while the folder is deleted
+        inline.start()
+        self.addCleanup(inline.stop)
         self.store = Store(Path(tmp.name))
         self.now = stamp(STOP) + 100.0
         self.stopped_at = STOP
@@ -172,6 +175,7 @@ class Logged(unittest.TestCase):
         self.type_in(TYPED)
         with mock.patch("workshop.board.threading.Thread"):
             self.board.press(10)
+        self.assertEqual([e["what"] for e in self.logged("board_ask")].count("answered"), 2)
         text = (self.store.root / "events.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(SECRET, text)
         self.assertNotIn(TYPED, text)

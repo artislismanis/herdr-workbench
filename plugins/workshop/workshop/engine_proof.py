@@ -158,7 +158,7 @@ class Proof:
         same, differs = self.tools.committed(work, folder / hidden.TREE, paths)
         if differs:
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
-            raise Park(f"The hidden tests go where committed files differ from them: {', '.join(differs)}. Nothing was overwritten. Rename the file in {work} and commit it, then retry. Or send the tests back with `retry --to {hidden.STEP}`, or pass proof by hand, which runs no hidden test.", "changed")
+            raise Park(f"The hidden tests go where committed files differ from them: {', '.join(differs)}. Nothing was overwritten. Rename the file in {work} and commit it, then retry. Or send the tests back with `workshop send-to {run.repo}/{run.key} {hidden.STEP}`, or pass proof by hand, which runs no hidden test.", "changed")
         if kept := hidden.in_the_way(work, paths, [*run.hidden_laid, *same]):
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
             raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.", "changed")

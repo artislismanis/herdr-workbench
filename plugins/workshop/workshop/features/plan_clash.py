@@ -27,7 +27,7 @@ LINE = re.compile(r"[-*]\s+\**(?:Rule of #?(?P<rule>\S+?)|(?P<name>Risk|Recommen
 SETTLE_NOTHING = frozenset(
     "board_ask budget check_failed checked claimed committed decided denied design_note discarded downgraded files_held files_outside_plan finding held hidden_touched later lead_left lead_retried move_failed "
     "new_model odd_cases offline panel parked plan_checked plan_clash_found premise_checked premise_compared profiled proof rated refused report_failed resumed retried review_skipped rule_retried "
-    "send_back_cause sent_back shadow size_flagged sized soft_limit spent stalled step stepped_up tested unanswered unparked waiting worktree write_retried"
+    "send_back_cause sent_back sent_to shadow size_flagged sized soft_limit spent stalled step stepped_up tested unanswered unparked waiting worktree write_retried"
     .split()
 )
 WORDLESS = ("override", "pass", "restart", "resume", "retry")  # acts that settle nothing alone, as any words are in the log of answers

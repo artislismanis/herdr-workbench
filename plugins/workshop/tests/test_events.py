@@ -83,6 +83,7 @@ class Events(unittest.TestCase):
         logged["step"] |= {"arm", "model", "share"}  # the store adds these, and `step` below, for a step on trial
         logged["parked"].add("step")
         logged["waiting"].add("step")
+        logged["sent_back"] = {"step", "by", "verdict"}  # on older lines only, before `sent_to`
         self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())
         for line in (self.store.history()[-1], self.spent_by_one_call()):
             logged["spent"] |= line.keys() - events.COMMON.keys()

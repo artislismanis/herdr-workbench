@@ -148,7 +148,7 @@ def _reports(engine: Engine, run: Run, target: str, delivery: Delivery) -> str:
         if target not in ("run", step["id"]):
             continue
         report = engine.store.files(run) / step.get("output", f"{step['id']}.md")
-        aside = [p for p in report.parent.glob("stale-*") if re.fullmatch(rf"stale-\d+\.{re.escape(report.stem)}(-\d+)?{re.escape(report.suffix)}", p.name)]  # a later `reject --to` renamed them
+        aside = [p for p in report.parent.glob("stale-*") if re.fullmatch(rf"stale-\d+\.{re.escape(report.stem)}(-\d+)?{re.escape(report.suffix)}", p.name)]  # a later `send-to` renamed them
         rounds = [p for p in (report, *engine._numbered(report).values(), *aside) if p.exists() and claimed - 1 <= p.stat().st_mtime <= handed + 1]
         if rounds:
             found[report.name] = max(rounds, key=lambda p: p.stat().st_mtime).read_text(encoding="utf-8", errors="replace")

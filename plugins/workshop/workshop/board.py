@@ -23,7 +23,8 @@ from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, CANCELLED, DROPPED, LANDED, LANDING, MERGING, PR_BODY, VERDICTS, no_rule
+from .card import spell
+from .engine_base import BASES, CANCELLED, DROPPED, LANDED, LANDING, MERGING, PR_BODY, VERDICTS, usual
 from .merging import saved_landing
 from .pipeline import RISKS
 from .where import WHERE
@@ -86,7 +87,7 @@ CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
 SNOOZE_NOW = "snooze"  # kept on the board: it only writes a file
 CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
 DECIDE = "decide"  # answers a question from the Lead, by its number
-CHOOSE_BACK = "choose-back"  # which step the card of steps picked, sent as `retry --to`
+CHOOSE_BACK = "choose-back"  # which step the card of steps picked, sent as `send-to`
 RENEWED = ("re-review", "new commits")
 LINK_KEYS = {"report": (18, "^R"), "diff": (4, "^D"), "run": (7, "^G")}  # control codes, as a letter or digit would type into your answer
 ENTERS = (10, 13, curses.KEY_ENTER)
@@ -996,14 +997,11 @@ class Board:
 
     def step_ask(self, run: Run, note: str) -> Ask | None:
         """Which step a change typed at a gate goes back to, asked where the gate sends it somewhere and there's another step to choose."""
-        step = run.current or {}
-        if run.status != "waiting" or step.get("kind") not in ("gate", "ci") or step.get("proposals"):
-            return None
-        usual = no_rule(run, step).get("goto", "")
-        others = [target for target in self.engine.targets(run) if target != usual] if usual else []
+        own = usual(run)
+        others = [target for target in self.engine.targets(run) if target != own] if own and not run.current.get("rules") else []
         if not others:
             return None
-        options = ((f"{usual}, as usual", CHOOSE_STEP, ""), *((target, CHOOSE_STEP, target) for target in others))
+        options = ((f"{own}, as usual", CHOOSE_STEP, own), *((target, CHOOSE_STEP, target) for target in others))
         return Ask(named(run), "Send it back to which step?", (), options, "", CHOOSE_STEP, flags=(note,))
 
     def ask_size(self, asked: str) -> None:
@@ -1112,7 +1110,7 @@ class Board:
                 self.drafts.pop((asking.key, asking.command, asking.stop), None)
                 run = next((r for r in self.runs if named(r) == asking.key), None)
                 wrote = (*asking.wrote, words) if typing else asking.wrote
-                if command == "reject" and typing and not self.series and run and (card := self.step_ask(run, words)):
+                if command.startswith("send-to ") and typing and not self.series and run and (card := self.step_ask(run, words)):
                     self.open_from(asking, card._replace(wrote=wrote), typing, command)  # logged once a step is picked, and so sent
                     return
                 log = self.log_answer(asking, typing, command)
@@ -1122,6 +1120,8 @@ class Board:
                     return
                 notes: list[tuple[str, str]] = []
                 if self.series:
+                    if command.startswith("send-to "):  # one fix takes every answer to the build
+                        asking, self.queue = asking._replace(command=command), [one._replace(command=command) for one in self.queue]
                     self.given.append((asking.asked, words))
                     if self.queue:
                         log()
@@ -1131,10 +1131,10 @@ class Board:
                     command, words = (asking.command, "\n".join(f"{asked} {note}" for asked, note in notes)) if notes else (command, "")
                 flags = asking.flags
                 if command == CHOOSE_BACK:
-                    command, flags, words = "retry", ("--to", words), ""
-                elif command == CHOOSE_STEP:  # the options' words are the step, empty for the gate's own
-                    command, words, flags = "reject", asking.flags[0], ("--to", words) if words else ()
-                elif command == "reject" and self.series and run and (card := self.step_ask(run, words)):
+                    command, words = f"send-to {words}", ""
+                elif command == CHOOSE_STEP:  # the options' words are the step
+                    command, words, flags = f"send-to {words}", asking.flags[0], ()
+                elif command.startswith("send-to ") and self.series and run and (card := self.step_ask(run, words)):
                     log()
                     self.series = False
                     self.begin_note(card._replace(stop=asking.stop, wrote=wrote))
@@ -1151,7 +1151,7 @@ class Board:
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
                     self.sizing.append(words)
-                self.send(*filter(None, (command, asking.key, *flags, words)), stop=asking.stop, log=log, wrote=wrote, then=(asking.key, offer))
+                self.send(*spell(command, asking.key, *flags, words), stop=asking.stop, log=log, wrote=wrote, then=(asking.key, offer))
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             self.choice = max(0, min(self.choice + (1 if key == curses.KEY_DOWN else -1), len(asking.options) - (not asking.typed)))
         elif key in BACKSPACES:
@@ -1186,7 +1186,7 @@ class Board:
         if run:
             self.record.peeked(run)
         if asking.command == CHOOSE_STEP:  # your words go back into the card they were typed in
-            self.drafts[asking.key, "reject", asking.stop] = asking.flags[0]
+            self.drafts[asking.key, f"send-to {asking.options[0][2]}", asking.stop] = asking.flags[0]
         else:
             self.drafts[asking.key, asking.command, asking.stop] = self.typed
         if self.series and run:

@@ -11,7 +11,7 @@ from . import features
 from .boardview import WORK, Work, working
 from .engine_base import OUTLINE
 from .engine_planning import DEPTHS, TOPIC_STEP
-from .events import ended_as
+from .events import came_back, ended_as
 from .findings import OUTCOMES
 from .learn import ledger
 from .outcomes import Merged, merged_prs
@@ -511,8 +511,8 @@ def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict
 
 
 def _machine_send_backs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The send-backs a step made. A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names."""
-    return [e for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"]
+    """The send-backs a step made. A rejected gate logs one too, so the verdict says whether it was you, whichever step it names."""
+    return [e for e in filter(None, map(came_back, events)) if e.get("verdict") != "REJECTED"]
 
 
 def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:

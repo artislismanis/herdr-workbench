@@ -11,7 +11,7 @@ effort = "high"
 verdict = ["READY", "BLOCKED"]
 then.BLOCKED = { park = "The ticket needs clarifying before it can be built." }
 
-# A person approves the tasks before anything is built: workshop approve <key>, or workshop reject <key> "what to change".
+# A person approves the tasks before anything is built: workshop approve <key>, or workshop send-to <key> tasks "what to change".
 [step.approve]
 stage = "Build"
 kind = "gate"

@@ -117,7 +117,7 @@ class OneRound(Case):
         for name in ("ai-review.md", "security.md", "F1 from security"):
             self.assertIn(name, self.sent("implement"))
         self.assertIn("Sent back by ai-review and security", (self.files / "where.md").read_text())
-        self.assertEqual([e["by"] for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], ["ai-review"])
+        self.assertEqual([e["sender"] for e in self.engine.store.events(self.run) if e["type"] == "sent_to"], ["ai-review"])
 
     def test_a_reviewer_left_out_catches_up_once_the_other_passes(self):
         self.through("Done\n", BLOCKS, PASS)
@@ -585,6 +585,55 @@ class ClashFix(Case):
         self.finish()
         self.assertEqual(self.at(), "qa")
         self.assertNotIn("mechanical", self.sent("qa"))
+
+
+class SentOn(Case):
+    """A send past a review does all that a pass by hand does for it."""
+
+    def stop(self):
+        for _ in range(2):
+            self.tools.statuses[self.run.step_agent or self.run.agent] = "gone"
+            self.run = self.engine.advance(self.run)
+        self.assertEqual(self.run.status, "parked")
+
+    def passed(self):
+        return [e["step"] for e in self.engine.store.events(self.run) if e["type"] == "passed"]
+
+    def test_a_review_it_goes_past_never_reads_again(self):
+        self.stop()
+        self.run = self.engine.send_to(self.run, "security", "Go on")
+        self.assertEqual((self.at(), self.passed()), ("security", ["implement", "ai-review"]))
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("ai-review")), ("qa", 0))
+
+    def test_findings_held_from_before_the_stop_are_passed_too(self):
+        self.through("Done\n", BLOCKS)
+        self.stop()
+        self.run = self.engine.send_to(self.run, "qa", "Go on")
+        self.assertEqual((self.at(), self.passed()), ("qa", ["security", "ai-review"]))
+        [said] = [text for text in self.source.reports if "Sent on to qa" in text]
+        self.assertIn("leaving out no step. Still open: F1 from ai-review.", said)
+
+    def test_a_verdict_on_older_files_holds_nothing(self):
+        self.through("Done\n", PASS)
+        self.stop()
+        self.tools.build, self.tools.fixed = self.tools.build + 1, ["a.py"]  # a person changed what it read
+        self.run = self.engine.send_to(self.run, "qa", "Go on")
+        self.assertEqual((self.at(), self.passed()), ("qa", ["security", "ai-review"]))
+
+    def test_a_review_that_still_stands_is_not_passed_by_hand(self):
+        self.through("Done\n", PASS)
+        self.stop()
+        self.run = self.engine.send_to(self.run, "qa", "Go on")
+        self.assertEqual((self.at(), self.passed()), ("qa", ["security"]))
+
+    def test_a_send_within_a_conflict_fix_leaves_the_reviews_to_read_the_merge(self):
+        self.through("Done\n", PASS, PASS)
+        self.run.pipeline["steps"][self.run.step : self.run.step] = [{"id": name, "kind": "agent", "prompt": "implement.md", "clash": True} for name in ("fix-conflict", "fix-check")]
+        self.run.base_tip, self.run.status, self.run.phase = "tip", "parked", ""
+        self.tools.build, self.tools.fixed = self.tools.build + 1, ["a.py", "b.py"]  # the merge changed what both read
+        self.run = self.engine.send_to(self.run, "fix-check", "Go on")
+        self.assertEqual((self.at(), self.passed()), ("fix-check", ["fix-conflict"]))
 
 
 class Backstop(Case):

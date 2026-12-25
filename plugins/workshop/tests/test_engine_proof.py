@@ -92,7 +92,7 @@ class Table(Case):
                 self.assertEqual(run.current["id"], "ai-review")
                 self.assertEqual(len(self.tools.started), started + 1)  # the reviewer
                 self.assertNotIn("proof", run.loops)
-                self.assertFalse([e for e in self.engine.store.events(run) if e["type"] == "sent_back" or e.get("verdict") == "FAILED"])
+                self.assertFalse([e for e in self.engine.store.events(run) if e["type"] == "sent_to" or e.get("verdict") == "FAILED"])
 
     def test_a_fail_row_gets_no_short_turn_even_beside_a_fault_of_form(self):
         said = self.sent_back("| Keeps the lines | fail | `test_keeps` |\n| Says so | pass | |", form=False)

@@ -1394,8 +1394,8 @@ class TicketCi(Case):
         (self.kept() / "qa.exit").write_text("1\n", encoding="utf-8")
         run = self.engine.advance(run)
         self.assertEqual((run.current["id"], run.rounds), ("fix-conflict", 1))
-        sent = [e for e in self.engine.store.events(run) if e["type"] == "sent_back"]
-        self.assertEqual((sent[-1]["step"], sent[-1]["by"]), ("fix-conflict", "qa"))
+        sent = [e for e in self.engine.store.events(run) if e["type"] == "sent_to"]
+        self.assertEqual((sent[-1]["step"], sent[-1]["sender"]), ("fix-conflict", "qa"))
 
     def test_work_sent_to_the_builder_drops_the_clash_fix_once_it_is_pushed(self):
         run = self.resolved(self.later(self.clashing()), "NEEDS_YOU")

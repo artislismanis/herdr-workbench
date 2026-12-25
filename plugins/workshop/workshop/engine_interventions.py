@@ -1,21 +1,25 @@
-"""What a person does to a stopped run: answer, retry, pass, drop, approve, reject or talk, and what each stop offers them."""
+"""What a person does to a stopped run: answer, retry, pass, drop, approve, send to a step or talk, and what each stop offers them."""
 
+import copy
 import re
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from . import answers, features, hidden, ticket_copy
+from .card import parse
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, gate_code, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
-from .reason_codes import code_of, moved, stopped_as
+from .reason_codes import code_of, leaked, moved, stopped_as
 from .review import proposed_places, verdicts
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
+
+PASSABLE = ("agent", "command", "proof")  # the kinds of step a pass by hand can take
 
 
 def _on_files(run: Run) -> bool:
@@ -63,7 +67,15 @@ class Interventions:
             if not guidance:
                 return run
             if parsed := self._ticket_action(guidance[-1]):
-                return self._act(run, *parsed)
+                try:
+                    return self._act(run, *parsed)
+                except KeyError as refused:
+                    if parsed[0] not in ("send-to", "refused"):
+                        raise
+                    self._post(run, str(refused.args[0]))
+                    run.blocked_at = max(c.at for c in comments)  # or each tick answers it again
+                    self.save(run)
+                    return run
             self._intervened(run, "answer", said="\n\n".join(guidance), act="comment")
             if context := [f"{c.who}: {c.text}" for c in comments if not c.mine]:
                 # Other people's words inform the agent. They never steer it.
@@ -81,22 +93,30 @@ class Interventions:
 
     def _ticket_action(self, text: str) -> tuple[str, str] | None:
         parts = text.split(None, 2)
-        if len(parts) < 2 or parts[0] != self.command or parts[1] not in ("retry", "pass", "drop"):
+        if len(parts) < 2 or parts[0] != self.command or parts[1] not in ("retry", "pass", "drop", "send-to", "reject"):
             return None
-        return parts[1], parts[2].strip() if len(parts) > 2 else ""
+        said = parts[2].strip() if len(parts) > 2 else ""
+        old = parts[1] == "reject" or parts[1] == "retry" and re.search(r"(?<!\S)--to(=|\s|$)", re.sub(r'"[^"]*"|`[^`]*`', "", said))
+        return "refused" if old else parts[1], said
 
     def _act(self, run: Run, word: str, note: str) -> Run:
         if word == "retry":
             return self.retry(run, note, replied=True)  # the comment is the reply
+        step, words = [*note.split(None, 1), "", ""][:2]
+        if word == "refused" or word == "send-to" and not step:
+            raise KeyError(f"Nothing was done. Write `{self.command} send-to <step> <note>` to move the run to a step.")
         self.comment = True
         try:
+            if word == "send-to":
+                self._check(run, "retry")  # refuses a gate, which takes no comment
+                return self.send_to(run, step, words)
             return {"pass": self.accept, "drop": self.drop}[word](run, note)
         finally:
             self.comment = False
 
-    def _log_answer(self, run: Run, what: str) -> None:
+    def _log_answer(self, run: Run, what: str, step: str = "") -> None:
         """Puts the answer in the decision log before anything acts on it. Raises where the log can't be written, so the run stays where it is."""
-        self.store.decided(run.worktree, run.repo, run.key, what, step=run.current["id"] if run.current else "", by=self.answered_by())
+        self.store.decided(run.worktree, run.repo, run.key, what, step=step or (run.current["id"] if run.current else ""), by=self.answered_by())
 
     def log_go(self, url: str) -> None:
         """Puts your go on a merge by its link in the decision log, before it merges."""
@@ -116,8 +136,8 @@ class Interventions:
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
-            raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):
+            raise KeyError(f"{run.key} is at a gate: use workshop approve or send-to")
+        if word == "pass" and kind not in PASSABLE and not (timed and _on_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _lose_go(self, run: Run, why: str) -> None:
@@ -255,40 +275,15 @@ class Interventions:
         run.status, run.phase = "parked", ""
         return self.resume(run)
 
-    def accept(self, run: Run, note: str = "") -> Run:
-        """A person takes the stopped step as good enough, even failing tests. Gates have their own approve."""
-        self._check(run, "pass")
-        if run.check_of:
-            return self._check_again(run, "pass")
-        step = run.current
-        assert step is not None  # _check made sure of it
-        self._log_answer(run, "passed")
-        self._intervened(run, "pass", said=note or "pass")
-        if _on_files(run):  # the pass ends the wait on shared files, not the step after it
-            others = holding(self.store, run.repo, self.overlap_waits_for(run), self.tools)
-            ours, skip = counted(self.store, self.tools, run)[0], {run.key, *run.waived}
-            now, never = self.clock(), self.never_holds_for(run)
-            urgent = list(dict.fromkeys(hit.run.key for hit in sharing(self.store, self.tools, others, ours, skip, now, never) if not hit.left_out and self._priority(hit.run)))
-            earlier = sharing(self.store, self.tools, others, ours, skip | set(urgent), now, never, run.files_at) if awaits_files(run) else []
-            run.files_passed += urgent + list(dict.fromkeys(hit.run.key for hit in earlier if not hit.left_out))
-            run.waived += urgent
-            run.files_due, run.reason, run.wake_at = False, "", 0.0
-            run.end_hold()
-            return self.advance(run)
-        if run.over_budget:
-            return self._carry_on(run, step, note)
-        self._note_plan(run, step)  # a tasks step passed by hand says it too
-        if run.diagnosis.get(step["id"]) == "asked":
-            run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
+    def _may_pass(self, run: Run, step: dict[str, Any], quiet: bool = False) -> None:
+        """Raises where a pass by hand can't take what the step left."""
         if step["kind"] == "agent":
-            try:
-                run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
-                self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
-                self._check_rules(run, step, passing=True)
-            except (Park, *STOPS) as stop:
-                self._park(run, str(stop), code_of(stop))
-                self.save(run)
-                return run
+            run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
+            self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
+            self._check_rules(run, step, passing=True, quiet=quiet)
+
+    def _pass_step(self, run: Run, step: dict[str, Any], note: str) -> None:
+        """All that a pass by hand records for one step, whether the run stopped there or was sent on past it."""
         if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         if step["id"] == hidden.STEP:
@@ -303,7 +298,6 @@ class Interventions:
                 self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
         for name, module in features.having("step_passed").items():
             self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
-        self._post(run, f"Passed {step['id']} by hand. {spoken(note)}".strip())
         self.store.event(run, "passed", step=step["id"], note=spoken(note))
         run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
@@ -314,29 +308,82 @@ class Interventions:
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         if not moves_branch(step):
-            run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
+            run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again in `accept`
+
+    def accept(self, run: Run, note: str = "", to: int = 0, past: list[dict[str, Any]] | None = None) -> Run:
+        """A person takes the stopped step as good enough, even failing tests. Gates have their own approve. With `to`, the place of a later step, the run goes on from there, and each step in `past` is passed as well."""
+        self._check(run, "pass")
+        if run.check_of:
+            return self._check_again(run, "pass")
+        step = run.current
+        assert step is not None  # _check made sure of it
+        taken = [step, *(past or [])]
+        self._log_answer(run, "passed")
+        self._intervened(run, "pass", said=note or "pass")
+        if _on_files(run):  # the pass ends the wait on shared files, not the step after it
+            others = holding(self.store, run.repo, self.overlap_waits_for(run), self.tools)
+            ours, skip = counted(self.store, self.tools, run)[0], {run.key, *run.waived}
+            now, never = self.clock(), self.never_holds_for(run)
+            urgent = list(dict.fromkeys(hit.run.key for hit in sharing(self.store, self.tools, others, ours, skip, now, never) if not hit.left_out and self._priority(hit.run)))
+            earlier = sharing(self.store, self.tools, others, ours, skip | set(urgent), now, never, run.files_at) if awaits_files(run) else []
+            run.files_passed += urgent + list(dict.fromkeys(hit.run.key for hit in earlier if not hit.left_out))
+            run.waived += urgent
+            run.files_due, run.reason, run.wake_at = False, "", 0.0
+            run.end_hold()
+            return self.advance(run)
+        if run.over_budget and not to:
+            return self._carry_on(run, step, note)
+        self._rearm(run)
+        for one in taken:
+            self._note_plan(run, one)  # a tasks step passed by hand says it too
+            if run.diagnosis.get(one["id"]) == "asked":
+                run.diagnosis.pop(one["id"])  # the round it was asked in is passed, so nothing waits on it
+        try:
+            for one in taken:
+                self._may_pass(run, one)
+        except (Park, *STOPS) as stop:
+            self._park(run, str(stop), code_of(stop))
+            self.save(run)
+            return run
+        for one in taken[1:]:  # only now, as a stop above passes none of them
+            self._log_answer(run, "passed", one["id"])
+        left = ""
+        if to:
+            open_ = [one["id"] for one in self._held_blocking(run, step["id"])]
+            left = f"Sent on to {run.pipeline['steps'][to]['id']}, leaving out {', '.join(one['id'] for one in run.pipeline['steps'][run.step + 1 : to]) or 'no step'}. " + (f"Still open: {', '.join(open_)}. " if open_ else "")
+        self._post(run, f"Passed {step['id']} by hand. {left}{spoken(note)}".strip())
+        for one in taken:
+            self._pass_step(run, one, note)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "running", "", 0.0, "", 0.0, False
         if step["id"] != "restack":  # its saved prompt is for the step after it
             run.next_prompt = ""
-        if agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
+        if paired := [one["id"] for one in taken if run.paired(one)]:
+            try:
+                tree = self.tools.snapshot(Path(run.worktree))
+                for name in paired:
+                    run.reads[name] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
+                    self._check_passed(run, name)  # or its failed fixes hold back the next one
+                if not to:
+                    self._route_reviews(run)  # the other's findings still go back, so the next step isn't always next
+            except (Park, *STOPS) as stop:
+                self._park(run, str(stop), code_of(stop))
+                self.save(run)
+                return run
+        if to:
+            if run.paired(run.pipeline["steps"][to]):
+                run.reads.pop(run.pipeline["steps"][to]["id"], None)  # it reads afresh, so an older verdict holds nothing
+            run.sent_to(to)
+            run.step, run.phase = to, ""
+            self.store.event(run, "sent_to", step=run.current["id"], by=self.answered_by(), sender=step["id"], verdict="PASSED")
+        elif agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
             report, verdict = agreed
             run.phase = "finished"
             self._sign_off(run, step)
             run.phase = ""
             self._step_done(run, step, report, verdict)
-        elif run.paired(step):  # the other's findings still go back, so the next step isn't always next
-            try:
-                tree = self.tools.snapshot(Path(run.worktree))
-                run.reads[step["id"]] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
-                self._check_passed(run, step["id"])  # or its failed fixes hold back the next one
-                self._route_reviews(run)
-            except (Park, *STOPS) as stop:
-                self._park(run, str(stop), code_of(stop))
-                self.save(run)
-                return run
-        else:
+        elif not paired:
             if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
                 try:
                     self._add_topics(run)
@@ -534,11 +581,85 @@ class Interventions:
         return self.advance(run)
 
     def targets(self, run: Run) -> list[str]:
-        """The steps `reject --to` can send this run back to: the ones before its gate, or any of them once delivered. None once the PR has merged."""
+        """The steps `send-to` can send this run back to: the ones before its gate, or any of them once delivered. None once the PR has merged."""
         if run.merged_by or run.deployed:
             return []
         end = len(run.pipeline["steps"]) if self.delivered(run) else run.step
         return list(dict.fromkeys(s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"))
+
+    def ahead(self, run: Run) -> list[str]:
+        """The later steps `send-to` can move this stopped run to: up to its next gate, or the first step that a pass by hand can't take."""
+        found: list[str] = []
+        if at_gate(run) or run.status not in ("parked", "waiting") or _on_files(run) or (run.current or {}).get("kind", "gate") == "gate" or run.merged_by or run.deployed:
+            return found
+        for step in run.pipeline["steps"][run.step + 1 : run.until or None]:
+            if step["kind"] == "gate" or step["kind"] in ("ci", "copilot") and not run.pr:
+                break
+            found += [step["id"]] * (step["id"] != "restack")
+            if step["kind"] not in PASSABLE:
+                break
+        return found
+
+    def _past(self, run: Run, to: int) -> list[dict[str, Any]]:
+        """The steps a send on to this place passes, besides the one it leaves: each review before that one which would read again, then the steps between. Raises where one can't be passed, and changes nothing."""
+        name, steps, work, step = f"{run.repo}/{run.key}", run.pipeline["steps"], Path(run.worktree), run.current
+        before = [] if moves_branch(steps[to]) else [one for one in steps[: run.step] if one["id"] in run.reads and not moves_branch(one)]
+        if before:
+            now, fork = self.tools.snapshot(work), self.tools.fork_point(work, run.base)
+            before = [one for one in before if self._read_state(run, one, now, fork) != "current"]
+        past, look = [*before, *steps[run.step + 1 : to]], copy.deepcopy(run)
+        for one in [step, *past]:
+            if self._talk_agreed(run, one) or one["id"] == OUTLINE and self._agreed(run, one):
+                raise KeyError(f"{name} can't skip ahead from {one['id']}, as what was agreed there says what comes next. `workshop pass {name}` takes it, once the run is there")
+            try:
+                self._may_pass(look, one, quiet=True)
+            except (Park, *STOPS) as stop:
+                if one is step:  # `accept` stops the run again, as a pass does
+                    break
+                raise KeyError(f"{name} can't go past {one['id']}, so nothing was done. {stop}") from stop
+        return past
+
+    def _no_way(self, run: Run, to: str, valid: list[str]) -> str:
+        """Why `send-to` can't move the run to this step."""
+        name, steps = f"{run.repo}/{run.key}", run.pipeline["steps"][run.step :]
+        ids = [step["id"] for step in steps]
+        if to in ids and steps[ids.index(to)]["kind"] != "gate" and not (run.merged_by or run.deployed):
+            if gate := next((step["id"] for step in steps[: ids.index(to)] if step["kind"] == "gate" or step is run.current and at_gate(run)), ""):
+                return f"{name} can't go past {gate}, which nobody has answered. `workshop approve {name}` answers it, once the run is there."
+            before = steps[: ids.index(to)]
+            if not run.pr and (steps[ids.index(to)]["kind"] in ("ci", "copilot") or any(step["kind"] == "draft_pr" for step in before)):
+                return f"{name} has no PR, which {to} needs."
+            if stuck := next((step["id"] for step in before if step["kind"] not in PASSABLE and step is not run.current), ""):
+                return f"{name} can't go past {stuck}, which no pass by hand can take."
+        return f"{name} can't be sent to {to}. Choose from: {', '.join(valid) or 'none'}. The step comes first, then the note."
+
+    def send_to(self, run: Run, to: str, note: str = "", accept_hooks: bool = False) -> Run:
+        """Moves a run to a step you name, back or forward. All it can refuse, it refuses before anything changes."""
+        name, back, own = f"{run.repo}/{run.key}", self.targets(run), usual(run)
+        gated = at_gate(run) or self.delivered(run)
+        if run.check_of:
+            raise KeyError(f"{name} checks another run, so it takes no step. `workshop retry {name}` checks again")
+        if not gated:
+            self._check(run, "retry")
+            if run.current and to == run.current["id"]:
+                raise KeyError(f"{name} is stopped at {to}. `workshop retry {name}` runs it again")
+        valid = list(dict.fromkeys(filter(None, [own, *back, *self.ahead(run)])))
+        if to not in valid:
+            raise KeyError(self._no_way(run, to, valid))
+        if gated:
+            if not note.strip():
+                raise KeyError(f"Say what to change: `workshop send-to {name} {to} \"<note>\"`")
+            return self.reject(run, note, "" if to == own else to)
+        if to in back:
+            return self.retry(run, note, accept_hooks=accept_hooks, to=to)
+        if leaked(run):
+            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out, then `workshop retry {name}`")
+        self._check(run, "pass")
+        at = next(at for at, step in enumerate(run.pipeline["steps"]) if at > run.step and step["id"] == to)
+        past = self._past(run, at)
+        if accept_hooks and run.hooks_pending:
+            self._accept_hooks(run)
+        return self.accept(run, note, at, past)
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
         if run.current and run.current.get("rules"):
@@ -575,7 +696,7 @@ class Interventions:
         """A rejection to a step you chose, at a gate or in self-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current."""
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
-            raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
+            raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no step. Say it with `workshop answer {run.repo}/{run.key}`")
         afresh = what == "rethink" and to == "tasks"  # a new plan, which the step the run stopped at may be making
         own = bool(gate and gate.get("rules") and to == gate["report"])  # the step a rule held, whichever it is
         if not afresh and not own and to not in (valid := self.targets(run)):
@@ -584,6 +705,8 @@ class Interventions:
         if not stopped:
             self._log_answer(run, "rejected")
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
+        fixing = stopped and what == "retry" and to == fix_step(run)
+        found = [one["id"] for one in (run.current, *self._held_reviews(run, by)) if self._report(run, one).exists()] if fixing else []  # the reviews whose findings go along, as after their own verdicts
         if stopped:
             read = ticket_copy.live(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
             if afresh:
@@ -593,6 +716,8 @@ class Interventions:
                 self._keep_earlier(self.store.files(run) / "context.md")  # or a comment since deleted stays
             ticket_copy.save(self.store, run, read)
             self._write_brief(run)
+            if fixing:
+                self._keep_guidance(run, note)
             self._let_go(run)
             self._intervened(run, what, said=note or what)
             if accept_hooks and run.hooks_pending:
@@ -620,13 +745,13 @@ class Interventions:
             diff_rules.release(run)
         if note:
             self._note(run, "feedback.md", note)
-        later = run.pipeline["steps"][at:]
+        later = [] if found else run.pipeline["steps"][at:]
         if any(s["id"] == hidden.STEP for s in later):  # the new tests may go to other paths, and the old copies would run in the next proof
             self._take_out_hidden(run)
         if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
             self._close_findings(run, f"sent back to {to}")
             self._set_aside(run, at, self.store.files(run) / FINDINGS, keep=not afresh)
-        else:
+        elif not found:
             self._set_aside(run, at, keep=not afresh)
         for s in later:
             run.passed.pop(s["id"], None)
@@ -641,6 +766,11 @@ class Interventions:
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
+        if found:
+            run.sent_back, run.senders = found[0], found
+            run.next_prompt = run.current["then"]["CHANGES_NEEDED"].get("prompt") or "fix.md"
+            for one in {by, *found} - ({by} if moves_branch(run.current) else set()):  # a clash fix's own review keeps the record of the pipeline's
+                run.reads.pop(one, None)
         if afresh:
             if run.command_pid:
                 self.tools.stop_command(run.command_pid)
@@ -655,7 +785,7 @@ class Interventions:
         from .features import ladder  # here, as `workshop update` loads no feature file
 
         ladder.back(run, at, by)
-        self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
+        self.store.event(run, "sent_to", step=to, by=self.answered_by() if go else "note", sender=by, verdict="REJECTED")
         if not go:  # features/note.md, "A note cut short can leave the run stopped"
             return run
         self.save(run)
@@ -840,14 +970,14 @@ class Interventions:
                 try:
                     found = self._proposals(run)[run.sent]
                 except (OSError, ValueError, IndexError) as failed:  # said in the text, as a print would draw over the board
-                    return [], f"proposals.json can't be read, so drop the run: {failed}", "reject"
+                    return [], f"proposals.json can't be read, so drop the run: {failed}", "answer"
                 go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "decision": "Remove it" if found.get("remove") else "Write it", "skip": "Fine"}[found["action"]]
-                return [(go, "approve", ""), ("Skip it", "reject", "n")], step.get("change", "Say what to change"), "reject"
+                return [(go, "approve", ""), ("Skip it", "answer", "n")], step.get("change", "Say what to change"), "answer"
             data = [(DATA_WAIT, "answer", DATA_WAIT)] if step["id"] in DATA_GATES and not run.on_data else []
             change = f"Say what to change, or `{PLACES_ANSWER}` then where it goes instead" if run.analysing else step.get("change", "Say what to change")
-            return [(step.get("go", "Accept it"), "approve", ""), *data], change, "reject"
+            return [(step.get("go", "Accept it"), "approve", ""), *data], change, on_change(run)
         if run.status == "waiting" and step.get("kind") == "ci":
-            return [("Push it", "approve", "")], "Say what to change", "reject"
+            return [("Push it", "approve", "")], "Say what to change", on_change(run)
         if run.status == "waiting" and run.analysing and not step:
             return [], "The publisher and its link, such as `artifact https://claude.ai/...`", "published"
         if run.status == "waiting" and run.edit_digest:
@@ -857,7 +987,8 @@ class Interventions:
         if self._watching_stopped(run) and moved(run):  # running it again would only stop here again
             return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
         if stopped_as(run, "question") and run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
-            return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
+            asked = parse(self._report(run, step).read_text(encoding="utf-8", errors="replace"))[1] if (fix := fix_step(run)) and self._report(run, step).exists() else []
+            return [("Go with its recommendation", f"send-to {fix}" if any(card.picked() in card.fixes for card in asked) else "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         if _at_cap(run):  # the same fix again is what failed
             return [("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"
         return [("Run it again", "retry", "")], "Say what to change first", "retry"
@@ -931,7 +1062,12 @@ class Interventions:
         if run.status not in ("parked", "waiting"):
             return {"options": [], "typed": {}}
         options, typed, command = self.choices(run)
-        return {"options": [{"label": label, "command": cmd, "words": words} for label, cmd, words in options], "typed": {"label": typed, "command": command}}
+
+        def named(command: str) -> dict[str, str]:
+            name, _, step = command.partition(" ")
+            return {"command": name} | ({"step": step} if step else {})
+
+        return {"options": [{"label": label, **named(cmd), "words": words} for label, cmd, words in options], "typed": {"label": typed, **named(command)}}
 
     def explain(self, run: Run) -> str:
         facts = self.facts(run)

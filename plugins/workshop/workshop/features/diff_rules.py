@@ -129,8 +129,8 @@ def outcome(rules: Iterable[Rule]) -> str:
     return "refuse" if "refuse" in actions else "gate" if actions else ""
 
 
-def find(engine: Engine, run: Run, step: dict[str, Any]) -> list[Hit]:
-    """What the step did that a rule matches and nobody has accepted. Logs each hit once."""
+def find(engine: Engine, run: Run, step: dict[str, Any], quiet: bool = False) -> list[Hit]:
+    """What the step did that a rule matches and nobody has accepted. Logs each hit once, or none where `quiet`."""
     try:
         rules = _load(engine, run)
         # A read-only step leaves no edits, so what is there is from a step before it: the next one that can write answers for it.
@@ -162,7 +162,7 @@ def find(engine: Engine, run: Run, step: dict[str, Any]) -> list[Hit]:
         seen |= keys.keys()
         if left := {key: path for key, path in keys.items() if not told_of.get(key)}:
             hits.append(Hit(rule, [path for path in left.values() if path], "" in left.values()))
-            if not left.keys() <= told_of.keys():
+            if not (quiet or left.keys() <= told_of.keys()):
                 engine.store.event(run, "rule_hit", step=step["id"], purpose=rule.purpose, action=rule.action, paths=hits[-1].paths)
             told_of |= {key: not path and calls is not None for key, path in left.items()}  # a command can't be undone, so it's told once
     run.rules_hit = {key: taken for key, taken in told_of.items() if taken or key in seen}  # an undone change is no part of a later yes

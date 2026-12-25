@@ -72,7 +72,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                     at = e["step"] if e["state"] == "running" or e.get("verdict") in STOPPING else ""
                     if "arm" in e and e["step"] not in left:
                         arms[e["step"]] = (e["arm"], e["model"])
-                elif e["type"] in ("sent_back", "passed"):
+                elif e["type"] in ("sent_back", "sent_to", "passed"):
                     at = ""
                 elif e["type"] == "trial_start_failed" and e["step"] not in left and e["at"][:10] >= since:
                     row(e["step"], "trial", e["model"])["failed_starts"] += 1

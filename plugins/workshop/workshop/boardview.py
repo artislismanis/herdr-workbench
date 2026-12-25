@@ -23,6 +23,7 @@ from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
+from .events import came_back
 from .store import Run, Store, read_state, stamp
 from .tools import SHARED_SETTINGS
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
@@ -1321,8 +1322,8 @@ def sent_back(seen: list[dict[str, Any]]) -> list[tuple[int, str]]:
     """Each round a later step sent back, and why."""
     found, rounds, why = [], 0, ""
     for e in seen:
-        if e["type"] == "sent_back":
-            why = f"{e['by']} {e['verdict']}"
+        if back := came_back(e):
+            why = f"{back['by']} {back['verdict']}"
         elif e["type"] == "step" and e.get("state") == "running":
             rounds += 1
             if why:

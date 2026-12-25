@@ -23,7 +23,7 @@ RISKS = ("low", "medium", "high")  # how much could go wrong building it
 # The commands that act for the person, each with the words after its name that make it act. The `operate-workshop` skill lists them under "Acts for the person", and a test holds the two together.
 # Left out: follow-up, which contract.md has a run agent run on the person's ask, and reset-auto, which has its own rule in agent_settings.
 ACTING = {
-    **dict.fromkeys(("answer", "retry", "rethink", "pass", "drop", "tidy", "approve", "reject", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),
+    **dict.fromkeys(("answer", "retry", "rethink", "pass", "drop", "tidy", "approve", "send-to", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),
     **dict.fromkeys(("finish", "schedule", "update"), "*"),
     # The bare form reads. A trailing space keeps `pr` from taking in `pr-context`, and `answer` from taking in `answers`.
     # Named by the words that act, as no glob tells a redirect from them.

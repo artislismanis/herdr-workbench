@@ -227,7 +227,7 @@ class PrText(Edits):
         (self.kept() / "pr.md").write_text(f"DE-1 A title\n\n{body.rstrip()}\n\n## How to revert\n\nRevert.\n")
         run = self.finish_agent(run, run.step_agent or run.agent, "pr-text", "VERDICT: READY\n")
         self.assertTrue(run.pr, run.reason)
-        self.assertEqual(self.events("sent_back"), [])
+        self.assertEqual(self.events("sent_to"), [])
         return run
 
     def on_github(self, body="Ours.\r\n\r\n## How to revert\r\n\r\nRevert.\r\n"):

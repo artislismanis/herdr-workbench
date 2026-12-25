@@ -3,7 +3,7 @@
 from typing import Any
 
 from ..cost import RATES, breakdown, by_step, total
-from ..events import ID, NAME, NUMBER, Event, Field
+from ..events import ID, NAME, NUMBER, Event, Field, came_back
 from ..pipeline import EFFORT, EFFORTS
 from ..profiles import MODELS, model_rank
 from ..reason_codes import caps
@@ -112,7 +112,7 @@ def _settles(up: dict[str, Any], e: dict[str, Any], capped: str | None) -> bool 
         return e["verdict"] == "PASS" if kind == "independent_verdict" else None
     if kind == "finished" or kind == "step" and e["step"] == by and e["state"] == "done" and e.get("verdict", "PASS") in PASSED:
         return True
-    if kind == "sent_back" and e["by"] == by or kind == "passed" and e["step"] == by:
+    if (back := came_back(e)) and back["by"] == by or kind == "passed" and e["step"] == by:
         return False
     return False if capped == by else None
 

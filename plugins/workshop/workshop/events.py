@@ -29,6 +29,13 @@ class Refused(ValueError):
     """An event that isn't in the table, or lacks a field it must have. A ValueError, so it stops one run and not the whole tick."""
 
 
+def came_back(event: dict[str, Any]) -> dict[str, Any] | None:
+    """The send-back in this line, with the sender in `by` as an old `sent_back` has it, or nothing."""
+    if event["type"] == "sent_to" and event["verdict"] != "PASSED":
+        return event | {"by": event["sender"]}
+    return event if event["type"] == "sent_back" else None
+
+
 ID, NAME, NUMBER = "id", "name", "number"  # a flag is a NUMBER
 COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
@@ -195,7 +202,7 @@ EVENTS = {
     "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting", mark=NUMBER)}),
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID), "round_cap": Field("whether it stopped at a round cap, read before its text is hidden", "2026-12-24", mark=NUMBER), **CODE}),
-    "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
+    "passed": Event("2026-10-31", "A step was taken as good enough by hand: the one the run stopped at, or one that `send-to` went past.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR.", optional=ENDED),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
     "premise_checked": Event("2026-12-13", "A diagnostic run after two fixes failed on one premise was checked, before any third fix.", {"step": STEP, "supported": Field("whether the fix went ahead", mark=NUMBER), "reason": Field("why, from the judge or workshop's own check")}),
@@ -264,7 +271,7 @@ EVENTS = {
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL", mark=ID), "commit": Field("the first commit that reverts it", mark=ID)}),
     "refused": Event("2026-12-03", "An agent asked a question after it was denied a call.", {"step": Field("the step that asked", mark=ID), "commands": Field("the program and rule of each denied call, and nothing else of its command")}),
-    "rework": Event("2026-11-22", "Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose."),
+    "rework": Event("2026-11-22", "Your self-review sent the run back: changes you agreed there to build, or `send-to` with a step you chose."),
     "review_skipped": Event(
         "2026-12-06",
         "A read-only step was skipped, as nothing had changed since it last passed.",
@@ -277,7 +284,8 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a rerun of checks", mark=NUMBER)},
     ),
     "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`self-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. On `ai-review`, from `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`, or on older lines the first list", mark=NAME)}),
-    "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to", mark=ID), "by": Field("the step that sent it, the gate you rejected at, `self-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` for your no", mark=NAME)}),
+    "sent_back": Event("2026-11-08", "A step's verdict, or your own word, sent the work back to an earlier step. On older lines only, as `sent_to` took its place.", {"step": Field("the step it went back to", mark=ID), "by": Field("the step that sent it, the gate you rejected at, `self-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` for your no", mark=NAME)}),
+    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`", mark=NAME), "sender": Field("the step or gate it left, `self-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",

@@ -619,7 +619,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo, ticket) (count_over_time({service_name=\"workshop\"} | type=\"sent_back\" | host=~\"$host\" | verdict!=\"REJECTED\" [30d])) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "expr": "sum by (repo, ticket) (count_over_time({service_name=\"workshop\"} | type=~\"sent_back|sent_to\" | host=~\"$host\" | verdict!~\"REJECTED|PASSED\" [30d])) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true

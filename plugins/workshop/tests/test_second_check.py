@@ -797,13 +797,13 @@ class SendsBack(Checks):
         self.tick()
         run = self.run_()
         self.assertEqual((run.status, run.current["id"], run.rounds), ("running", "implement", 1))
-        (sent,) = self.kinds("sent_back")
-        self.assertEqual((sent["step"], sent["by"]), ("implement", "second-check"))
+        (sent,) = self.kinds("sent_to")
+        self.assertEqual((sent["step"], sent["sender"]), ("implement", "second-check"))
         prompt = self.tools.prompts[-1][1]
         self.assertIn("The second check of this change says it is not safe", prompt)
         self.assertIn("a zero total divides", self.written())
         self.tick()
-        self.assertEqual(len(self.kinds("sent_back")), 1)
+        self.assertEqual(len(self.kinds("sent_to")), 1)
 
     def test_a_finished_run_goes_back_while_its_self_review_agent_is_busy(self):
         self.checked(NOT_SAFE, status="done")
@@ -819,7 +819,7 @@ class SendsBack(Checks):
         self.report(NOT_SAFE)
         self.tools.statuses[run.agent] = "working"
         self.tick()
-        self.assertEqual((self.run_().status, self.kinds("sent_back")), ("done", []))
+        self.assertEqual((self.run_().status, self.kinds("sent_to")), ("done", []))
 
     def test_a_tick_killed_after_the_send_back_keeps_it(self):
         self.checked(NOT_SAFE, status="done")
@@ -863,7 +863,7 @@ class SendsBack(Checks):
         self.checked(NOT_SAFE, status="done")
         self.tools.pr = {"isDraft": False}
         self.tick()
-        self.assertEqual((self.run_().status, self.kinds("sent_back")), ("done", []))
+        self.assertEqual((self.run_().status, self.kinds("sent_to")), ("done", []))
         self.assertIn("a zero total divides", self.tools.bodies[-1])
 
     def test_a_dropped_delivery_ends_its_check_and_its_checkout(self):
@@ -910,7 +910,7 @@ class TurnedIntoNotes(Checks):
                 self.assertEqual(self.held()[1], "")
                 self.assertEqual([(e["ids"], e["step"], e["delivery"]) for e in self.kinds("downgraded")], [(found, check.pipeline["steps"][0]["id"], "DE-1") for found in ids])
                 self.tick()
-                self.assertEqual(self.kinds("sent_back"), [])
+                self.assertEqual(self.kinds("sent_to"), [])
 
     def test_one_that_still_blocks_goes_back_alone_and_the_other_stays_in_the_report(self):
         self.live()

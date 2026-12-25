@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
-from .reason_codes import CHANGED, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, at_round_cap, checked  # noqa: F401  # imported from here elsewhere
+from .reason_codes import CHANGED, COMMITTED_SECRET, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, at_round_cap, checked  # noqa: F401  # imported from here elsewhere
 from .review import section
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
@@ -33,7 +33,6 @@ HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, un
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
-COMMITTED_SECRET = "committed what looks like a secret"
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 AGENT_MARK = 9  # how much of the run's own name, `ws-` and its hash, each step's agent must keep
@@ -325,11 +324,35 @@ def no_rule(run: Run, step: dict[str, Any]) -> dict[str, Any]:
     return routes.get("then", {}).get("FAILED", {})
 
 
+def at_gate(run: Run) -> bool:
+    """Whether the run waits at a gate, or with a push that needs a yes."""
+    return run.status == "waiting" and bool(run.current) and run.current["kind"] in ("gate", "ci")
+
+
+def usual(run: Run) -> str:
+    """The step a change typed at the run's gate goes to, or nothing where the gate names none."""
+    if not at_gate(run) or run.current.get("proposals") or run.merged_by or run.deployed:
+        return ""
+    return run.current["report"] if run.current.get("rules") else no_rule(run, run.current).get("goto", "")
+
+
+def on_change(run: Run) -> str:
+    """The command for a change typed at the run's gate."""
+    return f"send-to {to}" if (to := usual(run)) else "answer"
+
+
 def _sorts_findings(step: dict[str, Any]) -> bool:
     """A delivery's review, which marks each finding by kind. A PR review has its own labels, and a run begun before the kinds has no NEEDS_YOU."""
     if step.get("prompt") == "ai-review.md":
         return "NEEDS_YOU" in step.get("verdict", [])
     return _is_security(step)
+
+
+def fix_step(run: Run) -> str:
+    """The earlier step that the review a run stopped at sends its changes to, or nothing."""
+    step = run.current or {}
+    to = step.get("then", {}).get("CHANGES_NEEDED", {}).get("goto", "") if _sorts_findings(step) and not run.merged_by else ""
+    return to if to in [one["id"] for one in run.pipeline["steps"][: run.step]] else ""
 
 
 def _at_cap(run: Any) -> bool:

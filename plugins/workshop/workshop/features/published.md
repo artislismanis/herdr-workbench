@@ -31,7 +31,7 @@ The ticket gets no report and doesn't move to `done` before each such place has 
 ## Ways out of the wait
 
 - `workshop retry` comes back to the same wait and posts nothing twice.
-- `workshop retry <repo>/<key> "<note>" --to write-up` sends the run back to change the report or the page. The Lead then publishes again. Other places already posted keep the old report.
+- `workshop send-to <repo>/<key> write-up "<note>"` sends the run back to change the report or the page. The Lead then publishes again. Other places already posted keep the old report.
 - `workshop drop` ends the run. The ticket never gets the report, though other places have it.
 - `workshop start <repo> <key> --restart` starts afresh, with a new page and a new link.
 

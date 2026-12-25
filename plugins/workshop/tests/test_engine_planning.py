@@ -900,6 +900,16 @@ class Prepare(unittest.TestCase):
         self.assertIn(f"{PREFIX} Signed off the requirements.", self.ticket.reports)
         self.assertEqual(run.current["id"], "interview-work-item-design")
 
+    def test_a_send_on_never_skips_the_write_of_a_talk_you_agreed(self):
+        self.tools.changed = [" M terraform/.terraform.lock.hcl"]
+        run = self.start()
+        self.tools.changed = ["MM terraform/.terraform.lock.hcl"]
+        run = self.agree(run)
+        self.tools.changed = []
+        with self.assertRaisesRegex(KeyError, "can't skip ahead from interview-work-item-requirements"):
+            self.engine.send_to(run, "interview-work-item-design", "Go on")
+        self.assertEqual((run.status, run.current["id"], self.ticket.text), ("parked", "interview-work-item-requirements", "Body"))
+
     def test_a_failed_write_stops_on_the_step_and_keeps_the_report(self):
         run = self.start()
         self.ticket.rewrite = mock.Mock(side_effect=ToolError("gh down"))
@@ -1111,6 +1121,13 @@ class Prepare(unittest.TestCase):
         (self.engine.store.files(run) / "outline.md").write_text(self.OUTLINE)
         run = self.engine.accept(run, "fixed the outline")
         self.assertEqual((run.current["id"], run.until), ("explore-2", 4))
+
+    def test_a_send_on_never_skips_the_sub_topics_you_agreed(self):
+        run = self.staged()
+        run.step, run.status, run.phase = 0, "parked", ""
+        with self.assertRaisesRegex(KeyError, "can't skip ahead from outline"):
+            self.engine.send_to(run, next(s["id"] for s in run.pipeline["steps"][1:]), "Go on")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "outline"))
 
     def test_an_outline_line_that_cant_be_read_stops_and_names_it(self):
         for outline in ("TOPIC: deep | Engine | Where?\nVERDICT: READY\n", "No topics.\nVERDICT: READY\n"):

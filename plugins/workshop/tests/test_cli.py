@@ -990,7 +990,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, status="waiting", step=1)
-        engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "reject")
+        engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "answer")
         code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
         self.assertEqual(code, 0)
         engine.approve.assert_called_once()
@@ -1015,21 +1015,23 @@ class JsonOutput(unittest.TestCase):
         self.assertEqual(code, 0)
         engine.answer.assert_called_once_with(after, "go on")
 
-    def test_reject_takes_the_step_wherever_the_flag_sits(self):
-        for argv in (["--to", "tasks", "Split", "it"], ["Split", "--to", "tasks", "it"], ["Split", "it", "--to", "tasks"]):
+    def test_send_to_takes_the_step_then_the_note(self):
+        engine = mock.Mock()
+        code, _, _ = self.run_main("send-to", "1", "tasks", "Split", "it", engine=engine)
+        self.assertEqual(code, 0)
+        engine.send_to.assert_called_once_with(engine.store.find.return_value, "tasks", "Split it", accept_hooks=mock.ANY)
+        engine.send_to.side_effect = KeyError("1 can't be sent to qa. Choose from: tasks")
+        code, _, err = self.run_main("send-to", "1", "qa", "No", engine=engine)
+        self.assertEqual((code, err), (1, "workshop: 1 can't be sent to qa. Choose from: tasks\n"))
+        self.assertEqual(self.run_main("send-to", "1")[0], 2)
+
+    def test_the_old_forms_are_refused_with_the_new_one_wherever_the_flag_stands(self):
+        for argv in (["reject", "r/1", "Split it"], ["reject", "r/1", "--to", "tasks", "Split"], ["retry", "r/1", "--to", "tasks", "Split"], ["retry", "--to", "tasks", "r/1"], ["retry", "r/1", "Split", "--to", "tasks"], ["retry", "r/1", "--to=tasks"], ["retry", "r/1", "--to"]):
             engine = mock.Mock()
-            code, _, _ = self.run_main("reject", "1", *argv, engine=engine)
-            self.assertEqual(code, 0, argv)
-            engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "tasks")
-        engine = mock.Mock()
-        self.run_main("reject", "1", "Split it", engine=engine)
-        engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "")
-        engine = mock.Mock()
-        engine.reject.side_effect = KeyError("1 can't be sent back to qa. Choose from: tasks")
-        code, _, err = self.run_main("reject", "1", "No", "--to", "qa", engine=engine)
-        self.assertEqual((code, err), (1, "workshop: 1 can't be sent back to qa. Choose from: tasks\n"))
-        for argv in (["Split it", "--to"], ["--to", "tasks"]):
-            self.assertEqual(self.run_main("reject", "1", *argv)[0], 2, argv)
+            code, _, err = self.run_main(*argv, engine=engine)
+            self.assertEqual(code, 2, argv)
+            self.assertIn('`workshop send-to r/1 <step> "<note>"`', err, argv)
+            self.assertEqual(engine.mock_calls, [], argv)
 
     @mock.patch("workshop.features.asks.listing", return_value=[])  # test_asks.py reads the list itself
     def test_needs_you_lists_what_the_board_does(self, _):
@@ -1103,7 +1105,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.explain.return_value = ""
         self.run_main("retry", "r/9", "do", "--json", "later", engine=engine)
-        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=mock.ANY, where="by retry", to="")
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=mock.ANY, where="by retry")
 
 
 class Counting(unittest.TestCase):
@@ -1167,14 +1169,14 @@ class Counting(unittest.TestCase):
                 inherited = []
                 engine.retry.side_effect = lambda *_, **__: inherited.append("WORKSHOP_VIA" in os.environ)
                 self.run_main(engine, ["retry", "7", "Use", "v2"])
-                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=mock.ANY, where=where, to="")
+                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=mock.ANY, where=where)
                 self.assertEqual(inherited, [False])
 
-    def test_retry_to_names_the_step_and_keeps_the_note(self):
+    def test_a_quoted_note_keeps_the_old_flag_in_its_words(self):
         engine = mock.Mock()
         engine.explain.return_value = ""
-        self.run_main(engine, ["retry", "7", "Rule", "changed", "--to", "acceptance-tests"])
-        engine.retry.assert_called_once_with(engine.store.find.return_value, "Rule changed", accept_hooks=mock.ANY, where="by retry", to="acceptance-tests")
+        self.run_main(engine, ["retry", "7", "Drop the --to flag"])
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "Drop the --to flag", accept_hooks=mock.ANY, where="by retry")
 
     def test_stats_counts_waits_in_your_hours(self):
         with cli_patch("stats", return_value="") as shown:
