@@ -10,7 +10,7 @@ from .card import Card, parse, shaped
 from .engine import Engine
 from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, at_gate, at_rework_gate, fix_step, listed_prs, merge_heads
 from .lead import question, repeated, seen_of, suggestion
-from .reason_codes import leaked, pushed_over
+from .reason_codes import leaked, moved, pushed_over
 from .review import decisions
 from .store import Run
 
@@ -48,6 +48,7 @@ GO_ON = "the run moves on, later changes cost more"
 ACCEPTS_HOOKS = "accepts the new hooks, which skip the deny list"
 KEEPS_SECRET = "keeps the secret if it's still committed"
 ACCEPTS_PUSH = "accepts the commits someone else pushed"
+STOPS_AGAIN = "accepts nothing, and stops again until their commits are merged into the worktree"
 USUAL = "Recommendation: the first row, as the usual one here. Nothing was checked."
 NO_ADVICE = "Recommendation: none, as a guard made this stop. Going on {accepts}."
 REPORT_ABOVE = ("The card didn't parse, so read the full report above.", "The full report is above.")
@@ -98,7 +99,7 @@ def with_talk(card: Ask) -> Ask:
 
 def accepted(run: Run) -> str:
     """What going on accepts where a guard found something, or nothing."""
-    return ACCEPTS_HOOKS if run.hooks_pending else KEEPS_SECRET if leaked(run) else ACCEPTS_PUSH if pushed_over(run) else ""
+    return ACCEPTS_HOOKS if run.hooks_pending else KEEPS_SECRET if leaked(run) else ACCEPTS_PUSH if moved(run) else STOPS_AGAIN if pushed_over(run) else ""
 
 
 def guarded(run: Run) -> bool:

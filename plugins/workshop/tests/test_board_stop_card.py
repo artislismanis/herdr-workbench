@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.engine import REVIEW_CALL  # noqa: E402
 from workshop.board import ACCEPTS_HOOKS, KEEPS_SECRET  # noqa: E402
 from workshop.engine_base import COMMITTED_SECRET, DATA_WAIT, MOVED  # noqa: E402
-from workshop.stopcards import ACCEPTS_PUSH  # noqa: E402
+from workshop.stopcards import ACCEPTS_PUSH, STOPS_AGAIN  # noqa: E402
 from test_board_keys import Keys  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from board_fakes import joined, run  # noqa: E402
@@ -132,7 +132,7 @@ GUARDS = {
     "hooks": (HOOKS, "rule", {"hooks_pending": ["abc"]}, ACCEPTS_HOOKS),
     "secret": (f"verify {COMMITTED_SECRET}: .env. A retry or pass without that keeps it.", "rule", {}, KEEPS_SECRET),
     "push seen on the PR": (f"The PR's head is abc1234, which workshop didn't put there, so {MOVED}. Nothing was pushed.", "changed", {}, ACCEPTS_PUSH),
-    "push seen on the branch": ("Someone else pushed to workshop/1, so workshop won't replace it. Look before going on.", "changed", {}, ACCEPTS_PUSH),
+    "push seen on the branch": ("Someone else pushed to workshop/1, so workshop won't replace it. Look before going on.", "changed", {}, STOPS_AGAIN),
 }
 
 
