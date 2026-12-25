@@ -33,6 +33,7 @@ from .reason_codes import PUSHED_OVER, checked, code_of, is_cap
 from .review import decisions, proposed_places
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
+from .stops import mark
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
 from .tools import CommitRefused, Shadowed, Tools, slug
@@ -72,6 +73,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.via = ""  # `board` where a key there gave this command, set by the command line
+        self.expected: str | None = None  # the stop the board drew its card from, set by the command line
         self.comment = False  # the answer being acted on came as a work item comment
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 
@@ -355,6 +357,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def reviewable(self, run: Run) -> bool:
         return self.delivered(run) and not run.opened
+
+    def stop_mark(self, key: str) -> str:
+        """Which stop a run is at on disk: stops.mark."""
+        run = self.store.find(key)
+        return mark(run, self.store.events(run))
 
     def review_ready(self, run: Run) -> bool:
         return self.reviewable(run) or (run.on_a_pr and run.stands == "finished" and not run.landed)
@@ -640,7 +647,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         text = report.read_text(encoding="utf-8") if report.exists() else ""
         work_item = self._work_item(run)[0].url
         places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the work item alone"
-        self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {work_item}" if work_item else ""), "gate")
+        self._wait(run, f"The report needs your go: {report}" + (f"\nWork item: {work_item}" if work_item else ""), "gate")
         run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, type `places:` then the places, split by `;`. Anything else you type sends it back to write-up."
 
     def _post_report(self, run: Run) -> bool:

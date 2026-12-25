@@ -22,7 +22,7 @@ With 1 run a cell, one run can flip any one row. What would change the answer: a
 
 From Claude Code's transcripts, joined to each step's `spent` event by its time window. 552 of 566 rounds reproduce the event's turns and dollars, and 10 rounds had no transcript left.
 
-- **Orientation** is what `Read`, `Grep`, `Glob` and read-only Bash returned before the step's boundary, in the session and its subagents. Reads of workshop's own files (brief, prompt, standards) are counted apart, as a map can't replace them.
+- **Orientation** is what `Read`, `Grep`, `Glob` and read-only Bash returned before the step's boundary, in the session and its subagents. Reads of workshop's own files (work item, prompt, standards) are counted apart, as a map can't replace them.
 - **Boundary:** for `build`, the first change to the checkout. For `tasks` and `ai-review`, the first write of their report.
 - **Tokens** are each turn's growth in input, less the turn's own output, split between its results by length. **Dollars** are one cache write and then a cache read on every later turn, at `cost.py`'s rates.
 
@@ -111,5 +111,5 @@ The scripts aren't committed. To rebuild them:
 
 1. **Rounds:** each `spent` event of the three steps, leaving out `check` and `scorer`, numbered per work item and step from its last `claimed`. Its window is `minutes` back from `at`, in the transcript folder of the work item's `worktree` path.
 2. **Reads:** a Bash line is read-only when every command in it only reads (`cat`, `sed -n`, `grep`, `rg`, `find`, `ls`, `git log`, `show`, `diff` and the like) and nothing is redirected to a file. A read that names workshop's state folder is a run-folder read.
-3. **Replays:** `git init`, fetch the one commit, copy the brief (and for a review the plan, the PR description and the first `qa` report) into a fresh run folder, and send the recorded `prompt-<step>-1.md` with its paths rewritten. The map, built from that checkout, follows the line that says to read the prompt.
+3. **Replays:** `git init`, fetch the one commit, copy the work item (and for a review the plan, the PR description and the first `qa` report) into a fresh run folder, and send the recorded `prompt-<step>-1.md` with its paths rewritten. The map, built from that checkout, follows the line that says to read the prompt.
 4. **Cost of the trial:** $14.31 billed, of the $15 allowed, smoke run included.

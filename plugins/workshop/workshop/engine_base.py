@@ -58,7 +58,7 @@ DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its 
 TALKS = ("TALK", "TALK_LARGE")  # a draft's verdict when you ask for a talk instead: over the same parts, or over the requirements alone
 OUTLINE = "outline"  # prepare-staged's first step, whose report lists the sub-topics
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
-DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
+DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again. Where closing it ended the go, kept an hour
 BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
@@ -97,7 +97,7 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
 CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
 LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again, and its marks. features/land.md
 LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
-VERDICTS = "landing-verdicts.json"  # when the last tick ended, and by PR URL what `merging.hold` made of it, as its kind and why. The board sorts finished drafts by it
+VERDICTS = "landing-verdicts.json"  # when the last tick ended, and by PR URL what `merging.hold` made of it, as its kind and why, and the cell of each finished PR. The board sorts finished drafts by it
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
 
 

@@ -5,6 +5,7 @@ import re
 import subprocess
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from .backlog import github_repo
@@ -27,6 +28,14 @@ LOCKED = re.compile(r"\.lock': File exists")
 
 class Waiting(ToolError):
     """A refusal the tick tries again, with no notice."""
+
+
+class DoctorFailed(ToolError):
+    """The doctor failed on the new commit, and the clone went back to the one before and installed it."""
+
+    def __init__(self, said: str, lines: list[str]) -> None:
+        super().__init__(said)
+        self.lines = lines
 
 
 def ancestor(checkout: Path, old: str, new: str) -> bool:
@@ -84,6 +93,12 @@ def attempt(argv: list[str], cwd: Path, timeout: float) -> str | None:
     return None if done.returncode == 0 else (done.stdout + done.stderr).strip() or f"{Path(argv[0]).name} exited {done.returncode}"
 
 
+def doctor_faults(checkout: Path) -> list[str]:
+    """The `FAIL` lines of the doctor of the clone, or all it said where it has none. Empty where it passed."""
+    bad = attempt([str(checkout / "plugins/workshop/bin/workshop"), "doctor", "--no-launch"], checkout, DOCTOR_SECONDS)
+    return [] if bad is None else [line for line in bad.splitlines() if line.startswith("FAIL")] or [bad]
+
+
 def git(checkout: Path, *argv: str) -> str:
     return run("git", "-C", str(checkout), *argv).strip()
 
@@ -135,15 +150,15 @@ def guard_checks(tools: Tools, checkout: Path, sha: str) -> None:
     raise Waiting(f"Not updating: main at {sha[:7]} has {'a red' if state == 'failed' else 'a running'} check: {', '.join(named)}.")
 
 
-def go_back(checkout: Path, old: str, new: str, why: str) -> None:
-    """Puts the clone back on `main` at the commit it came from, and installs that. Nothing here loads code from the new commit."""
+def go_back(checkout: Path, old: str, new: str, why: str) -> str:
+    """Puts the clone back on `main` at the commit it came from, and installs that. Returns what to say, and raises where either step fails. Nothing here loads code from the new commit."""
     try:
         git(checkout, "reset", "--keep", old)
     except ToolError as stuck:
         raise ToolError(f"{why} Going back to {old[:7]} failed too: {stuck}. The clone is at {new[:7]}.") from stuck
     if (again := attempt([str(checkout / "install.sh")], checkout, INSTALL_SECONDS)) is not None:
         raise ToolError(f"{why} Going back to {old[:7]} installed nothing either: {again}. The clone is at {old[:7]}, from {new[:7]}.")
-    raise ToolError(f"{why} Went back to {old[:7]} and installed it.")
+    return f"{why} Went back to {old[:7]} and installed it."
 
 
 def fast_forward(checkout: Path, head: str, new: str) -> None:
@@ -215,16 +230,15 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
         store.write(INSTALLED_STATE, record)  # or an install cut off before this is forgotten
         raise
 
-    def fail(why: str) -> None:
+    def fail(why: str, error: Callable[[str], ToolError] = ToolError) -> None:
         if old == new:
             raise ToolError(f"{why} There is no older commit to go back to.")
-        go_back(checkout, old, new, why)
+        raise error(go_back(checkout, old, new, why))
 
     if (bad := attempt([str(checkout / "install.sh")], checkout, INSTALL_SECONDS)) is not None:
         fail(f"The install of {new[:7]} failed: {bad}.")
-    if (bad := attempt([str(checkout / "plugins/workshop/bin/workshop"), "doctor", "--no-launch"], checkout, DOCTOR_SECONDS)) is not None:
-        lines = [line for line in bad.splitlines() if line.startswith("FAIL")] or [bad]
-        fail(f"The doctor failed on {new[:7]}: {'; '.join(lines)}.")
+    if lines := doctor_faults(checkout):
+        fail(f"The doctor failed on {new[:7]}: {'; '.join(lines)}.", partial(DoctorFailed, lines=lines))
     store.write(INSTALLED_STATE, {"commit": new})
     store.write(STATE, {"looked": clock(), "head": new, "clone": new, "missing": []})
     titles = git(checkout, "log", "--format=%s", f"{old}..{new}").splitlines()

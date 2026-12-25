@@ -131,7 +131,7 @@ class Settings(Checks):
 
     def test_a_repo_with_its_own_pipeline_still_records_the_risk_as_the_run_starts(self):
         self.cfg["repos"]["repo"]["pipeline"] = "ticket"
-        work_item = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": False})
+        work_item = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": False, "size.return_value": ""})
         with mock.patch("workshop.launch.prepare_source", return_value=work_item), mock.patch("workshop.launch.floor_of", return_value=""), mock.patch("workshop.launch.risk_of", return_value=("high", "a label")), mock.patch("workshop.launch.work_item_pipeline", return_value=to_draft()):
             run = begin(self.engine, self.cfg, "repo", "DE-1")
         self.assertEqual((run.cell, run.risk), ("", "high"))

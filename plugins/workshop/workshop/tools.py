@@ -21,6 +21,7 @@ import tomllib
 import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from itertools import product, takewhile
 from pathlib import Path
@@ -41,6 +42,8 @@ BOARD_TAB = "Dashboard"
 LEAD_TAB = "Principal"
 LEAD_BRIEF = Path(__file__).parent.parent / "lead-chat.md"
 OPEN_BOARD = "prefix+shift+b opens it on the board."
+STOP_ENV = "WORKSHOP_STOP"  # features/asks.md
+HANDED_STOP: ContextVar[str] = ContextVar("handed_stop", default="")  # each thread of the board has its own
 REVIEW_WAIT = 40  # half-second checks while hunk starts
 PREFLIGHT_SECONDS = 120  # a login check that takes longer is waiting for someone to sign in
 KILL_GRACE = 30  # seconds a stopped command has to clean up before it's killed
@@ -1388,7 +1391,8 @@ class Tools:
 
     def workshop(self, *args: str) -> str:
         # The command, not the engine, so the board takes the same lock as everything else.
-        return run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"})
+        stop = HANDED_STOP.get()
+        return run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"} | ({STOP_ENV: stop} if stop else {}))
 
     def open_edit(self, key: str) -> None:
         """The diff to a protected file and its yes, in a pane beside the board. The shell stays, so you can read what became of it."""

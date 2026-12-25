@@ -1,5 +1,7 @@
 """The kinds of stop and the commands each takes: docs/reference/commands.md, Answering a stop."""
 
+import hashlib
+import re
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
@@ -33,10 +35,32 @@ FITS = {
 QUEUED = ("retry", "send-to")  # what a run whose answer waits for a free slot takes, though it isn't stopped
 TAKES = {"approve": "", "send-to": '<step> "<note>"', "answer": '"<text>"', "retry": '"<note>"', "override": '"<note>"', "apply-edit": "", "published": '<publisher> "<link>"'}  # a command that isn't here keeps its own rules
 IN_COMMENTS = ("answer", "retry", "override", "send-to")  # a comment settles no gate
+HOLDS_ITS_STOP = ("approve", "send-to", "answer", "retry", "override", "merge-listed")  # each takes the stop as it starts
+NO_STOP = "none"
+MOVED = "has moved on, so nothing was sent."
+SAID_MOVED = re.compile(rf"{re.escape(MOVED)}|Decision \d+ is gone\.")  # the board reads a refusal back from the command's output
 
 
 class Refused(KeyError):
     """A command that can't apply, refused before anything changed."""
+
+
+def ident(run: Run, events: list[dict[str, Any]]) -> str:
+    """What a run waits on, from its own events. Numbers on the list of open decisions and saved clicks are tied to this text."""
+    ref, step = f"{run.repo}/{run.key}", run.current["id"] if run.current else ""
+    if run.your_turn:
+        return f"run|{ref}|talk|{sum(e['type'] == 'step' and e.get('state') == 'running' for e in events)}|{step}"
+    if run.stands not in ("stop", "wait"):
+        return f"run|{ref}|draft|{sum(e['type'] == 'step' and e.get('state') == 'done' for e in events)}|{run.pr}"
+    return f"run|{ref}|{sum(e.get('held_as') in ('stop', 'wait') for e in events)}|{run.stands}|{step}|{run.sent}|{run.reason}"
+
+
+def mark(run: Run, events: list[dict[str, Any]]) -> str:
+    """Which stop a run is at, the one rule for whether two are the same: features/asks.md. No event is logged for a turn of a talk, so its time counts too."""
+    if not (run.your_turn or run.stands in ("stop", "wait")):
+        return NO_STOP
+    told = f"{ident(run, events)}|{run.turn_at if run.your_turn else ''}"
+    return hashlib.sha256(told.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def kind(run: Run) -> str:

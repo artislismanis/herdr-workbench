@@ -90,7 +90,7 @@ The recommendation is the design talk. Each part's own `tasks` step still checks
 
 ## Budget and throttle
 
-**Budget: the sum of the parts' cells, with no ticket-level cap.** Each run already stops at its own cell's `max_usd` and asks. A shared cap would need new state, and would stop one part for what a sibling spent. Instead:
+**Budget: the sum of the parts' cells, with no cap for the whole work item.** Each run already stops at its own cell's `max_usd` and asks. A shared cap would need new state, and would stop one part for what a sibling spent. Instead:
 
 - Each part gets its own size label, so a part agreed as S gets an S cell. This is a proposal for the build work item, and it matters: today two parts of an L-low work item may spend $20 each, where one builder had $20 in all.
 - The talk shows the sum of the parts' `max_usd` before the person agrees.

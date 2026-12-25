@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         tools.stale_below.return_value = None
         tools.strict.return_value = False
         tools.in_stack.return_value = False
+        tools.open_stack.side_effect = lambda url: [url]
         tools.required_checks.return_value = []
         tools.tested_base.return_value = ""
 
@@ -166,6 +167,7 @@ class Skip(Base):
         self.assertIsInstance(self.merge(TWO), Updating)
 
     def test_a_stacked_merge_is_recorded_on_the_base_under_its_bottom_layer(self):
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "layer1"}
         self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
         self.engine.tools.in_stack.return_value = True
         self.engine.tools.stack_base.return_value = "main"
@@ -259,10 +261,15 @@ class Tested(Base):
                 self.engine.tools.required_checks.return_value = required
                 self.updates()
 
-    def test_a_draft_leaves_draft_and_merges_at_once_with_no_update(self):
+    def test_a_draft_leaves_draft_and_merges_with_no_update(self):
         self.draft = True
         self.engine.tools.files_between.return_value = []
-        self.merges()
+        self.merge(TWO)
+        self.draft, self.now = False, self.now + CI_SETTLE
+        with cli_patch("repo_of", return_value=("r", "2")):
+            finish_merges(self.engine, CFG)
+        self.engine.tools.update_branch.assert_not_called()
+        self.assertEqual(self.merged, [TWO])
         self.engine.tools.mark_ready.assert_called_once()
 
     def test_a_draft_that_starts_checks_waits_for_them_and_merges_with_no_update(self):
@@ -426,6 +433,7 @@ class Stop(Base):
     def test_another_base_is_not_stopped(self):
         self.red()
         self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "dev", "mergeCommit": None}
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "dev"}
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
 
@@ -485,8 +493,11 @@ class Stop(Base):
 
     def test_a_draft_behind_on_separate_files_leaves_draft_and_merges_with_no_update(self):
         self.merge(ONE)
-        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": True, "baseRefName": "main"}
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": not self.engine.tools.mark_ready.called, "baseRefName": "main"}
         self.merge(TWO)
+        self.now += CI_SETTLE
+        with cli_patch("repo_of", return_value=("r", "2")):
+            finish_merges(self.engine, CFG)
         self.engine.tools.mark_ready.assert_called_once()
         self.engine.tools.update_branch.assert_not_called()
         self.assertEqual(self.merged, [ONE, TWO])
@@ -525,6 +536,7 @@ class Stop(Base):
         self.engine.store.write(MERGING, {TWO: {"approved": "old", "from": "old", "base": "base", "branch": "layer1", "checks": ["ci"], "since": self.now - CI_SETTLE, "rounds": 1, "run": ""}})
         tools.parents.return_value = ["old", "base"]
         tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
+        tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "layer1", "mergeCommit": None}
         tools.in_stack.return_value, tools.stack_base.return_value, tools.open_below.return_value = True, "main", []
         tools.required_checks.side_effect = lambda url, branch: ["test"] if branch == "main" else []
         tools.checks.side_effect = lambda url: ("head2", found)
@@ -572,10 +584,13 @@ class Stop(Base):
 
     def test_a_base_that_turns_red_while_a_draft_waits_stops_it(self):
         self.merge(ONE)
-        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": True, "baseRefName": "main", "mergeCommit": {"oid": "merge1"}}
-        self.engine.wait.side_effect = lambda seconds: self.ci.update(merge1=check("FAILURE"))
-        with self.assertRaisesRegex(ToolError, "red after"):
-            self.merge(TWO)
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": not self.engine.tools.mark_ready.called, "baseRefName": "main", "mergeCommit": {"oid": "merge1"}}
+        self.merge(TWO)
+        self.ci.update(merge1=check("FAILURE"))
+        self.now += CI_SETTLE
+        with cli_patch("repo_of", return_value=("r", "2")):
+            finish_merges(self.engine, CFG)
+        self.assertIn("red after", self.engine.store.read("dropped-merges.json")[TWO]["why"])
         self.assertEqual(self.merged, [ONE])
 
     def test_an_updated_pr_ends_on_a_red_base(self):

@@ -333,6 +333,8 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
                 step["deny"] = deny
     elif "pipeline" in repo:
         pipeline = work_item_pipeline(name, repo)
+        size, by = size_of(engine, cfg, name, key)
+        risk, rated_by = risk_of(engine, cfg, name, key)
     else:
         size, by = size_of(engine, cfg, name, key)
         risk, rated_by = risk_of(engine, cfg, name, key)
@@ -354,7 +356,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         run.wants_review, run.edit_rounds = wants_review, settings.get("rounds", run.edit_rounds)
         engine.save(run)
     if cfg["repos"][name].get("second_check") and not (cell or analysing):  # a repo's own pipeline has no cell to hold the risk
-        run.risk = risk_of(engine, cfg, name, key)[0]
+        run.risk = risk
         engine.save(run)
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run

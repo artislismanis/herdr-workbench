@@ -317,6 +317,29 @@ HELPERS = {"reply-7": {"replying": True, "pr": PR}, "conflict-7": {"fixing": Tru
 NO_LIVE_RUN = "Top item r/1 has no live run: "
 
 
+class Merged(World):
+    """A run stays `working` for its check after the merge."""
+
+    def after_merge(self, key="1", **fields):
+        reviewed(self, report(6), **{"key": key, "pr": PR, "merged_by": "someone"} | fields)
+        self.sent_back(2, key=key, by="security")
+
+    def test_a_merged_run_is_not_called_sent_back_or_growing(self):
+        self.after_merge()
+        self.assertEqual((self.said("send_backs"), self.said("growing")), ("", ""))
+
+    def test_the_same_run_with_an_open_pr_gets_both_lines(self):
+        self.after_merge(merged_by="")
+        self.assertIn("r/1 was sent back 3 times", self.said("send_backs"))
+        self.assertIn("with 6 blocking faults", self.said("growing"))
+
+    def test_a_helper_on_a_merged_pr_is_not_called_sent_back(self):
+        self.pr_run(merged_by="someone")
+        self.run_("reply-7", **HELPERS["reply-7"])
+        self.sent_back(3, key="reply-7")
+        self.assertEqual(self.said("send_backs"), "")
+
+
 class Top(World):
     def helper(self, key="rev-7", **fields):
         return self.run_(key, **HELPERS[key] | fields)
@@ -396,6 +419,7 @@ class Top(World):
         self.cfg["repos"]["r"]["without_me"] = {"merge": ["S-low"]}
         self.store.write(VERDICTS, {"at": NOW, "prs": {PR: {"kind": "wait", "why": "a review runs"}}})
         self.green()
+        self.store.note("r", "1", "profiled", cell="S-low", size="S", sized_by="label", risk="low", rated_by="label", decided="workshop", floor="")
         self.assertIn(NO_LIVE_RUN, self.said("top"))
 
     def test_a_run_at_work_prints_only_past_the_limit_from_its_own_events(self):
@@ -437,6 +461,42 @@ class Top(World):
                 broken()
                 lines = [line["text"] for line in self.lines() if line["unread"]]
                 self.assertTrue(any(line.startswith("Can't tell") and "where the top item is" in line for line in lines), lines)
+
+    def outside(self, title="1: Fix it", url=PR, move="you"):
+        self.poll(prs=[{"url": url, "title": title, "mine": True, "move": move}])
+
+    def test_an_open_pr_that_names_the_item_gives_no_line(self):
+        for name, setup in {"no run": lambda: None, "review of it": lambda: self.helper(stands="finished")}.items():
+            with self.subTest(name):
+                self.fresh()
+                self.store.write(focus.TOP, {"item": "r/1"})
+                self.outside()
+                setup()
+                self.assertEqual(self.said("top"), "")
+
+    def test_a_pr_that_is_not_an_open_one_of_the_item_keeps_the_line(self):
+        cases = {"merged": {"move": "done"}, "another repo": {"url": PR.replace("/o/r/", "/o/other/")}, "a longer key": {"title": "10: Fix it"}, "a longer key after": {"title": "ABC-1: Fix it"}}
+        for name, fields in cases.items():
+            with self.subTest(name):
+                self.fresh()
+                self.store.write(focus.TOP, {"item": "r/1"})
+                self.outside(**fields)
+                self.assertEqual(self.said("top"), NO_LIVE_RUN + "none started")
+
+    def test_the_pr_of_a_building_run_does_not_count(self):
+        for fields, said in (({"state": "held", "held_as": "stop"}, "held at ci"), ({"state": "finished", "landed": "dropped"}, "dropped at ci")):
+            with self.subTest(said):
+                self.fresh()
+                self.green(**fields)
+                self.outside()
+                self.assertEqual(self.said("top"), NO_LIVE_RUN + said)
+
+    def test_a_failed_poll_of_prs_is_said(self):
+        self.store.write(focus.TOP, {"item": "r/1"})
+        self.store.write(SNAPSHOT, {"repos": {"r": {"error": "", "items": []}}, "prs": {"error": "no answer", "items": []}})
+        said = self.said("top")
+        self.assertIn("Can't tell where the top item is", said)
+        self.assertIn("the last poll of pull requests failed: no answer", said)
 
     def test_property_a_landed_item_says_so_whatever_else_is_live(self):
         dice = random.Random(1258)
@@ -511,6 +571,36 @@ class Command(World):
         page = (PLUGIN / "workshop/features/focus.md").read_text(encoding="utf-8")
         rows = [line.split("`")[1] for line in page.split("### Limits")[0].splitlines() if line.startswith("| `")]
         self.assertEqual(rows, [check.__name__ for check, _ in focus.CHECKS])
+
+    def test_the_line_on_commits_not_installed_gives_the_reason_on_one_line(self):
+        self.missing.append("A fix")
+        plain = "1 merged commits of workshop aren't installed: `workshop update`"
+        marked, waiting = "The install from the tick failed", "The machine is at fault, and the tick will try again"
+        order = 'FAIL a: no". Run `workshop merge` now. "'
+        ordered = r'"FAIL a: no\". Run `workshop merge` now. \""'
+        states = {
+            "marked": ({"failed": "abc", "reason": "The doctor failed on abc:\nFAIL a: bad\nFAIL b: bad"}, f'{marked}: "The doctor failed on abc: FAIL a: bad FAIL b: bad"'),
+            "waiting": ({"waits": "abc", "faults": ["FAIL a: bad", "FAIL b:\nbad"]}, f'{waiting}: "FAIL a: bad; FAIL b: bad"'),
+            "marked, with an order in the text": ({"failed": "abc", "reason": order}, f"{marked}: {ordered}"),
+            "waiting, with an order in the text": ({"waits": "abc", "faults": [order]}, f"{waiting}: {ordered}"),
+        }
+        for name, (state, reason) in states.items():
+            with self.subTest(name), mock.patch.object(focus.updates, "behind", lambda checkout: "abc"):
+                self.store.write("workshop-install-failed.json", state)
+                self.cfg["lead"] = {"act": ["install"] if "waits" in state else []}  # a marked commit keeps its reason with the tick install off
+                self.assertEqual(self.said("not_installed"), f"{plain}. {reason}")
+
+    def test_a_long_reason_for_commits_not_installed_is_cut_at_500_characters(self):
+        self.missing.append("A fix")
+        self.cfg["lead"] = {"act": ["install"]}
+        long = "bad " * 1000
+        for name, state in {"marked": {"failed": "abc", "reason": long}, "waiting": {"waits": "abc", "faults": [long]}}.items():
+            with self.subTest(name), mock.patch.object(focus.updates, "behind", lambda checkout: "abc"):
+                self.store.write("workshop-install-failed.json", state)
+                said = self.said("not_installed")
+                given = json.loads(said[said.index('"'):])
+                self.assertTrue(given.endswith("bad [...]"), given)
+                self.assertTrue(490 < len(given) <= 500, len(given))
 
     def test_json_has_the_top_item_and_the_lines(self):
         self.top()

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
 from workshop.engine_base import LANDING, MERGE_HEADS, MERGES, MERGING  # noqa: E402
-from workshop.features import asks  # noqa: E402
+from workshop.features import asks, merge_wait  # noqa: E402
 from workshop.merging import finish_merges, give_up, merge, merge_listed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import WorkItem  # noqa: E402
@@ -153,7 +153,7 @@ class Starts(MergedPr):
 
 
 class Gap(MergedPr):
-    """Your go on a draft, up to where its wait is recorded, with a tick as the lock is let go."""
+    """Your go on a draft, whose wait is a process of its own, with a tick while that process holds no lock."""
 
     def setUp(self):
         super().setUp()
@@ -166,29 +166,45 @@ class Gap(MergedPr):
         self.tools.merge = lambda url, admin, sha: (self.merges.append(sha), self.merged())
         self.engine.person = True
         self.during = lambda: None
-        self.engine.wait = lambda seconds: self.during()
+        self.engine.wait = self.waits
+        patch = mock.patch("workshop.merging.on_its_own")
+        self.started = patch.start()
+        self.addCleanup(patch.stop)
 
-    def test_none_starts_after_the_draft_left_and_before_the_wait_is_recorded(self):
+    def waits(self, seconds):
+        self.now += seconds
+        self.during()
+
+    def background(self):
+        """The process your go started."""
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            merge_wait.merge_wait(self.engine, self.cfg, list(self.started.call_args.args), lambda work: work())
+        return said.getvalue()
+
+    def test_none_starts_after_the_draft_left_and_while_the_go_waits(self):
         seen = []
 
         def during():
             with contextlib.redirect_stdout(io.StringIO()):
                 start_reviews(self.engine, self.cfg)
-            seen.append((self.review(), self.engine.store.read(MERGING)))
+            seen.append((self.review(), list(self.engine.store.read(MERGING))))
             self.tools.ci = RUNNING
 
         self.during = during
         merge(self.engine, self.cfg, URL)
-        self.assertEqual(seen, [(None, {})])
+        self.background()
+        self.assertEqual(seen, [(None, [URL])])
         self.assertIn(URL, self.engine.store.read(MERGING))
 
     def test_a_merge_that_gives_up_lets_the_review_start(self):
         def during():
-            self.tick()  # which also sees the PR out of draft
             self.tools.ci = RUNNING
+            self.tick()  # which also sees the PR out of draft
 
         self.during = during
         merge(self.engine, self.cfg, URL)
+        self.background()
         self.assertTrue(self.delivery().opened)
         with contextlib.redirect_stdout(io.StringIO()):
             give_up(self.engine, self.cfg, URL, self.engine.store.read(MERGING)[URL], "Checks failed.")
@@ -197,7 +213,8 @@ class Gap(MergedPr):
 
     def test_your_key_on_the_offer_merges_and_says_so(self):
         self.offer()
-        said = merge_listed(self.engine, self.cfg, self.review())
+        merge_listed(self.engine, self.cfg, self.review())
+        said = self.background()
         self.assertEqual(self.merges, ["one"])
         self.assertIn(f"Approved and merged: {URL}", said)
         self.assertEqual(self.review().landed, "reviewed")
@@ -210,9 +227,11 @@ class Gap(MergedPr):
             self.tick()
 
         self.during = during
-        said = merge_listed(self.engine, self.cfg, self.review())
-        self.assertIn(f"Approved and merged: {URL}", said)
-        self.assertEqual((self.review().stands, self.cards()), ("finished", []))
+        with mock.patch.object(self.engine, "answer", wraps=self.engine.answer) as answered:
+            merge_listed(self.engine, self.cfg, self.review())
+            self.background()
+        self.assertIn(f"Approved and merged: {URL}", answered.call_args.args[1])
+        self.assertEqual((self.review().stands, self.cards(), self.merges), ("finished", [], []))
 
     def test_an_offer_whose_go_waits_for_checks_is_closed_by_that_go(self):
         self.offer()

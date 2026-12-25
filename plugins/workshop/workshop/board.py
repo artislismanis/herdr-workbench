@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from . import followups, hidden, stopcards, work_item_copy
 from .backlog import SNAPSHOT
-from .boardlog import OWN, Record, stopped_at
+from .boardlog import OWN, Record
 from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Landing, Line, Row, Span, Standing, Work, ago, backlog, log_figures, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, work_item_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
@@ -34,6 +34,8 @@ from . import settle
 from .settle import SETTLED, SNOOZED, Hold
 from .stopcards import ACCEPTS_HOOKS, ANSWERS, APPLY_EDIT, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed, with_talk  # noqa: F401  # tests import some from here
 from .shell import ToolError
+from .stops import SAID_MOVED, mark
+from .tools import HANDED_STOP
 from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
 from .throttle import hours_of
@@ -169,7 +171,7 @@ class Board:
         self.follow: dict[str, Ask | None] = {}  # the runs whose answer was sent, each with any offer of a standing decision
         self.answered_at: dict[str, tuple[str, ...]] = {}  # the stop each of those was answered at
         self.refused: list[str] = []  # runs whose queued answer was refused, for the screen's thread to draw
-        self.checks: dict[tuple[str, ...], tuple[tuple[str, ...], Callable[[], None] | None, tuple[str, ...], tuple[str, Ask | None] | None]] = {}  # a command's stop, log, your words, and what follows it
+        self.checks: dict[tuple[str, ...], tuple[tuple[str, ...], tuple[Callable[[], None], ...], tuple[str, ...], tuple[str, Ask | None] | None]] = {}  # a command's stop, logs, your words, and what follows it
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
         self.rating: dict[str, Any] = {}  # what was found for the work item whose size is being asked
         self.moved: tuple[str, str] | None = None  # a PR whose merge was refused, and its head now, to ask about again
@@ -910,10 +912,8 @@ class Board:
 
 
     def stop_of(self, run: Run, events: list[dict[str, Any]] | None = None) -> tuple[str, ...]:
-        """A gate asks the same words each round, and two gates can ask them in one second, so when and where it stopped count too."""
-        if run.your_turn:  # no event is logged for a turn, so only its own time tells two apart
-            return "turn", str(run.step), str(run.turn_at)
-        return stopped_at(self.events_of(run) if events is None else events)[0], str(run.step), run.reason
+        """The mark says whether two stops are one, as it does for the command. The step and reason are part of it, and are here to be read."""
+        return mark(run, self.events_of(run) if events is None else events), str(run.step), run.reason
 
     def stop_now(self, key: str) -> tuple[str, ...]:
         """The stop the run is at on disk, or empty where it takes no answer. It leaves the board's own lists alone, as a command's thread asks too."""
@@ -1151,7 +1151,7 @@ class Board:
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 log = self.log_answer(asking, typing, command)
                 self.asking, self.series = None, False
-                self.send(TALK, asking.key, stop=asking.stop, log=log)
+                self.send(TALK, asking.key, stop=asking.stop, logs=(*asking.logs, log))
                 return
             if words or not typing:
                 self.drafts.pop((asking.key, asking.command, asking.stop), None)
@@ -1161,6 +1161,7 @@ class Board:
                     self.open_from(asking, card._replace(wrote=wrote), typing, command)  # logged once a step is picked, and so sent
                     return
                 log = self.log_answer(asking, typing, command)
+                logs = (*asking.logs, log)
                 if command in (CHOOSE_REPO, CHOOSE_SIZE):
                     log()
                     (self.ask_what_to_prepare if command == CHOOSE_REPO else self.ask_risk)(words)
@@ -1171,8 +1172,7 @@ class Board:
                         asking, self.queue = asking._replace(command=command), [one._replace(command=command) for one in self.queue]
                     self.given.append((asking.asked, command, words))
                     if self.queue:
-                        log()
-                        self.begin_note(self.queue.pop(0)._replace(wrote=wrote))
+                        self.begin_note(self.queue.pop(0)._replace(wrote=wrote, logs=logs))
                         return
                     notes = [(asked, note) for asked, _, note in self.given if note]
                     command, words = joined(asking.command, self.given)
@@ -1182,9 +1182,8 @@ class Board:
                 elif command == CHOOSE_STEP:  # the options' words are the step
                     command, words, flags = f"send-to {words}", asking.flags[0], ()
                 elif command.startswith("send-to ") and self.series and run and (card := self.step_ask(run, words)):
-                    log()
                     self.series = False
-                    self.begin_note(card._replace(stop=asking.stop, wrote=wrote))
+                    self.begin_note(card._replace(stop=asking.stop, wrote=wrote, logs=logs))
                     return
                 self.asking, self.series = None, False
                 if command == "merge-listed" and run and not set(self.listed_heads(run)) <= set(asking.context):
@@ -1198,7 +1197,7 @@ class Board:
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
                     self.sizing.append(words)
-                self.send(*spell(command, asking.key, *flags, words), stop=asking.stop, log=log, wrote=wrote, then=(asking.key, offer))
+                self.send(*spell(command, asking.key, *flags, words), stop=asking.stop, logs=logs, wrote=wrote, then=(asking.key, offer))
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             self.choice = max(0, min(self.choice + (1 if key == curses.KEY_DOWN else -1), len(asking.options) - (not asking.typed)))
         elif key in BACKSPACES:
@@ -1277,7 +1276,7 @@ class Board:
 
     def open_from(self, asking: Ask, opened: Ask, typing: bool, command: str) -> None:
         """A second card holds to the stop of the first, and logs the pick that opened it once it sends."""
-        opened = opened._replace(stop=asking.stop)
+        opened = opened._replace(stop=asking.stop, logs=asking.logs)
         self.opener = (opened, self.pick(asking, typing, command)) if asking.counted else None
         since = self.record.card
         self.begin_note(opened)
@@ -1330,16 +1329,13 @@ class Board:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def send(self, *args: str, stop: tuple[str, ...] = (), log: Callable[[], None] | None = None, wrote: tuple[str, ...] = (), then: tuple[str, Ask | None] | None = None) -> None:
-        """Commands can take a while on GitHub or Jira, so the board keeps drawing, and a key pressed meanwhile waits its turn. The same command twice runs once. One with a `stop` is checked again as its turn comes, and logged only if it goes. `then` is the run to carry on with and its offer, held only once the command has gone."""
+    def send(self, *args: str, stop: tuple[str, ...] = (), logs: tuple[Callable[[], None], ...] = (), wrote: tuple[str, ...] = (), then: tuple[str, Ask | None] | None = None) -> None:
+        """Commands can take a while on GitHub or Jira, so the board keeps drawing, and a key pressed meanwhile waits its turn. The same command twice runs once. One with a `stop` is checked again as its turn comes, and by the command under its lock. `logs` run once it has, unless the stop had moved. `then` is the run to carry on with and its offer, held only once the command has gone."""
         with self.sending:
             if args in self.pending:
                 return
-            if log and not self.refreshing:
-                log()
-                log = None
-            if stop or then:
-                self.checks[args] = stop, log, wrote, then
+            if stop or then or logs:
+                self.checks[args] = stop, logs, wrote, then
             self.pending.append(args)
             if self.refreshing:
                 return
@@ -1353,18 +1349,27 @@ class Board:
                     self.refreshing = False
                     return
                 args = self.pending[0]
-                stop, log, wrote, then = self.checks.get(args, ((), None, (), None))
+                stop, logs, wrote, then = self.checks.get(args, ((), (), (), None))
             unsent = wrote
             try:
-                if stop and self.stop_now(args[1]) != stop:  # nothing is drawn here, as that would race your keys
-                    self.say_moved(args[1], wrote)
-                    self.refused.append(args[1])
-                    self.finished(args)
+                if stop and self.stop_now(args[1]) != stop:
+                    self.turn_down(args, wrote)
                     continue
                 unsent = ()
-                if log:
+                handed = HANDED_STOP.set(stop[0] if stop else "")
+                try:
+                    said = self.engine.tools.workshop(*args)
+                except STOPS as failed:
+                    if stop and SAID_MOVED.search(str(failed)):  # it moved while the command waited for the lock
+                        self.turn_down(args, wrote)
+                        continue
+                    for log in logs:
+                        log()
+                    raise
+                finally:
+                    HANDED_STOP.reset(handed)
+                for log in logs:
                     log()
-                said = self.engine.tools.workshop(*args)
                 if then:
                     key, offer = then
                     if stop:  # the keep offer has none. Set before `follow`, which the screen's thread reads
@@ -1385,6 +1390,12 @@ class Board:
                         self.moved = args[1], found[1]
                     self.catch_up()  # the row still shows the old head
             self.finished(args)
+
+    def turn_down(self, args: tuple[str, ...], wrote: tuple[str, ...]) -> None:
+        """An answer whose stop has moved. Nothing is drawn here, as that would race your keys."""
+        self.say_moved(args[1], wrote)
+        self.refused.append(args[1])
+        self.finished(args)
 
     def finished(self, args: tuple[str, ...]) -> None:
         with self.sending:

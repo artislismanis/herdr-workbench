@@ -231,6 +231,17 @@ class Listed(unittest.TestCase):
                 self.assertIn(f"Decision {number} is gone.", err)
                 self.assertEqual((sent.call_count, len(self.decided()) - before), (1, 1))
 
+    def test_an_answer_command_that_waited_never_lands_on_the_next_question(self):
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}")
+
+        def asks_again(engine, run, *args, **kwargs):
+            self.store.event(run, "wait", reason=run.reason)
+            return run
+
+        with mock.patch("workshop.engine.Engine.answer", autospec=True, side_effect=asks_again) as sent, mock.patch("workshop.engine.Engine.explain", return_value=""):
+            code, _, err = self.overtaken(("answer", "r/1", "The first one"), "answer", "r/1", "The second one")
+        self.assertEqual((code, sent.call_count, [e["choice"] for e in self.decided()]), (1, 1, ["The first one"]), err)
+
     def test_a_go_that_waited_never_merges_a_head_nobody_saw(self):
         run = self.stop("1", stands="wait", step=2, reason="Merge these?")
         folder = self.store.files(run)
