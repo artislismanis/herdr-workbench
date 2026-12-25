@@ -35,6 +35,14 @@ A second `test` or `test setup` answer for that line stops the run at `proof`. T
 
 `workshop pass` passes each done line that failed. `workshop send-to <key> acceptance-tests` writes the tests again. You asked for that rewrite, so workshop doesn't count it.
 
+The writer you send for gets `rewrite.md` too. It says which tests the check found wrong.
+
+## A stopped rewrite keeps the last tests
+
+A writer can stop before it hands a rewrite back. You can pass that stop or send the work on.
+
+The next `proof` runs the tests from before the rewrite. The wrong test is one of them, so the run can stop again.
+
 ## Reasons that quote a test
 
 The check can quote a test or its log in a reason. It can name a path, an id or a word of one. Workshop leaves such a reason out. `proof.md` then says the hidden test fails, as usual.

@@ -115,6 +115,30 @@ def rewrite(engine: Any, run: Run, step: dict[str, Any], wrong: dict[int, tuple[
     run.step, run.phase, run.next_prompt, run.sent_back = run.index_of(hidden.STEP), "", "", ""
 
 
+def pending(folder: Path) -> bool:
+    """Whether a test the check found wrong has yet to be written again."""
+    return (folder / REASONS).exists()
+
+
+def writer_done(folder: Path, tasks: str, passed: bool) -> None:
+    """A rewrite a person passes stays unfinished, so `proof` puts the last set back."""
+    if passed and pending(folder):
+        return
+    hidden.finish(folder, tasks)
+    if not (folder / hidden.UNFINISHED).exists():
+        (folder / REASONS).unlink(missing_ok=True)
+
+
+def restore(folder: Path) -> None:
+    """For `proof`: a rewrite that never finished would leave it no hidden test to run."""
+    if pending(folder) and (folder / hidden.UNFINISHED).exists():
+        hidden.put_back(folder)
+
+
+def attempt_ended(engine: Any, run: Run) -> None:
+    (engine.store.files(run) / hidden.FOLDER / REASONS).unlink(missing_ok=True)
+
+
 def repeated(folder: Path, report: str, public: str) -> list[str]:
     """A problem for each text of the writer, which the builder can read, that gives away a test or a reason of the check."""
     path = folder / REASONS

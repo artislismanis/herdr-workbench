@@ -146,7 +146,10 @@ class Proof:
 
     def _lay_hidden(self, run: Run) -> None:
         """Copies the hidden tests into the worktree, always from the run's folder, so an edit to an earlier copy can't make one pass."""
+        from .features import hidden_check  # here, as `workshop update` loads no feature file
+
         folder, work = self.store.files(run) / hidden.FOLDER, Path(run.worktree)
+        hidden_check.restore(folder)
         entries = hidden.entries(folder)
         if entries is None:
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as their manifest is missing or unusable."]

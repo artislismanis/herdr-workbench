@@ -125,6 +125,19 @@ def set_aside(folder: Path) -> None:
         path.rename(kept / path.name)
 
 
+def put_back(folder: Path) -> None:
+    """The newest kept set, in place of an unfinished one. Copied first, so a tick killed here does it again."""
+    if not (kept := earlier(folder)):
+        return
+    set_aside(folder)
+    shutil.copytree(kept[-1] / TREE, folder / TREE, symlinks=True, dirs_exist_ok=True)
+    for name in (MANIFEST, PLAN):
+        if (path := kept[-1] / name).exists():
+            shutil.copyfile(path, folder / name)
+    (folder / UNFINISHED).unlink()
+    shutil.rmtree(kept[-1])
+
+
 def begin(folder: Path) -> None:
     set_aside(folder)
     folder.mkdir(parents=True, exist_ok=True)
