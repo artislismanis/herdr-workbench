@@ -210,13 +210,15 @@ class AnyOrder(OnAPr):
             run = self.engine.advance(run)
             run.resolving = True
             since, old_looks, ours, step = self.now, pick.randint(0, 5), self.tools.head(self.tools.work), run.step
-            pushes, starts = self.tools.pushes, len(self.tools.ci_started)
+            pushes, starts, waiting = self.tools.pushes, len(self.tools.ci_started), False
             for look in range(old_looks + 8):
                 stale = look < old_looks
                 self.tools.ci_head = "old1" if stale else ours
                 self.tools.ci = pick.choice([[], self.RED, self.GREEN])
                 self.now += pick.randint(1, 600)
-                caught_up, waited = not stale and run.stale_head == ours, self.now - since
+                waited = self.now - since
+                caught_up = not stale and waiting
+                waiting = stale and (waiting or waited >= CI_SETTLE)
                 self.engine.save(run)
                 run = self.engine.advance(self.engine.store.load("r", "ci-7"))
                 with self.subTest(turn=turn, look=look, stale=stale, waited=waited, checks=self.tools.ci):
