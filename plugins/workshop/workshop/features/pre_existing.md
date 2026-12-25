@@ -13,21 +13,21 @@
 | Its test fails on both sides for the reason in the finding | It gets [a ticket](#the-ticket-for-an-old-fault) and keeps its label |
 | None of these | [`git blame`](#three-answers-old-touched-or-unchecked) decides |
 
-Each finding of `security` is a security fault. One of `ai-review` is where its summary starts with `Security:`. A repo that won't say if it is public counts as public.
+Each finding of `security` is a security fault. A finding of `ai-review` is one if its summary starts with `Security:`. A repo that won't say if it is public counts as public.
 
-A prompt that never asked for the `Breaks:` line gets the first rule and `git blame` alone. That can be a prompt of your own.
+A prompt of your own may not ask for the `Breaks:` line. Its findings then get the first rule and `git blame` alone.
 
 ## The Breaks line of a finding
 
 The reviewer gives each `pre-existing` finding one line. It names the requirement of the ticket or the part of the plan that the fault keeps from working. `Breaks: none` says there is none.
 
-Case, bold, a list mark and a last full stop don't matter. Two lines or an empty one block, as a missing one does. A line in a code block doesn't count.
+Case, bold, a list mark and a last full stop don't matter. A finding with two such lines blocks. So does one with an empty line or none. A line in a code block doesn't count.
 
 ## Two runs of the test, one a side
 
-A repo with a `test` command and a `qa` step gets this. The reviewer writes a new test file for the finding, as [for a `blocking` one](../../../../docs/reference/pipelines.md#tests-for-blocking-findings). That of `security` goes under `finding-tests/security/` in the folder of the run.
+A repo with a `test` command and a `qa` step gets this. The reviewer writes a new test file for the finding, as [for a `blocking` one](../../../../docs/reference/pipelines.md#tests-for-blocking-findings). A test from `security` goes under `finding-tests/security/` in the folder of the run.
 
-Workshop swaps in the files from where the branch left its base. It adds the test and runs it. Then it does the same with the files of the branch. Each run has the time limit of a `proof` run. The files of the change go back after each run and at any stop. No agent works in between.
+Workshop puts the files from where the branch left its base into the worktree. It adds the test and runs it. Then it does the same with the files of the branch. Each run has the time limit of a `proof` run. The files of the branch go back after each run and at any stop. No agent works in between.
 
 `git blame` decides where the test shows nothing:
 
@@ -42,16 +42,16 @@ A note while a test runs stops the test. The review then starts again with your 
 
 ## The ticket for an old fault
 
-Workshop files it before the run goes on. A model writes the title, the fix, the size and the risk. The ticket also holds the finding, its place and the whole test. Its done line is that the test passes. On GitHub it gets the `bug` label. It never gets the label that queues it.
+Workshop files the ticket before the run goes on. A model writes the title, the fix, the size and the risk. The ticket also holds the finding, its place and the whole test. Its done line is that the test passes. On GitHub it gets the `bug` label. It never gets the label that queues it.
 
 Where an open ticket holds the same fault, workshop links that one instead. Each ticket has a mark in its text. If workshop is cut off after filing, it finds the ticket by that mark.
 
 These make the finding `blocking`, and `check_failed` says why:
 
 - The repo is public, and the finding or its test holds a secret, a home folder path or an email address
-- The tracker refuses, or its open tickets can't be read
+- Workshop can't file with the tracker or read its open tickets
 - The draft of the ticket can't be used
-- A run on a PR has no one delivery run behind it
+- The run is on a PR, and workshop can't trace it to a single delivery run
 
 Workshop tries once a round. The PR text lists each ticket under `## Old faults`. The handover gives it beside the finding. After the merge, that finding gets no draft.
 
