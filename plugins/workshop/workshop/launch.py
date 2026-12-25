@@ -479,10 +479,17 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     ladder, budget = fix_ladder(engine, cfg, name, url)
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True, ladder=ladder, budget=budget)
 
+def builds_pr(engine: Engine, run: Run, url: str) -> bool:
+    """Whether the run builds this PR. A restarted run has no link until `open-pr`, so GitHub is asked by its branch."""
+    pr = run.pr
+    if not pr and run.branch and pr_key(url).startswith(f"{github_repo(Path(run.repo_path)).lower()}#"):
+        pr = engine.tools.find_pr(Path(run.repo_path), run.branch)
+    return pr_key(pr) == pr_key(url)
+
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     """A fix of the PR's clash, refused while the run that opened the PR is at work: docs/how-to/review-a-pr.md, "Keeping a PR green"."""
     name, number = repo_of(cfg, url)
-    if own := next((run for run in engine.store.all() if run.status == "running" and delivers(run) and pr_key(run.pr) == pr_key(url)), None):
+    if own := next((run for run in engine.store.all() if run.status == "running" and delivers(run) and builds_pr(engine, run, url)), None):
         raise ToolError(f"{own.repo}/{own.key} opened {url} and is at work, so it fixes the clash itself. Try again once that run has finished or stopped.")
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()

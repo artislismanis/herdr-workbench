@@ -98,6 +98,24 @@ class Command(OwnRunCase):
         code, said = self.fix_conflict()
         self.assertEqual((code, self.fixes()), (0, ["conflict-9"]), said)
 
+    def test_a_run_with_no_link_is_matched_by_the_pr_of_its_branch(self):
+        for found, there, refused in ((URL, "o/r", True), (URL, "O/R", True), (OTHER, "o/r", False), ("", "o/r", False), (URL, "o/other", False)):
+            with self.subTest(found=found, there=there):
+                self.setUp()
+                self.tools.find_pr = mock.Mock(return_value=found)
+                self.save(repo="copy", repo_path="/copy", pr="", branch="workshop/DE-1")
+                with mock.patch("workshop.launch.github_repo", side_effect=lambda path, there=there: there if path == Path("/copy") else "o/r"):
+                    code, said = self.fix_conflict()
+                self.assertEqual((code, self.fixes()), (1, []) if refused else (0, ["conflict-9"]), said)
+                self.assertEqual(self.tools.find_pr.called, there != "o/other")
+
+    def test_no_fix_starts_where_github_cannot_say_which_pr_a_branch_has(self):
+        self.tools.find_pr = mock.Mock(side_effect=ToolError("no answer"))
+        self.save(pr="", branch="workshop/DE-1")
+        code, said = self.fix_conflict()
+        self.assertEqual((code, self.fixes()), (1, []))
+        self.assertIn("no answer", said)
+
     def test_a_second_try_is_refused_the_same_way_and_the_last_fix_is_untouched(self):
         self.save("conflict-9", status="done", fixing=True, resolving=True)
         folder = self.engine.store.files(self.engine.store.load("repo", "conflict-9"))
