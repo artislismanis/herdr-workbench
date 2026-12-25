@@ -1,8 +1,84 @@
-# One word for each kind of stop. `pass`, `reject` and `retry --to` change shape, so they are hand edits.
+# One word for each kind of stop. `pass` becomes `override`, and the old `override` of a start is `over-cap`.
+[strings]
+"pass" = "override"
+
+[code]
+'note("repo", "DE-1", "passed"' = 'note("repo", "DE-1", "overridden"'
+'[("override", ""), ("restart", "")]' = '[("over-cap", ""), ("restart", "")]'
+'event(self.run_, "passed"' = 'event(self.run_, "overridden"'
+'back("B", by="approve"' = 'back("B", by="approve"'
+'e["type"], e["step"], e["by"]) == ("passed"' = 'e["type"], e["step"], e["by"]) == ("overridden"'
+'"rejected", "passed", "sent' = '"rejected", "overridden", "sent'
+'log(self.store, "11", "passed"' = 'log(self.store, "11", "overridden"'
+'logged("passed")' = 'logged("overridden")'
+'("passed", "tasks", by)' = '("overridden", "tasks", by)'
+'else "pass"' = 'else "pass"'
+"else 'pass'" = "else 'pass'"
+'"pass" if scored' = '"pass" if scored'
+'"Keeps lines", "pass"' = '"Keeps lines", "pass"'
+'("A", "pass")' = '("A", "pass")'
+'wrap_code("pass")' = 'wrap_code("pass")'
+'spawn("pass")' = 'spawn("pass")'
+'scripted(self.tmp, "pass")' = 'scripted(self.tmp, "pass")'
+"scripted(self.tmp, 'pass')" = "scripted(self.tmp, 'pass')"
+'"", "fix", "fix", "on-red"' = '"", "held", "held", "on-red"'
+'"engine_interventions.py", "_drop", "status", "done"' = '"engine_interventions.py", "_drop", "stands", "finished"'
+'"writer", "pass", "block"' = '"writer", "pass", "block"'
+'op in ("pass", "block")' = 'op in ("pass", "block")'
+'op == "pass"' = 'op == "pass"'
+'("pass", "fail", "unverified")' = '("pass", "fail", "unverified")'
+'row["status"] == "pass"' = 'row["status"] == "pass"'
+'_intervened(run, "override", "")' = '_intervened(run, "over-cap", "")'
+'("answer", "retry", "pass", "reject", "override", "talk")' = '("answer", "retry", "override", "reject", "over-cap", "talk")'
+'"talk", "override", "restart"' = '"talk", "over-cap", "restart"'
+'("override", "pass", "restart", "resume", "retry")' = '("over-cap", "override", "pass", "restart", "resume", "retry")'
+'("over-cap", "override", "pass", "restart", "resume", "retry")' = '("over-cap", "override", "pass", "restart", "resume", "retry")'
+'event(run, "passed"' = 'event(run, "overridden"'
+'_log_answer(run, "passed"' = '_log_answer(run, "overridden"'
+'e["type"] == "passed"' = 'e["type"] == "overridden"'
+'("rejected", "passed")' = '("rejected", "overridden")'
+'("sent_back", "sent_to", "passed")' = '("sent_to", "overridden")'
+'("stepped_up", "passed")' = '("stepped_up", "overridden")'
+'event("sent_back"' = 'event("sent_to"'
+'event("passed"' = 'event("overridden"'
+'ev("sent_back"' = 'ev("sent_to"'
+'ev("passed"' = 'ev("overridden"'
+'on("sent_back"' = 'on("sent_to"'
+'on("passed"' = 'on("overridden"'
+'events(run, "passed"' = 'events(run, "overridden"'
+'kind == "sent_back"' = 'kind == "sent_to"'
+'{"type": "sent_back"' = '{"type": "sent_to"'
+'by=by, step=step, verdict' = 'sender=by, step=step, verdict'
+'by=by, step="implement", verdict' = 'sender=by, step="build", verdict'
+'by="qa", verdict' = 'sender="qa", verdict'
+'by="proof", verdict' = 'sender="proof", verdict'
+'by="ai-review", verdict' = 'sender="ai-review", verdict'
+'by="ci", verdict' = 'sender="ci", verdict'
+'by="approve", verdict' = 'sender="approve", verdict'
+'by="verify", verdict' = 'sender="verify", verdict'
+'by="copilot", verdict' = 'sender="copilot", verdict'
+'by="security", verdict' = 'sender="security", verdict'
+'by="implement", verdict' = 'sender="build", verdict'
+'kind == "passed"' = 'kind == "overridden"'
+'("claimed", "step", "sent_back", "sent_to", "passed",' = '("claimed", "step", "sent_to", "overridden",'
+'"passed": Event' = '"overridden": Event'
+
 [words]
+'| `waiting` | A run waits for the person, and still does |' = '| `held`, with a `held_as` of `wait` | A run waits for the person, and still does |'
+'send_back_cause sent_back sent_to shadow' = 'send_back_cause sent_to shadow'
+'type=~\"sent_back|sent_to\"' = 'type=\"sent_to\"'
+'type=~\"parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\"' = 'type=~\"held|intervened|answered|approved|rejected|retried|resumed|overridden|unparked|dropped|claimed|landed\" | held_as!=\"limit\"'
+'type=\"held\"' = 'held_as=\"limit\"'
+"type IN ('parked', 'waiting')" = "type = 'held'"
 "--override" = "--over-cap"
 "workshop pass" = "workshop override"
 "/ai pass" = "/ai override"
+"`pass`" = "`override`"
+"`pass`, `drop`, `resume`, `approve`, `reject`, `talk`, `override`" = "`override`, `drop`, `resume`, `approve`, `reject`, `talk`, `over-cap`"
+"pass <[repo/]key>" = "override <[repo/]key>"
+
+[keep]
+phrases = ["each `pass`, `fail`", "| `pass` |", "a `pass` row", "Original ticket", "(ticket)", "(repo, ticket", "(ticket, ", '\(ticket\)', "ticket: 1 judged", "ticket: 2 judged", "ticket: 5 judged", "ticket: 6 judged", "ticket: {judged}", "reset-auto r ticket", "ticket from yours", "ticket pipeline has no", "ticket: 4 judged", "ticket: workshop has no step called", "ticket\nfi", "Lead time", "class Lead", "Lead cost](", "Lead spend", "Lead cost", "Lead x", "Lead r--1", "Lead {", "Lead repo--", "Lead starts agents", "ticket pipeline:", "no pipeline called ticket", "ticket: steps is a list", "| ticket!=", "| ticket!~", "291 ticket", "283 ticket"]
 
 [saved.events]
 "passed" = "overridden"
