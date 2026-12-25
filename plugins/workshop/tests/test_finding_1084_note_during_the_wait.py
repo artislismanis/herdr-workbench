@@ -10,7 +10,7 @@ from workshop.shell import Limited
 
 class NoteDuringTheWait(Noted):
     def test_a_changed_done_line_leaves_the_hold_said(self):
-        run = self.to_implement()
+        run = self.to_build()
         run = self.engine._send_back(run, "", "acceptance-tests", stopped=True, go=False)
         run.phase = ""
         limit = Limited("used up")
@@ -19,7 +19,7 @@ class NoteDuringTheWait(Noted):
         self.engine.save(run)
         with mock.patch("workshop.engine.github_held", return_value=True):
             run = self.leave("--done-line", "1", NEW)
-        self.assertEqual((run.status, run.current["id"]), ("running", "acceptance-tests"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "acceptance-tests"))
         self.assertTrue(not run.github_until or run.held.startswith("GitHub's hourly limit"), f"held until {run.github_until}, but says {run.held!r}")
 
 

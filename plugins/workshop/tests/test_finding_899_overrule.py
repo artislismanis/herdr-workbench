@@ -1,4 +1,4 @@
-"""Where the person is asked after a pick of the Lead, their answer lets the run go on."""
+"""Where the person is asked after a pick of the Principal, their answer lets the run go on."""
 import isolation  # noqa: F401
 import sys
 import unittest
@@ -15,10 +15,10 @@ class Overrule(Clashes):
         self.says()
         run = self.ends(self.look(), plan())
         run = self.ends(run, plan())
-        self.assertEqual(run.status, "waiting")
-        run = self.engine.answer(run, "Keep the rule of DE-2, not the pick of the Lead.")
+        self.assertEqual(run.stands, "wait")
+        run = self.engine.answer(run, "Keep the rule of DE-2, not the pick of the Principal.")
         run = self.ends(run, plan(block(settled="DE-2")))
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"))
 
 
 if __name__ == "__main__":

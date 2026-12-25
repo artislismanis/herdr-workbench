@@ -6,7 +6,7 @@
 #   - A commented `# key = value` line shows the default. Leave it commented unless you want something else.
 #   - Sections run from must-have to nice-to-have:
 #       1. Required        repos, and Jira if you use it. Nothing runs without these
-#       2. Team-facing     what other people see on tickets, PRs and chat. Worth a deliberate choice
+#       2. Team-facing     what other people see on work items, PRs and chat. Worth a deliberate choice
 #       3. Enhancements    tuning and extras. Every one is off or sensible without it
 #   - After any change: workshop doctor --no-launch
 
@@ -15,8 +15,8 @@
 # Top-level keys. TOML puts any key under the [table] above it, so these must stay above every table.
 
 # max_active = 2              # agent runs at once. Runs stopped on you don't count. With no free slot, your answer waits unless its agent is alive
-# max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
-# max_load = 0                # 0 is off. While the load on the machine over the last minute is above this, no new tickets or sweeps start. The number of cores is a fair start
+# max_waiting = 0             # 0 is off. At this many items waiting on you, no new work items or sweeps start
+# max_load = 0                # 0 is off. While the load on the machine over the last minute is above this, no new work items or sweeps start. The number of cores is a fair start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
 # max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. docs/reference/cost-and-trust.md, Cost
@@ -35,12 +35,12 @@
 # One [repos.<name>] table per repo. <name> is how workshop and the board name it.
 #
 #   path      required. A git checkout. Run `cd <path> && claude` once to accept folder trust
-#   source    required, unless the repo lists sources. Where tickets come from: github (issues), jira, or markdown (intent files). A command source is listed under sources
-#   label     default "ai". The label that queues a ticket for delivery. Moves show as <label>-<move> on GitHub
+#   source    required, unless the repo lists sources. Where work items come from: github (issues), jira, or markdown (intent files). A command source is listed under sources
+#   label     default "ai". The label that queues a work item for delivery. Moves show as <label>-<move> on GitHub
 #   base      default "main". The branch work starts from and PRs target. Needs origin/<base>
 #
-# A ticket runs only if you were the last person to change it, because ticket text steers the agent.
-# To run one anyway, add the label <label>-override yourself, or: workshop start <repo> <key> --override
+# A work item runs only if you were the last person to change it, because work item text steers the agent.
+# To run one anyway, add the label <label>-override yourself, or: workshop start <repo> <key> --over-cap
 
 # The limits of `workshop focus`, at their defaults. Most are in minutes. `send_backs`, `rework` and `growing` are counts.
 # [focus]
@@ -59,7 +59,7 @@ path = "~/src/my-app"
 source = "github"
 label = "ai"
 # base = "main"
-# needs_labels = true        # a ticket starts only with one size label and one risk label. Default: true for github, false for the rest. A folder never needs them
+# needs_labels = true        # a work item starts only with one size label and one risk label. Default: true for github, false for the rest. A folder never needs them
 
 # The commands workshop runs itself, with no agent and no tokens. They run as you, also on PR
 # branches you review, so only set them on repos you trust.
@@ -77,7 +77,7 @@ label = "ai"
 [repos.my-service]
 path = "~/src/my-service"
 source = "jira"
-label = "ai"                  # a Jira ticket needs this label, a label equal to the table name (my-service), and you as assignee
+label = "ai"                  # a Jira work item needs this label, a label equal to the table name (my-service), and you as assignee
 skip_statuses = ["Backlog"]   # default []. Statuses never picked up
 
 [repos.my-notes]
@@ -85,7 +85,7 @@ path = "~/src/my-notes"
 source = "markdown"
 intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; done ones move to done/
 
-# A repo whose work comes from several places lists `sources` instead of `source`. Each ticket's key then starts with its source's
+# A repo whose work comes from several places lists `sources` instead of `source`. Each work item's key then starts with its source's
 # prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. docs/reference/tickets.md, Several sources
 # [repos.my-tool]
 # path = "~/src/my-tool"
@@ -96,7 +96,7 @@ intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; 
 # provider = "markdown"
 # intents = "~/intents/my-tool"
 # prefix = "md"               # default gh, jira or md. Lower-case letters and digits, and unique in the repo
-# pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's tickets run this one instead. "gated" stops the build after tasks
+# pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's work items run this one instead. "gated" stops the build after tasks
 # # label and skip_statuses can be set here too, where they differ from the repo's
 # [[repos.my-tool.sources]]
 # provider = "command"        # any script you own. Runs `<command> list`, `claim <id>` and `close <id>`; list prints a JSON array of {id, title, body, labels?}
@@ -114,28 +114,28 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
                               # tick timer doesn't see shell variables, so a scheduled tick needs it here
 # route = ["To Do", "In Progress", "Code Review", "Dev Done", "Ready for Release"]
 #                             # only if your board allows moving to the next column only: a longer move walks this list
-# project = "ABC"             # the project key new tickets go in. Needed by sweeps and `workshop prepare <idea>`
+# project = "ABC"             # the project key new work items go in. Needed by sweeps and `workshop prepare <idea>`
 # unblocked = ["Ready for Release"]
-#                             # a blocker in one of these statuses no longer holds a ticket back. Done always counts
+#                             # a blocker in one of these statuses no longer holds a work item back. Done always counts
 # estimate = "T-Shirt Size"   # the name of a select field for the team's estimate. The design talk agrees one of its choices, and workshop sets it on your yes. S sets the choice named S or Small
 
 
 # ══ 2. Team-facing ═══════════════════════════════════════════════════════════════════════════════
 
-# ── Ticket moves on Jira ─────────────────────────────────────────────────────────────────────────
-# The Jira status for each step of a run. A move left out never changes the ticket, so with none of these
-# your tickets stay where they are. GitHub needs nothing: it uses <label>-<move> labels.
+# ── Work item moves on Jira ─────────────────────────────────────────────────────────────────────────
+# The Jira status for each step of a run. A move left out never changes the work item, so with none of these
+# your work items stay where they are. GitHub needs nothing: it uses <label>-<move> labels.
 # [jira.moves]
-# designed = "Refined"              # you said yes to the design. Only a ticket before it on route moves, never one further on
+# designed = "Refined"              # you said yes to the design. Only a work item before it on route moves, never one further on
 # queued = "To Do"                  # you queued it, so it leaves a status in skip_statuses
-# working = "In Progress"           # the run started. A draft PR stays here while you self-review
-# blocked = "Pause/Blocked"         # the run stopped on a question or problem. Comment on the ticket to answer
+# working = "In Progress"           # the run started. A draft PR stays here while you your-review
+# blocked = "Pause/Blocked"         # the run stopped on a question or problem. Comment on the work item to answer
 # review = "Code Review"            # you marked the PR ready
 # approved = "Dev Done"             # approved, not merged
 # preprod = "In Preprod"            # merged to a preprod branch (see environments, section 3)
 # merged = "Ready for Release"      # merged to prod. Later statuses, like Done, belong to your release process
-# dropped = "Won't Do"              # you dropped the run, or a sweep closed the ticket. Sweeps can't close Jira tickets without it
-# done = "Done"                    # an analysis run posted its report. Without it the ticket stays where it is
+# dropped = "Won't Do"              # you dropped the run, or a sweep closed the work item. Sweeps can't close Jira work items without it
+# done = "Done"                    # an analysis run posted its report. Without it the work item stays where it is
 # When the transition into a status requires a Resolution, name it with a table instead:
 # merged = { status = "Done", resolution = "Done" }
 # dropped = { status = "Done", resolution = "Dropped" }
@@ -174,7 +174,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # same permissions, all read-only. Without agent_token_file, builders use your gh login and the doctor warns.
 # docs/reference/safety.md, A token that can't act as you
 # read_only_token_file = "~/.config/workshop/read-only-token"   # a path, never the token itself
-# The Lead tab and workstream leads can use a token of their own, in place of your gh login. So can the
+# The Principal and Leads can use a token of their own, in place of your gh login. So can the
 # workshop commands they run. Pick its permissions in docs/reference/safety.md.
 # lead_token_file = "~/.config/workshop/lead-token"   # a path, never the token itself
 
@@ -208,15 +208,15 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ── Pacing against Claude's limits ───────────────────────────────────────────────────────────────
 # In percent of the limit. In your hours part of the 5h window is kept for you, and so is a reserve of
 # any window that reaches into them. Outside both, work is held only if the 5h window, rising as it has
-# over the last 30 minutes, would reach pause_new_at (tickets) or pause_steps_at (steps) before its reset.
+# over the last 30 minutes, would reach hold_new_at (work items) or hold_steps_at (steps) before its reset.
 # The week always has to last. Running steps always finish.
 # [throttle]
 # work_hours = [8, 18]        # your local time
 # work_days = ["mon", "tue", "wed", "thu", "fri"]
-# pause_new_at = 80           # in your hours, no new tickets at this 5h usage
-# pause_steps_at = 90         # at any hour, no new tickets or agent steps at this 5h usage
+# hold_new_at = 80           # in your hours, no new work items at this 5h usage
+# hold_steps_at = 90         # at any hour, no new work items or agent steps at this 5h usage
 # reserve = 10                # of a 5h window that reaches your hours, at any time in it, this much is kept
-# weekly_pace_margin = 5      # no new tickets this many points ahead of an even 7d pace
+# weekly_pace_margin = 5      # no new work items this many points ahead of an even 7d pace
 # weekly_pace_stop = 15       # no new agent steps this far ahead
 #
 # Hours that differ by day, such as evenings and weekends on a personal plan. This is an example, not a
@@ -226,8 +226,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # sat = [8, 23]
 
 # ── Publishers ───────────────────────────────────────────────────────────────────────────────────
-# Where an approved analysis report goes besides its ticket. A place `<name>: <where>` uses the publisher of
-# that name. Off until you add one. docs/reference/pipelines.md, Analysis tickets
+# Where an approved analysis report goes besides its work item. A place `<name>: <where>` uses the publisher of
+# that name. Off until you add one. docs/reference/pipelines.md, Analysis work items
 # [[publishers]]
 # name = "wiki"
 # command = ["~/bin/post-wiki"]   # gets the report's path on stdin and the place in WORKSHOP_PLACE, and prints the link last
@@ -239,8 +239,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # max_usd = 1
 # [[publishers]]
 # name = "artifact"
-# lead = true                     # the Lead tab publishes the page of the report, on your go. The run waits until the
-#                                 # Lead gives the link with `workshop published`. workshop/features/published.md
+# lead = true                     # the Principal publishes the page of the report, on your go. The run waits until the
+#                                 # Principal gives the link with `workshop published`. workshop/features/published.md
 
 # ── Scorers ──────────────────────────────────────────────────────────────────────────────────────
 # Grades a sample of real deliveries against a rubric, and shows the scores in workshop stats.
@@ -250,15 +250,15 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # labels = { good = 1.0, fair = 0.5, poor = 0.0 }   # at least one passes and one fails
 # pass_mark = 0.5
 # rubric = "rubric.md"        # default: the repo's standards. Relative to this file's folder
-# target = "run"              # or a step's id, such as "implement"
+# target = "run"              # or a step's id, such as "build"
 # sampling = 20               # percentage of deliveries graded
 # max_usd = 0.5               # cost cap of one score
 # model = "claude-haiku-5-5"
 
-# ── Lead agent ───────────────────────────────────────────────────────────────────────────────────
+# ── Operator ───────────────────────────────────────────────────────────────────────────────────
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
 # and runs a step that stopped once more when the cause looks passing. Stops that need no
-# judgement are retried by rule first, at no cost: docs/reference/lead-agent.md, The lead agent.
+# judgement are retried by rule first, at no cost: docs/reference/lead-agent.md, The Operator.
 # It also proposes standing decisions from your answers (workshop decisions), from the same daily_usd.
 # Looks at stopped steps have their own, stops_usd. A step gets one retry for each reason it stops for.
 # [lead]
@@ -266,12 +266,12 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # model = "claude-opus-5-5"
 # daily_usd = 5.0             # no more looks today once its spend reaches this, bar looks at stops
 # stops_usd = 5.0             # the same, for looks at stops alone
-# name = "Lead"               # the name of the session in the Lead tab, which your other Claude sessions message it by
-# mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
-# allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
-# block_questions = true      # no question dialog in the Lead tab while a run is live. An open one stops the tab. false allows it
-# remote_control = false      # true starts the Lead tab with Remote Control on, so you can reach it from a phone
-# act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Lead tab close and comment, with your AI tag, and logs nothing. Add "land", with "merge", to let the tick merge finished, green drafts that without_me allows. Without both, the tick starts no merge of its own. Add "install" to let the tick install a new main of workshop once its checks pass. It logs only a failed install. "fix" also retries a run at the ai-review round cap, twice a run at most. Default none
+# name = "Principal"               # the name of the session in the Principal, which your other Claude sessions message it by
+# mcp = ["https://api.slite.com/mcp"]   # connectors for the Principal you talk to, as `claude mcp list` shows them. Not for the Operator
+# allow = ["gh pr merge", "git restore"]   # deny rules the Principal may skip, by phrase
+# block_questions = true      # no question dialog in the Principal while a run is live. An open one stops the tab. false allows it
+# remote_control = false      # true starts the Principal with Remote Control on, so you can reach it from a phone
+# act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Principal close and comment, with your AI tag, and logs nothing. Add "land", with "merge", to let the tick merge finished, green drafts that without_me allows. Without both, the tick starts no merge of its own. Add "install" to let the tick install a new main of workshop once its checks pass. It logs only a failed install. "fix" also retries a run at the ai-review round cap, twice a run at most. Default none
 
 # ── Live checks ──────────────────────────────────────────────────────────────────────────────────
 # A release step of the form: - Live check: `<recipe>` on `<repo>`, $<budget>, with `stack = true`
@@ -286,30 +286,30 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # allow = ["gh api"]   # deny rules every run's agents may skip, by phrase. Restart an agent to pick it up
 
 # ── Backlog labels ───────────────────────────────────────────────────────────────────────────────
-# The labels for how far `workshop prepare` has got a ticket. No label is New; the delivery label is Queued.
+# The labels for how far `workshop prepare` has got a work item. No label is New; the delivery label is Queued.
 # [backlog]
 # planned = "planned"
 # designed = "designed"
-# small = "size-s"            # the size labels, which set how much preparing a new ticket gets
+# small = "size-s"            # the size labels, which set how much preparing a new work item gets
 # medium = "size-m"
 # large = "size-l"
-# low_risk = "risk-low"       # the risk labels. A ticket's size and risk pick its profile cell
+# low_risk = "risk-low"       # the risk labels. A work item's size and risk pick its profile cell
 # medium_risk = "risk-medium"
 # high_risk = "risk-high"
-# analysis = "analysis"      # a ticket that ends in a report, not a PR. docs/reference/pipelines.md, Analysis tickets
+# analysis = "analysis"      # a work item that ends in a report, not a PR. docs/reference/pipelines.md, Analysis work items
 
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
 #
 # sweeps = { deps = "weekly", backlog = "weekly", docs = "monthly", logs = "manual", learn = "weekly" }
-#                             # default: none. Scheduled looks that propose tickets. Need the tick timer on.
+#                             # default: none. Scheduled looks that propose work items. Need the tick timer on.
 #                             # manual: only when you run it. On Jira, needs [jira] project and moves.dropped
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
-# max_usd = 30                # default: the top-level max_usd, else the budget of the ticket's profile cell. This repo's budget per run, and 0 turns it off
-# quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. docs/how-to/send-work-back.md, A ticket that keeps failing
-# max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new ticket here
-# overlap_waits_for = "pr"  # default: "pr". A queued ticket that plans to change a file a started one plans to change
+# max_usd = 30                # default: the top-level max_usd, else the budget of the work item's profile cell. This repo's budget per run, and 0 turns it off
+# quarantine_after = 3        # failed runs of a work item in a row before it's labelled <label>-quarantined and won't start. 0 is off. docs/how-to/send-work-back.md, A work item that keeps failing
+# max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new work item here
+# overlap_waits_for = "pr"  # default: "pr". A queued work item that plans to change a file a started one plans to change
 #                             # waits until that one's PR opens, or with "merge" until it merges. A run with no code at a gate after tasks holds none,
 #                             # nor does one stopped for you for an hour
 # never_holds = ["store.py#Run", "docs/**"]
@@ -322,7 +322,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # the builder looks for a cause. GitHub Actions only
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
-# without_me = { queue = ["S-low", "M-low"], merge = ["S-low", "M-low"], admin = ["S-low"] }   # by size and risk, what talks and the lead queue and what
+# without_me = { queue = ["S-low", "M-low"], merge = ["S-low", "M-low"], admin = ["S-low"] }   # by size and risk, what talks and the Principal queue and what
 #                             # workshop merges with no go from you, and which of those skip the review by someone else. Default: nothing.
 #                             # merge needs merge in [lead] act too
 # second_check = ["medium", "high"]
@@ -335,28 +335,28 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # watch_days = 7              # how long each PR is watched
 # bots = ["copilot-pull-request-reviewer"]
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
-# analysis_mcp = ["https://api.slite.com/mcp"]   # default: none. Connectors the investigate step of an analysis ticket gets
+# analysis_mcp = ["https://api.slite.com/mcp"]   # default: none. Connectors the investigate step of an analysis work item gets
 # analysis_deny = { "https://api.slite.com/mcp" = ["mcp__slite__create-note"] }   # each connector's write tools, by full name, which investigate never gets. [] marks one that only reads
 # analysis_deny_commands = ["Bash(gh pr merge:*)"]   # CLI writes investigate never runs. A rule matches the start of a command only
-# stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
+# stack = true                # default: a blocked work item waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
 # auto_approve = ["ticket"]   # default: none. Sources whose S-low drafts workshop marks ready, once eligible, when the
-#                             # shadow verdict passes: ticket, or a sweep such as deps, docs or backlog. It never merges.
+#                             # shadow verdict passes: work item, or a sweep such as deps, docs or backlog. It never merges.
 #                             # docs/reference/cost-and-trust.md, Auto-approve eligibility
-# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. docs/how-to/change-a-pipeline.md, Your own pipelines and step files
+# pipeline = "ticket"         # default: none, and a work item runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. docs/how-to/change-a-pipeline.md, Your own pipelines and step files
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI
 # conflict_pipeline = "fix-conflict"   # merging the base into your conflicting PR
-# prepare_pipeline = "large"   # grilling you on a ticket sized L or a high-risk M before it's queued, or "prepare-staged" to split it into sub-topics first
-# medium_pipeline = "medium"   # the one talk, for a ticket sized M or a high-risk S, or "prepare-draft" for a draft you mark up
+# prepare_pipeline = "large"   # grilling you on a work item sized L or a high-risk M before it's queued, or "prepare-staged" to split it into sub-topics first
+# medium_pipeline = "medium"   # the one talk, for a work item sized M or a high-risk S, or "prepare-draft" for a draft you mark up
 #
 # [repos.my-app.review]       # this repo's own [review] settings, same keys as above
 # claim = "github-reviewer"
 #
 # [repos.my-app.profiles.S-low]   # replaces a whole cell of the profile table: S, M or L, then -low, -medium or -high. docs/reference/pipelines.md, Pipelines
-# rounds = 1                      # times qa, proof, ai-review or a failing CI can send the work back to implement
+# rounds = 1                      # times qa, proof, ai-review or a failing CI can send the work back to build
 # max_usd = 5                     # the run's budget, which a max_usd above beats
 # ladder = ["medium", "high", "opus"]  # what a build or CI fix climbs as it comes back: workshop/features/ladder.md
-# step.implement = { model = "sonnet", effort = "medium" }
-# steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci"]
+# step.build = { model = "sonnet", effort = "medium" }
+# steps = ["tasks", "build", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci"]

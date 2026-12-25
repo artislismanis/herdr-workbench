@@ -26,7 +26,7 @@ class UnpushedCountThatFails(dropping.Case):
         self.stopped(repo_path=str(repo), pr=dropping.PR, fixing=True, resolving=True)
         with mock.patch.object(self.tools, "remove_worktree"):
             self.engine._end_fixes(dropping.PR, "merged")
-        self.assertEqual(self.engine.store.load("r", "7").status, "done")
+        self.assertEqual(self.engine.store.load("r", "7").stands, "finished")
         self.assertTrue(any("workshop/7" in body for body in getattr(self.tools, "bodies", [])), "nothing told the person about the commit left on workshop/7")
 
 

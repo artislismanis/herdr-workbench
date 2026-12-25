@@ -10,7 +10,7 @@ from typing import Any
 
 from . import cost, livecheck
 from .checkouts import mark_merged
-from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, LIVE_CHECK_STEP, NO_STEPS, PROD_CHECK, Park, STOPS, TICKET_CLOSED, UNMERGED
+from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, LIVE_CHECK_STEP, NO_STEPS, PROD_CHECK, Park, STOPS, WORK_ITEM_CLOSED, UNMERGED
 from .review import section
 from .shell import ToolError
 from .store import Run, stamp
@@ -30,14 +30,14 @@ class Landing:
     """The part of the engine that lands a finished run."""
 
     def land(self, run: Run) -> Run:
-        """Follow a finished run's PR, so the ticket shows where the review has got to."""
+        """Follow a finished run's PR, so the work item shows where the review has got to."""
         if not self.prod_due(run):
             return run
         try:
             pr = self.tools.pr_state(run.pr)
             run.opened = run.opened or not pr["isDraft"]
             if run.opened or pr["state"] != "OPEN":
-                self._cost_self_review(run)
+                self._cost_your_review(run)
             if pr["state"] != "OPEN":
                 self._end_fixes(run.pr, pr["state"].lower())  # first, as a merge leaves through _merged, which removes the checkout
             if pr["state"] == "MERGED" and not run.on_a_pr:
@@ -47,7 +47,7 @@ class Landing:
                 state = pr["state"].lower()
                 self.store.event(run, "landed", state=state, **run.conclude(state))
             if pr["state"] != "CLOSED":
-                # A draft is still self-review, so the ticket stays in progress until the PR opens.
+                # A draft is still your-review, so the work item stays in progress until the PR opens.
                 self._move(run, "merged" if pr["state"] == "MERGED" else "working" if pr["isDraft"] else "approved" if pr["reviewDecision"] == "APPROVED" else "review")
             self.save(run)
             if run.landed:
@@ -109,7 +109,7 @@ class Landing:
                 try:
                     if self.tools.read_token or run.independent:
                         self._keep_lead(delivery)  # this run's token and its leave to write its report are in the file
-                    self._lock_protected(delivery, delivery.status != "done")
+                    self._lock_protected(delivery, delivery.stands != "finished")
                 except STOPS as failed:
                     self.store.event(run, "check_failed", reason=str(failed))
         else:
@@ -122,7 +122,7 @@ class Landing:
         return [branch for branch, kind in (run.environments or ENVIRONMENTS).items() if kind == "prod"]
 
     def _merged(self, run: Run, pr: dict[str, Any]) -> None:
-        """A branch is an environment. Only prod ends a run, so a ticket stays open while its work is in preprod."""
+        """A branch is an environment. Only prod ends a run, so a work item stays open while its work is in preprod."""
         if not run.merged_by:
             run.merged_by = (pr.get("mergedBy") or {}).get("login", "") or "someone"
             mark_merged(self.store, run.repo, self.clock())
@@ -206,18 +206,18 @@ class Landing:
         if any(s["id"] == "after-merge" for s in run.pipeline["steps"]) or not AFTER_MERGE.search(pr.get("body", "")):
             return False
         run.pipeline["steps"].append(dict(AFTER_MERGE_STEP))
-        run.step, run.status, run.phase = len(run.pipeline["steps"]) - 1, "running", ""
+        run.step, run.stands, run.phase = len(run.pipeline["steps"]) - 1, "working", ""
         run.reopen()
         self.store.event(run, "after_merge")
         self.save(run)
         return True
 
     def _release_steps(self, run: Run, pr: dict[str, Any]) -> tuple[list[str], set[str]]:
-        """What the PR and the signed-off design say must be done by hand, and which of those lines the description of the ticket holds."""
-        ticket = self.source_for(run).get(run.key)
+        """What the PR and the signed-off design say must be done by hand, and which of those lines the description of the work item holds."""
+        work_item = self.source_for(run).get(run.key)
         # A live check spends money, so only the description can start one. Comments and attached files are anyone's words.
-        mine = section(ticket.body if ticket.description is None else ticket.description, "release steps")
-        found = section(pr.get("body", ""), "release steps") + section(ticket.body, "release steps")
+        mine = section(work_item.body if work_item.description is None else work_item.description, "release steps")
+        found = section(pr.get("body", ""), "release steps") + section(work_item.body, "release steps")
         # Agents write "None." under the heading, which isn't a step for anyone.
         return list(dict.fromkeys(line for line in found if line.strip(" -*+.").lower() not in NO_STEPS)), set(mine)
 
@@ -243,7 +243,7 @@ class Landing:
         livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]), cfg.get("github"))
         (where / "check.json").write_text(json.dumps({**check, "by_hand": by_hand, "commit": commit, "installed": livecheck.installed_commit()}), encoding="utf-8")
         run.pipeline["steps"].append(dict(LIVE_CHECK_STEP))
-        run.step, run.status, run.phase = len(run.pipeline["steps"]) - 1, "running", ""
+        run.step, run.stands, run.phase = len(run.pipeline["steps"]) - 1, "working", ""
         run.reopen()
         self.store.event(run, "live_check", scratch=check["repo"], recipe=check["recipe"], budget=check["budget"])
         self.save(run)
@@ -278,12 +278,12 @@ class Landing:
         if not (where / livecheck.OVER).exists() and self.live_spent(run) >= check["budget"]:
             (where / livecheck.OVER).write_text("", encoding="utf-8")
             for one in inside.all():
-                if not one.landed and (one.status == "running" or self._live_stopped(one)):  # one waiting at its draft PR has delivered
+                if not one.landed and (one.stands == "working" or self._live_stopped(one)):  # one waiting at its draft PR has delivered
                     self._live_workshop(run, where, "drop", one.key)
         elif not (where / livecheck.OVER).exists() and not self.throttle.hold_steps():
             self._live_workshop(run, where, "tick")
         runs = inside.all()
-        if (where / livecheck.OVER).exists() or runs and not any(r.status == "running" for r in runs):
+        if (where / livecheck.OVER).exists() or runs and not any(r.stands == "working" for r in runs):
             self._live_done(run, run.current)
         return run
 
@@ -296,10 +296,10 @@ class Landing:
     @staticmethod
     def _live_stopped(one: Run) -> bool:
         """A run inside that ended without delivering, or stopped to ask a person. One waiting at its draft PR has delivered."""
-        return one.status == "parked" or one.landed in ("dropped", "closed") or one.status == "waiting" and not one.pr
+        return one.stands == "stop" or one.landed in ("dropped", "closed") or one.stands == "wait" and not one.pr
 
     def _live_done(self, run: Run, step: dict[str, Any]) -> None:
-        """Ends the check: workshop reads the runs inside and decides the verdict, writes `live-check.md`, says it on the ticket, and ends the run or keeps its `release` gate."""
+        """Ends the check: workshop reads the runs inside and decides the verdict, writes `live-check.md`, says it on the work item, and ends the run or keeps its `release` gate."""
         where = livecheck.folder(self.store, run.repo, run.key)
         check = livecheck.read_check(where)
         if check is None:
@@ -309,9 +309,9 @@ class Landing:
         runs, spent = livecheck.inner(where).all(), self.live_spent(run)
         stopped = [r for r in runs if self._live_stopped(r)]
         for one in runs:
-            if one.status == "running" and not (where / livecheck.OVER).exists():
+            if one.stands == "working" and not (where / livecheck.OVER).exists():
                 self._live_workshop(run, where, "drop", one.key)
-        verdict = "OVER_BUDGET" if (where / livecheck.OVER).exists() else "FAILED" if not runs or stopped or any(r.status == "running" for r in runs) else "PASS"
+        verdict = "OVER_BUDGET" if (where / livecheck.OVER).exists() else "FAILED" if not runs or stopped or any(r.stands == "working" for r in runs) else "PASS"
         rows = [f"- `{r.key}`: {r.label}" + (f", {r.pr}" if r.pr else "") + (f", stopped: {r.reason}" if r in stopped and r.reason else "") for r in runs] or ["- no run was started"]
         report = self.store.files(run) / "live-check.md"
         said = report.read_text(encoding="utf-8") if report.exists() else ""
@@ -348,7 +348,7 @@ class Landing:
         over = run.landed or run.merged_by
         dropped = self._dropped(run)
         refused = (
-            f"is {run.label}, not done" if run.status != "done"
+            f"is {run.label}, not done" if run.stands != "finished"
             else "is waiting for you to finish it" if run.with_you
             else "has a PR still in review, which needs its checkout" if not (over or run.on_a_pr)
             else ""
@@ -455,9 +455,9 @@ class Landing:
             self.store.event(run, "check_failed", reason=f"clean-up after the drop: {failed}")
 
     def tidy_closed(self, run: Run) -> None:
-        """The ticket is closed, so a stopped run ends, its worktree goes and its branch stays: features/leftovers.md. One stopped after its merge is left alone, as the merge closes the ticket and work such as release steps is still to do."""
-        stopped = run.status in ("parked", "waiting") and not run.merged_by
-        if not stopped and not (run.status == "done" and (run.landed or run.merged_by)):
+        """The work item is closed, so a stopped run ends, its worktree goes and its branch stays: features/leftovers.md. One stopped after its merge is left alone, as the merge closes the work item and work such as release steps is still to do."""
+        stopped = run.stands in ("stop", "wait") and not run.merged_by
+        if not stopped and not (run.stands == "finished" and (run.landed or run.merged_by)):
             return
         if not run.worktree or not Path(run.worktree).is_dir() or self._shares_checkout(run):
             return
@@ -488,7 +488,7 @@ class Landing:
         run.kept_branch = unmerged
         if stopped:
             run.checking = tree  # the drop files the findings by it, and has no worktree to take it from
-            self._drop(run, TICKET_CLOSED, person=False, clear=False)
+            self._drop(run, WORK_ITEM_CLOSED, person=False, clear=False)
         self._forget_checkout(run, beside)
 
     def _dropped(self, run: Run) -> bool:
@@ -530,10 +530,10 @@ class Landing:
                 return run.kept_branch
         if not run.worktree or not Path(run.worktree).is_dir():
             return ""
-        if run.status in ("parked", "waiting"):  # such as one whose ticket closed. A line from before this stop is old
-            last = next((e for e in reversed(self.store.events(run)) if e["type"] in ("kept_worktree", "parked", "waiting")), {})
+        if run.stands in ("stop", "wait"):  # such as one whose work item closed. A line from before this stop is old
+            last = next((e for e in reversed(self.store.events(run)) if e.get("held_as", e["type"]) in ("kept_worktree", "stop", "wait")), {})
             return last["reason"] if last.get("type") == "kept_worktree" else ""
-        if run.status != "done" or not (run.landed or run.merged_by):
+        if run.stands != "finished" or not (run.landed or run.merged_by):
             return ""
         said = next((e["reason"] for e in reversed(self.store.events(run)) if e["type"] == "kept_worktree"), "")
         return said or ("dropped before workshop recorded why" if run.landed == "dropped" else "")

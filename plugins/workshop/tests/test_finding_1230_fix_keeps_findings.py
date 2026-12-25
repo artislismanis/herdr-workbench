@@ -12,10 +12,10 @@ class Finding(Case):
         (self.files / "ask.md").write_text(CARD, encoding="utf-8")
         self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
         self.run = self.engine.advance(self.run)
-        self.assertEqual((self.run.status, self.at()), ("waiting", "security"), self.run.reason)
+        self.assertEqual((self.run.stands, self.at()), ("wait", "security"), self.run.reason)
 
-        self.run = self.engine.send_to(self.run, "implement", "Close it now.")
+        self.run = self.engine.send_to(self.run, "build", "Close it now.")
 
-        self.assertEqual(self.at(), "implement")
+        self.assertEqual(self.at(), "build")
         self.assertTrue((self.files / "ai-review.md").exists())
-        self.assertIn("ai-review.md", self.sent("implement"))
+        self.assertIn("ai-review.md", self.sent("build"))

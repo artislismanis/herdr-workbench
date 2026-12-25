@@ -1,5 +1,5 @@
 [Unit]
-Description=Workshop: move runs on and start the next ready ticket
+Description=Workshop: move runs on and start the next ready work item
 
 [Service]
 Type=oneshot

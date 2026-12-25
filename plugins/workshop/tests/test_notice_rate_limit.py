@@ -43,10 +43,10 @@ class RateLimited(unittest.TestCase):
         return subprocess.CompletedProcess(argv, 0, out if kwargs.get("text") else out.encode(), "")
 
     def stop(self, key, at):
-        run = make(key, "parked", reason="It broke.")
+        run = make(key, "stop", reason="It broke.")
         self.store.save(run)
         with mock.patch("workshop.store.now", return_value=at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")):
-            self.store.event(run, "parked", reason=run.reason)
+            self.store.event(run, "stop", reason=run.reason)
 
     def look(self, at):
         self.now = at.timestamp()

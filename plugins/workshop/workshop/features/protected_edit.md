@@ -8,13 +8,13 @@ You read the diff and decide. `.claude/settings.local.json` belongs to workshop.
 
 Press `a` on the run. The card counts [the rights that change](#the-terminal-lists-the-rights-it-can-find), by label. It has each file and its reason. It gives the number of lines that go in and out. It holds no diff, and no key on it applies one.
 
-Press `enter` on the first row to open a terminal beside the board. You can also run `workshop apply-edit <repo>/<key>` in a terminal of your own. It prints the ticket, the rights, the files, the reasons and the whole diff.
+Press `enter` on the first row to open a terminal beside the board. You can also run `workshop apply-edit <repo>/<key>` in a terminal of your own. It prints the work item, the rights, the files, the reasons and the whole diff.
 
 Type `yes` to put that diff in the worktree. `apply` does the same, and capitals don't matter. Any other word leaves the run as it was, and so does closing the pane.
 
 - To turn the diff down, type a note on the card. The agent gets it.
 - A `yes` or `apply` typed on the card does nothing.
-- `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied. `workshop answer` is refused here.
+- `retry`, `override` and a comment on the work item never apply the diff. The next agent hears that it wasn't applied. `workshop answer` is refused here.
 - `workshop events` lists your yes as a `decided` event.
 
 ### The terminal lists the rights it can find
@@ -86,9 +86,9 @@ A bad diff goes back to the agent. For a good one, run the command again to read
 
 ### A yes comes from you alone
 
-Workshop refuses a yes from the Lead tab, a Claude session or the timer. No setting changes that. A script an agent writes [can get past it](#what-a-yes-cant-promise).
+Workshop refuses a yes from the Principal, a Claude session or the timer. No setting changes that. A script an agent writes [can get past it](#what-a-yes-cant-promise).
 
-The lead agent leaves this stop to you.
+The Operator leaves this stop to you.
 
 `workshop decide` can't apply one either. It refuses `apply`, `yes` and the like, and sends nothing. Anything else goes to the agent as a note.
 
@@ -101,7 +101,7 @@ Workshop also checks the fit again before it applies the diff. A diff that fails
 If workshop stops partway through the write, the run still waits. The card says the edit may be half in place. Run the command and say yes again to finish it. No tick does that for you.
 
 - The second yes works from the bytes you saw. The terminal prints the diff of those bytes, even if `protected-edit.md` has gone. Each file must hold its old or its new bytes.
-- A note, `retry`, `pass` or a drop writes nothing. The log says which files may hold part of the change. Unless you drop the run, the agent hears it too.
+- A note, `retry`, `override` or a drop writes nothing. The log says which files may hold part of the change. Unless you drop the run, the agent hears it too.
 - Workshop refuses a restart at this point. Finish the edit, send a note or drop the run first.
 - Workshop writes each file as `.<name>.workshop` first, then swaps it in. It removes any such copy that a stop left. The log has the name of any copy it can't remove.
 - Where a write fails, workshop puts the old files back. The agent gets the reason.

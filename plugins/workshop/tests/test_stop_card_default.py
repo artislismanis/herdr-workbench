@@ -13,7 +13,7 @@ from workshop.engine_base import REFUSED  # noqa: E402
 
 class DefaultRow(Keys):
     def test_a_stop_with_no_options_of_its_own_does_not_open_on_drop_it(self):
-        found = run("1", "waiting", step=0, reason=f"Dev asks: may I run it? {REFUSED}\n- git push")
+        found = run("1", "wait", step=0, reason=f"Dev asks: may I run it? {REFUSED}\n- git push")
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
         self.board.seen = None

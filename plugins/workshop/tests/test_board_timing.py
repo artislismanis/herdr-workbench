@@ -116,8 +116,8 @@ class Looping(Case):
     def setUp(self):
         super().setUp()
         self.timer = 0.0
-        self.store.save(run("DE-77", "waiting", reason="Which zzqx?"))
-        (self.store.files(run("DE-77")) / "brief.md").write_text("# DE-77: Secret words\n", encoding="utf-8")
+        self.store.save(run("DE-77", "wait", reason="Which zzqx?"))
+        (self.store.files(run("DE-77")) / "work-item.md").write_text("# DE-77: Secret words\n", encoding="utf-8")
         self.board = Board(fake_engine(self.store), {"repos": {}}, lambda: self.now)
 
     def loop(self, *keys, seen=None):

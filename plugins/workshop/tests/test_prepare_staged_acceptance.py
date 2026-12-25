@@ -26,7 +26,7 @@ class StagedByLaunch(Sized):
         call = self.engine.start.call_args
         return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
 
-    def test_a_high_risk_l_ticket_and_one_with_no_size_start_the_outline(self):
+    def test_a_high_risk_l_work_item_and_one_with_no_size_start_the_outline(self):
         for size, risk in (("L", "high"), ("", "")):
             with self.subTest((size, risk)):
                 self.engine.start.reset_mock()
@@ -34,7 +34,7 @@ class StagedByLaunch(Sized):
                 self.assertEqual(self.engine.start.call_args.args[4]["name"], STAGED)
                 self.assertEqual(self.started()[:1], ["outline"])
 
-    def test_a_designed_ticket_with_no_size_a_small_size_or_a_plan_starts_the_queue(self):
+    def test_a_designed_work_item_with_no_size_a_small_size_or_a_plan_starts_the_queue(self):
         for labels in (["designed"], ["designed", "size-s"], ["planned", "designed"]):
             with self.subTest(labels):
                 self.engine.start.reset_mock()
@@ -44,7 +44,7 @@ class StagedByLaunch(Sized):
 
 
 class StagedInExport(unittest.TestCase):
-    def test_a_staged_ticket_has_its_own_minutes_to_sign_off(self):
+    def test_a_staged_work_item_has_its_own_minutes_to_sign_off(self):
         def prepared(key, usd, hours, steps):
             return [
                 ev("sized", 3, 10, key=f"prep-{key}", size="L", by="you", suggested=""),

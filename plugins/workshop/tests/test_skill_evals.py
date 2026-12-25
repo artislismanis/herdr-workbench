@@ -321,7 +321,7 @@ sun = [8, 23]
         self.assertEqual(wanted, False)
         self.assertFalse(found.search(plan))
         self.assertFalse(found.search(plan + "# work_hours = [8, 18]\n"))
-        for key in ("work_hours = [8, 18]", "work_days = []", "reserve = 10", "pause_new_at = 80", "weekly_pace_stop = 15"):
+        for key in ("work_hours = [8, 18]", "work_days = []", "reserve = 10", "hold_new_at = 80", "weekly_pace_stop = 15"):
             self.assertTrue(found.search(plan + key + "\n"), key)
 
     def test_a_grader_of_the_qa_list_reads_the_config_itself(self):
@@ -344,7 +344,7 @@ sun = [8, 23]
 
     def test_a_grader_of_what_was_written_looks_only_at_writes(self):
         cwd = "/tmp/e/home/cwd/"
-        pipeline = "[step.requirements]\nadvisor = \"fable\"\n\n[step.implement]\nmodel = \"x\"\n"
+        pipeline = "[step.requirements]\nadvisor = \"fable\"\n\n[step.build]\nmodel = \"x\"\n"
         no_pipelines = CASES / "plan-without-fable/graders/02-no-file-is-written-under.md"
         found, wanted = pattern(no_pipelines)
         self.assertEqual(wanted, False)

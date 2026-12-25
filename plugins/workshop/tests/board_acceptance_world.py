@@ -32,11 +32,11 @@ from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 
 WIDTH = 120  # one list across the window, with no panel beside it
 HEADER = 400  # wide enough that every tab keeps its name
-TICKET = load("ticket")
-STEPS = len(TICKET["steps"])
+WORK_ITEM = load("ticket")
+STEPS = len(WORK_ITEM["steps"])
 RELEASE = {"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"}
-ASKS = ("fix", "decide", "ask", "check", "merge", "respond", "review")  # the order under Needs you
-YOURS = ("fix", "decide", "drafted", "your turn")  # sidebar words that colour rules match
+ASKS = ("held", "fix", "ask", "check", "merge", "respond", "review")  # the order under Needs you
+YOURS = ("held", "drafted")  # sidebar words that colour rules match
 TABBED = {"Backlog": BACKLOG, "Delivery": DELIVERY, "Review": REVIEW, "Operate": OPERATE}
 ALL_DAY = {day: [0, 24] for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
 HOUR = 3600
@@ -81,7 +81,7 @@ class World(unittest.TestCase):
         self.tools = FakeTools(tmp)
         self.tools.workshop = self.from_board
         self.engine = Engine(self.tools, self.store, lambda run: FakeSource(), Throttle(), clock=lambda: self.now)
-        self.prs, self.tickets = [], []
+        self.prs, self.work_items = [], []
         self.configure()
         self.write_snapshot()
 
@@ -97,27 +97,27 @@ class World(unittest.TestCase):
 
     def add(self, key, quiet=5.0, **fields):
         """A run whose last event was `quiet` hours ago."""
-        pipeline = copy.deepcopy(fields.pop("pipeline", TICKET))
-        fields.setdefault("step", 0 if fields.get("status", "running") != "done" else len(pipeline["steps"]))
+        pipeline = copy.deepcopy(fields.pop("pipeline", WORK_ITEM))
+        fields.setdefault("step", 0 if fields.get("state", "working") != "finished" else len(pipeline["steps"]))
         run = Run(repo="r", key=key, repo_path=str(self.tmp), base="main", pipeline=pipeline, pane=f"w{key}:p1", **fields)
         self.store.save(run)
-        (self.store.files(run) / "brief.md").write_text(f"# {key}: Ticket {key}\n", encoding="utf-8")
+        (self.store.files(run) / "work-item.md").write_text(f"# {key}: Work item {key}\n", encoding="utf-8")
         self.log(key, "claimed", quiet)
         return run
 
     def at_release(self, key, **fields):
         """At the release gate, once workshop has handled the merge and it's in prod."""
-        pipeline = copy.deepcopy(TICKET)
+        pipeline = copy.deepcopy(WORK_ITEM)
         pipeline["steps"].append(dict(RELEASE))
-        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, status="waiting", reason="It's in prod, and it has release steps to do by hand.", **fields)
+        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, stands="wait", reason="It's in prod, and it has release steps to do by hand.", **fields)
 
     def after_merge(self, key, **fields):
         """At the gate the after-merge step leaves for checks only a person can do, with no environment set."""
-        pipeline = copy.deepcopy(TICKET)
+        pipeline = copy.deepcopy(WORK_ITEM)
         pipeline["steps"].append(dict(AFTER_MERGE_STEP))
         rule = AFTER_MERGE_STEP["then"]["PERSON"]["hand"]
         pipeline["steps"].append({"id": "after-merge-by-hand", "stage": "Deploy", "kind": "gate", "report": "after-merge", "go": "They hold", "change": "Say what failed", "ask": rule})
-        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, status="waiting", reason=rule, **fields)
+        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, stands="wait", reason=rule, **fields)
 
     def change(self, key, **fields):
         run = self.store.load("r", key)
@@ -139,12 +139,12 @@ class World(unittest.TestCase):
         self.prs = [p for p in self.prs if p["number"] != number]
         self.write_snapshot()
 
-    def ticket(self, key, column="new"):
-        self.tickets.append({"key": key, "title": f"Ticket {key}", "url": "", "column": column})
+    def work_item(self, key, column="new"):
+        self.work_items.append({"key": key, "title": f"Work item {key}", "url": "", "column": column})
         self.write_snapshot()
 
     def write_snapshot(self):
-        self.store.write("board.json", {"repos": {"r": {"polled_at": self.now, "error": "", "items": self.tickets}}, "prs": {"polled_at": self.now, "error": "", "items": self.prs}})
+        self.store.write("board.json", {"repos": {"r": {"polled_at": self.now, "error": "", "items": self.work_items}}, "prs": {"polled_at": self.now, "error": "", "items": self.prs}})
 
     # Workshop at work
 
@@ -217,7 +217,7 @@ class World(unittest.TestCase):
         return [line.ref for line in self.section(lines, title) if line.ref]
 
     def waiting_on(self, board, tab):
-        """The asks a tab lists under Needs you. The Backlog lays tickets out as cards, so there it's each talk whose card says what you do."""
+        """The asks a tab lists under Needs you. The Backlog lays work items out as cards, so there it's each talk whose card says what you do."""
         lines = self.listing(board, tab)
         if tab != BACKLOG or any(re.match(r"^[\W]*Needs you\b", line.text.strip()) for line in lines):
             return self.under(lines, "Needs you")

@@ -10,10 +10,10 @@ class ClashFixWithBothReviewers(Case):
     """A conflict fix that both reviewers read again is still held by what `ci` checks before a push."""
 
     writes_notes = True
-    RED, GREEN, BATS = keeping.TicketCi.RED, keeping.TicketCi.GREEN, keeping.TicketCi.BATS
-    PARTLY = keeping.TicketCi.PARTLY
-    start, at_ci, at_partly = keeping.TicketCi.start, keeping.TicketCi.at_ci, keeping.TicketCi.at_partly
-    clashing, later, resolved, qa_passes = keeping.TicketCi.clashing, keeping.TicketCi.later, keeping.TicketCi.resolved, keeping.TicketCi.qa_passes
+    RED, GREEN, BATS = keeping.WorkItemCi.RED, keeping.WorkItemCi.GREEN, keeping.WorkItemCi.BATS
+    PARTLY = keeping.WorkItemCi.PARTLY
+    start, at_ci, at_partly = keeping.WorkItemCi.start, keeping.WorkItemCi.at_ci, keeping.WorkItemCi.at_partly
+    clashing, later, resolved, qa_passes = keeping.WorkItemCi.clashing, keeping.WorkItemCi.later, keeping.WorkItemCi.resolved, keeping.WorkItemCi.qa_passes
 
     def fixed_and_read_by_both(self, before_reads=lambda run: None, first="VERDICT: PASS\n"):
         run = self.clashing()
@@ -38,7 +38,7 @@ class ClashFixWithBothReviewers(Case):
             self.tools.pr, self.tools.behind = {"isDraft": False}, 1  # marked ready, with the merge to push
 
         run = self.fixed_and_read_by_both(ready)
-        self.assertEqual((run.status, self.tools.pushes - self.pushes), ("waiting", 0))
+        self.assertEqual((run.stands, self.tools.pushes - self.pushes), ("wait", 0))
 
     def test_a_fix_that_rewrote_history_pushes_nothing(self):
         def rewrote(run):
@@ -49,14 +49,14 @@ class ClashFixWithBothReviewers(Case):
 
         run = self.fixed_and_read_by_both(rewrote)
         forced = getattr(self.tools, "forced", [])
-        self.assertEqual((run.status, self.tools.pushes - self.pushes, forced), ("parked", 0, []), run.reason)
+        self.assertEqual((run.stands, self.tools.pushes - self.pushes, forced), ("stop", 0, []), run.reason)
 
     def test_a_fix_that_never_merged_the_base_pushes_nothing(self):
         def unmerged(run):
             self.tools.absent = frozenset({run.base_tip})
 
         run = self.fixed_and_read_by_both(unmerged)
-        self.assertEqual((run.status, self.tools.pushes - self.pushes), ("parked", 0), run.reason)
+        self.assertEqual((run.stands, self.tools.pushes - self.pushes), ("stop", 0), run.reason)
 
     def test_a_rewritten_history_is_not_pushed_after_the_builder_is_sent_back_either(self):
         def rewrote(run):
@@ -66,14 +66,14 @@ class ClashFixWithBothReviewers(Case):
             self.engine.store.save(run)
 
         run = self.fixed_and_read_by_both(rewrote, "### F1 blocking: A fault\n\nIn a.py:1.\n\nVERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"), run.reason)
+        self.assertEqual((run.stands, run.current["id"]), ("working", "build"), run.reason)
         self.tools.tree = "reworked"
-        run = self.finish_agent(run, run.step_agent or run.agent, "implement")
+        run = self.finish_agent(run, run.step_agent or run.agent, "build")
         run = self.qa_passes(run)
         for reviewer in ("ai-review", "security"):
             self.assertEqual(run.current["id"], reviewer, run.reason)
             run = self.finish_agent(run, run.step_agent, reviewer, "VERDICT: PASS\n")
-        self.assertEqual(getattr(self.tools, "forced", []), [], f"{run.status} at {run.current['id']}")
+        self.assertEqual(getattr(self.tools, "forced", []), [], f"{run.stands} at {run.current['id']}")
 
 
 if __name__ == "__main__":

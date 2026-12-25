@@ -5,5 +5,5 @@ A finding is **real** when the diff and the files bear it out: what it says abou
 Rate every finding by what happens if it ships, whatever severity the report gives it:
 
 - **critical**: wrong results, lost data, a hang, a crash or a security hole, on input the code really gets.
-- **moderate**: a fault only in an unlikely edge case, behaviour no test covers, or a change in behaviour the ticket didn't ask for.
+- **moderate**: a fault only in an unlikely edge case, behaviour no test covers, or a change in behaviour the work item didn't ask for.
 - **low**: naming, comments, docs, or structure, with no change in behaviour.

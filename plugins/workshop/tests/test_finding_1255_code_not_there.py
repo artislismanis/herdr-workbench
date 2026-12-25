@@ -10,7 +10,7 @@ NODE = "  ReferenceError [Error]: rows is not defined"  # by node --test
 
 
 class NotThere(base.Old):
-    def test_the_branch_side_does_not_run_and_no_ticket_is_filed(self):
+    def test_the_branch_side_does_not_run_and_no_work_item_is_filed(self):
         for output in (PATCHED, NODE):
             with self.subTest(output):
                 self.setUp()

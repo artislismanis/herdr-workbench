@@ -30,7 +30,7 @@ class Commands(unittest.TestCase):
 
     def test_each_form(self):
         self.save("1")
-        self.save("2", status="running")
+        self.save("2", stands="working")
         for argv, code, said in (
             (("hold", "r/2", "why"), 1, "isn't stopped"),
             (("hold", "r/1", " "), 1, "Say why"),
@@ -95,7 +95,7 @@ class Ticks(Case):
                     run = getattr(self, stop)()
                     start(run)
                     tick.ask_lead(self.engine, {})
-                    self.assertEqual((self.load(run).status, self.calls), (run.status, []))
+                    self.assertEqual((self.load(run).stands, self.calls), (run.stands, []))
                     self.assertFalse((self.engine.store.files(run) / lead.LEAD).exists())
                     end(run)
                     tick.ask_lead(self.engine, {})
@@ -110,7 +110,7 @@ class Ticks(Case):
                     found = tick.consult_lead(self.engine, {})
                     getattr(self, way)(run)
                     tick.ask_lead(self.engine, {}, found)
-                    self.assertEqual(self.load(run).status, run.status)
+                    self.assertEqual(self.load(run).stands, run.stands)
                     self.assertFalse((self.engine.store.files(run) / lead.LEAD).exists())
 
     def test_a_conflict_below_leaves_the_stop(self):
@@ -124,7 +124,7 @@ class Ticks(Case):
                     stacked_on_a_conflict(self, run)
                     tick.restack_all(self.engine)
                     found = self.load(run)
-                    self.assertEqual((found.status, found.reason, found.hold_reason), (run.status, run.reason, held))
+                    self.assertEqual((found.stands, found.reason, found.hold_reason), (run.stands, run.reason, held))
 
     def test_a_clean_move_keeps_the_hold(self):
         run = self.plain()
@@ -133,7 +133,7 @@ class Ticks(Case):
         self.tools.conflict = False
         tick.restack_all(self.engine)
         found = self.load(run)
-        self.assertEqual((found.status, found.hold_reason, found.below_head), ("parked", "Design is open", "new"))
+        self.assertEqual((found.stands, found.hold_reason, found.below_head), ("stop", "Design is open", "new"))
 
     def test_resume_leaves_it_too(self):
         for way in ("question_on", "held"):
@@ -143,7 +143,7 @@ class Ticks(Case):
                 getattr(self, way)(run)
                 with mock.patch.object(lead, "resume_at", return_value=1.0):
                     lead.resume(self.engine, self.load(run))
-                self.assertEqual(self.load(run).status, "parked")
+                self.assertEqual(self.load(run).stands, "stop")
                 self.assertFalse((self.engine.store.files(run) / lead.LEAD).exists())
 
     def test_a_held_run_is_not_carried_on_from_its_pane(self):
@@ -152,7 +152,7 @@ class Ticks(Case):
         self.engine.save(run)
         self.held(run)
         self.tools.statuses[run.agent] = "idle"
-        self.assertEqual(self.engine.answered_prompt(self.load(run)).status, "parked")
+        self.assertEqual(self.engine.answered_prompt(self.load(run)).stands, "stop")
         hold.hold(self.engine, ["hold", "off", run.key])
         self.engine.answered_prompt(self.load(run))
         self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "unparked"], ["unparked"])
@@ -163,7 +163,7 @@ class Ticks(Case):
         (self.kept() / "ask.md").unlink()
         tick.advance_all(self.engine)
         found = self.load(run)
-        self.assertEqual((found.status, found.hold_reason), ("waiting", "Design is open"))
+        self.assertEqual((found.stands, found.hold_reason), ("wait", "Design is open"))
         hold.hold(self.engine, ["hold", "off", run.key])
         tick.advance_all(self.engine)
         self.assertEqual([e["where"] for e in self.engine.store.history() if e["type"] == "answered"], ["pane"])
@@ -192,8 +192,8 @@ class Ticks(Case):
 class Focus(test_focus.World):
     def test_only_a_plain_stop_is_the_leads_to_retry(self):
         for key, reason in (("1", ""), ("2", "Design is open"), ("3", "")):
-            self.run_(key, status="parked", hold_reason=reason)
-            self.event("parked", 60, key=key)
+            self.run_(key, stands="stop", hold_reason=reason)
+            self.event("stop", 60, key=key)
         card = {"ask": "Go on?", "why_now": [], "options": [], "picked": None, "why": "", "holds_up": "r/3."}
         self.store.write(asks.STATE, {"rows": {"lead|1|x": {"number": 1, "since": "2026-01-01T00:00:00Z", "card": card}}})
         said = [line["text"].split()[0] for line in self.lines() if line["check"] == "stopped"]

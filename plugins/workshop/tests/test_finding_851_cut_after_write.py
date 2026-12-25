@@ -1,4 +1,4 @@
-"""A yes cut off after git wrote the files still ends with the diff applied and one line in the log, and the agent and the ticket hear the truth."""
+"""A yes cut off after git wrote the files still ends with the diff applied and one line in the log, and the agent and the work item hear the truth."""
 
 import isolation  # noqa: F401
 import contextlib

@@ -1,4 +1,4 @@
-"""Free slots: how long a slot stood free, and whether a ready ticket waited meanwhile."""
+"""Free slots: how long a slot stood free, and whether a ready work item waited meanwhile."""
 
 import time
 from collections import Counter, defaultdict
@@ -24,10 +24,10 @@ def look(engine: Engine, cfg: dict[str, Any]) -> tuple[str, str]:
     if limit := next((name for name, held in limits.items() if held), ""):
         repos = engine.store.read(SNAPSHOT).get("repos", {})
         queued = ((name, item["key"]) for name in cfg["repos"] for item in repos.get(name, {}).get("items", []) if item["column"] == "queued")
-        waits = any(not engine.store.exists(*ticket) and not being_prepared(engine, *ticket) for ticket in queued)
+        waits = any(not engine.store.exists(*work_item) and not being_prepared(engine, *work_item) for work_item in queued)
         return ("held", limit) if waits else ("empty", "")
-    ticket, reason = next(iter(engine.store.read("skipped.json").items()), ("", ""))
-    return ("held", f"{ticket}: {reason}") if ticket else ("empty", "")
+    work_item, reason = next(iter(engine.store.read("skipped.json").items()), ("", ""))
+    return ("held", f"{work_item}: {reason}") if work_item else ("empty", "")
 
 
 def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -41,7 +41,7 @@ def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
 
 
 def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """For each UTC day, the minutes a slot stood free: `empty` with nothing queued, and `held` by reason with a ready ticket waiting."""
+    """For each UTC day, the minutes a slot stood free: `empty` with nothing queued, and `held` by reason with a ready work item waiting."""
     looks = [e for e in events if e["type"] == "slots"]
     if not looks:
         return {}
@@ -64,7 +64,7 @@ def stats_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
 def stats_lines(events: list[dict[str, Any]]) -> list[str]:
     found = []
     for day, spent in list(figures(events).items())[-DAYS:]:
-        found.append(f"  {day}: {spent['empty']:.0f} with the queue empty, {sum(spent['held'].values()):.0f} while a ready ticket waited")
+        found.append(f"  {day}: {spent['empty']:.0f} with the queue empty, {sum(spent['held'].values()):.0f} while a ready work item waited")
         found += [f"    {minutes:.0f} {why}" for why, minutes in list(spent["held"].items())[:3]]
     return ["Minutes a slot stood free:", *found] if found else []
 
@@ -74,8 +74,8 @@ EVENTS = {
         "2026-12-22",
         "A tick ended with the slots in another state than the last tick left them in, or ran after a gap.",
         {
-            "state": Field("`full`, `held` when a slot is free and a ready ticket waits, or `empty` when a slot is free and nothing is queued", mark=NAME),
-            "reason": Field("on `held`, the limit that holds every ticket, or the first ticket held and why. Empty otherwise"),
+            "state": Field("`full`, `held` when a slot is free and a ready work item waits, or `empty` when a slot is free and nothing is queued", mark=NAME),
+            "reason": Field("on `held`, the limit that holds every work item, or the first work item held and why. Empty otherwise"),
             "gap": Field("the seconds since the last tick where that is over 30 minutes, else 0. No state is known for them", mark=NUMBER),
         },
     )

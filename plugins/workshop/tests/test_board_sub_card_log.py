@@ -15,7 +15,7 @@ class SubCardLog(unittest.TestCase):
         return [e for e in self.store.events(self.board.runs[0]) if e["type"] == "board_ask" and e["what"] == "answered"]
 
     def test_a_pick_that_only_opens_a_card_logs_no_answer(self):
-        self.store.save(run("1", "parked", step=1, reason="The verify step failed."))
+        self.store.save(run("1", "stop", step=1, reason="The verify step failed."))
         self.board.seen = None
         self.board.reload()
         for down in (1, 2):

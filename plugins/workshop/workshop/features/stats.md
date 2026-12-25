@@ -6,7 +6,7 @@ These features add their own lines:
 
 - [Minutes a slot stood free](slots.md)
 - [Clashes the file hold missed](plan_check.md)
-- [Lead cost per merged ticket](lead_cost.md), by week
+- [Lead cost per merged work item](lead_cost.md), by week
 - [Denied calls](denied.md)
 - [Soft limit messages](soft_limit.md), by step
 - [Test minutes](test_minutes.md), by step
@@ -19,7 +19,7 @@ These features add their own lines:
 
 `workshop stats --by-version` compares the runs [before and after each change](versions.md) to a prompt or a setting.
 
-`workshop stats --share` writes a file you can [carry to another machine](../../../../docs/reference/cost-and-trust.md). `--since <date>` leaves out tickets that finished before that day. It needs `--share`, which takes no `--json`. With either flag, a wrong word or date exits with 2 and writes nothing.
+`workshop stats --share` writes a file you can [carry to another machine](../../../../docs/reference/cost-and-trust.md). `--since <date>` leaves out work items that finished before that day. It needs `--share`, which takes no `--json`. With either flag, a wrong word or date exits with 2 and writes nothing.
 
 ## JSON output
 
@@ -39,14 +39,14 @@ These features add their own lines:
 - `changes`: [a group for each change](versions.md#read-the-result).
 - `with_parts` and `no_parts`: how many runs logged the parts of their version, and how many did not.
 
-### Tickets and runs
+### Work items and runs
 
-- `tickets_finished`: how many tickets finished.
+- `tickets_finished`: how many work items finished.
 - `first_pass`: how many of them had no step run twice.
 - `first_pass_machine`: how many of them no step sent back.
-- `cost_per_ticket`: `total`, `delivery` and `prepare`. It is null with no finished ticket.
-- `rounds_per_ticket`: null with no finished ticket.
-- `analysis`: `finished` and `cost_per_run`, for runs that ended in a report. No ticket figure includes them.
+- `cost_per_ticket`: `total`, `delivery` and `prepare`. It is null with no finished work item.
+- `rounds_per_ticket`: null with no finished work item.
+- `analysis`: `finished` and `cost_per_run`, for runs that ended in a report. No work item figure includes them.
 - `by_step`, `by_model`, `by_repo` and `by_ticket`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd` and `unpriced`.
 - `merged_without_approval`: repo to a count.
 - `watch_calls`: repo to `ticks`, `calls`, `per_tick` and `fell_back`.
@@ -54,7 +54,7 @@ These features add their own lines:
 ### Send-backs and stops
 
 - `sent_back`: who sent work back, to a count.
-- `send_back_causes`: source (`self-review`, `ai-review` or `copilot`) to cause to count. `unset` counts send-backs with no cause. An `ai-review` send-back gives what its [findings are traced to](odd_cases.md#what-caused-a-finding): `plan`, `build`, `test`, `ticket`, `narrow format` or `unknown`.
+- `send_back_causes`: source (`your-review`, `ai-review` or `copilot`) to cause to count. `unset` counts send-backs with no cause. An `ai-review` send-back gives what its [findings are traced to](odd_cases.md#what-caused-a-finding): `plan`, `build`, `test`, `ticket`, `narrow format` or `unknown`.
 - `send_backs_per_merged`: each week with merges, to `merged`, `send_backs` and `per_ticket`. The name of a week is its Monday, as `YYYY-MM-DD` in UTC.
 - `security_rounds`: `before` and `after`, each with `runs`, `rounds` and `per_run`. `after` holds the runs where `security` reads before any work goes back. `rounds` counts the send-backs of `security` alone. `per_run` is null with no runs.
 - `stops`: the reason, such as `login`, to a count. It comes from [the reason code](../../../../docs/reference/run-files.md#the-reason-code-of-a-stop) or the text of the stop.
@@ -67,7 +67,7 @@ These features add their own lines:
 
 - `findings`: `by_kind`, `by_model` and `by_month`. Each is a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share` and `noise_share`.
 - `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`. Each is a name to `scored`, `passed`, `pass_share` and `mean_score`.
-- `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low` and `too_high`. `not_reviewed` is a count of tickets.
+- `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low` and `too_high`. `not_reviewed` is a count of work items.
 
 ### Figures from other features
 

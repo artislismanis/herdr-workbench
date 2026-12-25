@@ -18,7 +18,7 @@ class MovedSentOffer(unittest.TestCase):
 
     def sent_then_a_gate_answer_waits(self):
         """One answer is sent while a slower command keeps its offer waiting. The run's gate is then answered."""
-        self.stopped("1", status="waiting", reason="Dev asks: which table?")
+        self.stopped("1", stands="wait", reason="Dev asks: which table?")
         self.opened()
         self.queued()
         self.type_in("first words")

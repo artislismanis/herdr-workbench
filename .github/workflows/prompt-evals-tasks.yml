@@ -1,5 +1,5 @@
 name: prompt-evals-tasks
-# Runs the tasks prompt on a clear ticket, a vague one and one about a saved file, when tasks.md, its evals, the
+# Runs the tasks prompt on a clear work item, a vague one and one about a saved file, when tasks.md, its evals, the
 # code they build on or the harness change.
 # Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
 on:

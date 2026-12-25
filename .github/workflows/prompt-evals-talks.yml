@@ -1,6 +1,6 @@
 name: prompt-evals-talks
-# Runs the interview over the requirements, and over both parts, on a ticket whose done lines are build steps, when
-# the prompt of a step that prepares a ticket, their cases, the code they build on or the harness change.
+# Runs the interview over the requirements, and over both parts, on a work item whose done lines are build steps, when
+# the prompt of a step that prepares a work item, their cases, the code they build on or the harness change.
 # Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
 on:
   pull_request:

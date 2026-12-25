@@ -43,7 +43,7 @@ class RestartUnderALookAlike(Case):
         real = Tools()
         for name in ("tip", "contains", "own_commits", "reset_onto", "fork_point", "look_alikes"):
             setattr(self.tools, name, getattr(real, name))
-        for key, fields in (("DE-0", {"branch": "workshop/de-0", "pr": "https://example.test/pr/0", "status": "done"}), ("DE-1", {"branch": "workshop/de-1", "worktree": str(self.work), "status": "parked"})):
+        for key, fields in (("DE-0", {"branch": "workshop/de-0", "pr": "https://example.test/pr/0", "state": "finished"}), ("DE-1", {"branch": "workshop/de-1", "worktree": str(self.work), "state": "held", "held_as": "stop"})):
             self.engine.save(Run(repo="repo", key=key, repo_path=str(self.work), base="main", pipeline=to_draft(), **fields))
 
     def restart(self):

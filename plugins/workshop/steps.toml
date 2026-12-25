@@ -9,7 +9,7 @@ tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "W
 model = "opus"
 effort = "high"
 verdict = ["READY", "BLOCKED"]
-then.BLOCKED = { park = "The ticket needs clarifying before it can be built." }
+then.BLOCKED = { park = "The work item needs clarifying before it can be built." }
 
 # A person approves the tasks before anything is built: workshop approve <key>, or workshop send-to <key> tasks "what to change".
 [step.approve]
@@ -36,10 +36,10 @@ effort = "medium"
 verdict = ["READY", "BLOCKED"]
 then.BLOCKED = { park = "No tests could be written from this plan." }
 
-[step.implement]
+[step.build]
 stage = "Build"
 kind = "agent"
-prompt = "implement.md"
+prompt = "build.md"
 fresh = true
 model = "sonnet"
 effort = "high"
@@ -49,7 +49,7 @@ publish = "pr"
 stage = "Test"
 kind = "command"
 verdict = ["PASS", "FAILED"]
-then.FAILED = { goto = "implement", max = 2, prompt = "fix-qa.md" }
+then.FAILED = { goto = "build", max = 2, prompt = "fix-qa.md" }
 
 # Runs the app and drives it through the plan's done lines, saving captures in the run's folder. Off by default: no
 # shipped pipeline or profile cell has it, so insert it after proof. Its report mustn't be evidence.md, which is proof's.
@@ -64,7 +64,7 @@ tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "W
 model = "sonnet"
 effort = "medium"
 verdict = ["PASS", "NOT_SHOWN", "COULD_NOT_RUN"]
-then.NOT_SHOWN = { goto = "implement", max = 2 }
+then.NOT_SHOWN = { goto = "build", max = 2 }
 then.COULD_NOT_RUN = { park = "The app couldn't be run to show the change." }
 
 # Holds the builder to its acceptance criteria table, and writes the reviewer the evidence without its verdicts.
@@ -73,7 +73,7 @@ then.COULD_NOT_RUN = { park = "The app couldn't be run to show the change." }
 [step.proof]
 stage = "Test"
 kind = "proof"
-then.FAILED = { goto = "implement", max = 2, prompt = "fix-proof.md" }
+then.FAILED = { goto = "build", max = 2, prompt = "fix-proof.md" }
 
 [step.ai-review]
 stage = "Test"
@@ -86,23 +86,23 @@ tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFe
 model = "sonnet"
 effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED", "NEEDS_YOU"]
-then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
+then.CHANGES_NEEDED = { goto = "build", max = 2, prompt = "fix.md" }
 then.NEEDS_YOU = { park = "The AI review needs your call." }
 
-# A fresh reviewer for a drafted PR. It reads the ticket and the diff, never a report of the run that built it. Workshop turns its verdict into a merge offer or a reply run.
-[step.independent-review]
+# A fresh reviewer for a drafted PR. It reads the work item and the diff, never a report of the run that built it. Workshop turns its verdict into a merge offer or a reply run.
+[step.second-ai-review]
 stage = "Review"
 kind = "agent"
-prompt = "independent-review.md"
+prompt = "second-ai-review.md"
 fresh = true
 read_only = true
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
 model = "sonnet"
 effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED"]
-then.CHANGES_NEEDED = { last = "independent-review" }
+then.CHANGES_NEEDED = { last = "second-ai-review" }
 
-# The second check of a medium or high risk PR, at one commit, where the repo sets `second_check`. It reads the ticket and the diff, never a report of the run that built it.
+# The second check of a medium or high risk PR, at one commit, where the repo sets `second_check`. It reads the work item and the diff, never a report of the run that built it.
 [step.second-check]
 stage = "Review"
 kind = "agent"
@@ -129,10 +129,10 @@ tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFe
 model = "opus"
 effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED"]
-then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
+then.CHANGES_NEEDED = { goto = "build", max = 2, prompt = "fix.md" }
 
 # Writes the PR title and description from the repo's template, in your prose style or else the repo's.
-# open-pr checks the title starts with the ticket key and every heading of the template is there.
+# open-pr checks the title starts with the work item key and every heading of the template is there.
 [step.pr-text]
 stage = "Deploy"
 kind = "agent"
@@ -159,8 +159,8 @@ model = "opus"
 effort = "medium"
 verdict = ["REPLIED", "FIXED", "REWORK"]
 
-# The two steps that prepare a ticket. interview-work-item asks you one question at a time, then writes. write-work-item
-# drafts first, and you mark it up. Your yes is the go, and nothing reaches the ticket before it.
+# The two steps that prepare a work item. interview-work-item asks you one question at a time, then writes. write-work-item
+# drafts first, and you mark it up. Your yes is the go, and nothing reaches the work item before it.
 # `parts` is ["requirements"], ["design"] or both, which a step that sets none covers. It decides section, label, stage and
 # queues, so none is set here. An id ending in one part, such as interview-work-item-design, covers that part alone.
 [step.interview-work-item]
@@ -245,8 +245,8 @@ section = "Design"
 label = "designed"
 queues = true
 
-# prepare-staged: a short talk splits the ticket into sub-topics, each with a depth. Workshop adds a light-<n> draft
-# or an explore-<n> talk after it for each one not settled, and join puts the design together. Only join writes the ticket.
+# prepare-staged: a short talk splits the work item into sub-topics, each with a depth. Workshop adds a light-<n> draft
+# or an explore-<n> talk after it for each one not settled, and join puts the design together. Only join writes the work item.
 [step.outline]
 stage = "Design"
 kind = "agent"
@@ -311,8 +311,8 @@ effort = "medium"
 verdict = ["READY"]
 queues = true
 
-# The analysis pipeline's own steps. A ticket labelled analysis ends in a report in the run's folder, posted to the
-# ticket, with no PR. Its tasks step plans the questions with analysis-tasks.md, and the same agent writes the report.
+# The analysis pipeline's own steps. A work item labelled analysis ends in a report in the run's folder, posted to the
+# work item, with no PR. Its tasks step plans the questions with analysis-tasks.md, and the same agent writes the report.
 # investigate has a fresh agent, so a repo's analysis_mcp connectors reach it alone.
 [step.investigate]
 stage = "Analyse"
@@ -402,7 +402,7 @@ then.NEEDS_YOU = { park = "A conflict needs your call." }
 stage = "Deploy"
 kind = "ci"
 minutes = 60
-then.FAILED = { goto = "implement", max = 2, prompt = "fix-ci.md" }
+then.FAILED = { goto = "build", max = 2, prompt = "fix-ci.md" }
 
 # Asks Copilot to review the draft, as a ready PR gets. Its open threads go to the builder once, then workshop
 # pushes the fixes, replies to each thread and resolves it. [review] copilot = false leaves it out.
@@ -410,4 +410,4 @@ then.FAILED = { goto = "implement", max = 2, prompt = "fix-ci.md" }
 stage = "Deploy"
 kind = "copilot"
 minutes = 20
-then.COMMENTS = { goto = "implement", max = 1, prompt = "fix-copilot.md" }
+then.COMMENTS = { goto = "build", max = 1, prompt = "fix-copilot.md" }

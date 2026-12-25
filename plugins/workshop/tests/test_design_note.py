@@ -34,7 +34,7 @@ class Rounds(Case):
         if note:
             (self.kept() / "design-note.md").write_text(note)
         (self.kept() / "premise.md").write_text("PREMISE: a guess\n")
-        return self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, run.step_agent, "build")
 
     def qa(self, run, code):
         (self.kept() / "qa.exit").write_text(f"{code}\n")
@@ -93,7 +93,7 @@ class Rounds(Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
         self.assertEqual((run.send_backs, run.note, self.engine.facts(run)["design_note"]), ({}, {}, {}))
 
-    def test_your_rework_after_self_review_clears_the_count(self):
+    def test_your_rework_after_your_review_clears_the_count(self):
         run = self.review(self.start())
         run = self.review(self.build(run), verdict="PASS", found="")
         self.assertEqual(run.send_backs, {"ai-review": 1})
@@ -103,9 +103,9 @@ class Rounds(Case):
     def test_your_no_and_a_step_that_writes_nothing_are_not_counted(self):
         run = self.start("ci")
         ci = next(s for s in run.pipeline["steps"] if s["id"] == "ci")
-        run.step, run.status, run.phase = run.index_of("ci"), "waiting", ""
+        run.step, run.stands, run.phase = run.index_of("ci"), "wait", ""
         run = self.engine.reject(run, "not yet")
-        self.assertEqual((run.current["id"], run.send_backs), ("implement", {}))
+        self.assertEqual((run.current["id"], run.send_backs), ("build", {}))
         design_note.sent_back(self.engine, run, ci, {"id": "pr-text", "kind": "agent", "read_only": True}, "FAILED")
         self.assertEqual((run.send_backs, run.note), ({}, {}))
 
@@ -127,8 +127,8 @@ class Rounds(Case):
                 run = self.review(self.build(self.review(self.start())))
                 run = self.build(run, note)
                 self.assertIn("is missing, or lacks", self.tools.prompts[-1][1])
-                self.assertIn(f"then write `{self.kept() / 'implement.md'}` again", self.tools.prompts[-1][1])
-                self.assertEqual(run.current["id"], "implement")
+                self.assertIn(f"then write `{self.kept() / 'build.md'}` again", self.tools.prompts[-1][1])
+                self.assertEqual(run.current["id"], "build")
                 run = self.build(run)
                 self.assertEqual((run.current["id"], self.logged(run), run.note), ("qa", [], {}))
 
@@ -137,7 +137,7 @@ class Rounds(Case):
         self.assertEqual(self.engine.facts(run)["design_note"], {})
         run = self.build(self.review(self.build(run)), NOTE)
         run = self.engine.advance(self.engine.advance(run))
-        self.assertEqual(self.logged(run), [("implement", "ai-review", 2)])
+        self.assertEqual(self.logged(run), [("build", "ai-review", 2)])
         self.assertEqual(self.engine.facts(run)["design_note"], {"by": "ai-review", "round": 2, "text": NOTE.strip()})
         self.assertIn("Design note from round 2, sent back by ai-review:\n" + NOTE.strip(), self.engine.explain(run))
         self.assertNotIn("keep no text", (self.engine.store.root / "events.jsonl").read_text())
@@ -168,7 +168,7 @@ class Rounds(Case):
                 rule["max"] = 2
         run = self.build(self.review(self.build(self.review(run))), NOTE)
         run = self.review(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertEqual(design_note.figures(self.engine.store.events(run))["with_note"], {"rounds": 1, "sent_back_again": 1})
 
     def test_the_setting_moves_the_first_note(self):
@@ -188,7 +188,7 @@ class Rounds(Case):
         run = self.qa(self.build(self.qa(run, 1)), 1)
         run = self.qa(self.build(run, NOTE), 1)
         self.assertNotIn(ASKED, self.sent())
-        self.assertIn(ASKED, (self.kept() / "held-implement.md").read_text())
+        self.assertIn(ASKED, (self.kept() / "held-build.md").read_text())
 
 
 class Plain(unittest.TestCase):
@@ -212,14 +212,14 @@ class Plain(unittest.TestCase):
         def event(kind, key="A", **fields):
             return {"at": "2026-12-23T10:00:00", "repo": "r", "key": key, "type": kind, **fields}
 
-        def back(key="A", by="ai-review", step="implement", verdict="CHANGES_NEEDED"):
-            return event("sent_back", key, by=by, step=step, verdict=verdict)
+        def back(key="A", by="ai-review", step="build", verdict="CHANGES_NEEDED"):
+            return event("sent_to", key, sender=by, step=step, verdict=verdict)
 
-        log = [back(), back(), event("design_note", step="implement", by="ai-review", round=2), back()]
+        log = [back(), back(), event("design_note", step="build", by="ai-review", round=2), back()]
         log += [back("B"), back("B"), back("B", by="qa"), back("B", by="approve", verdict="REJECTED"), back("B", by="open-pr", step="pr-text")]
         self.assertEqual(design_note.figures(log), {"with_note": {"rounds": 1, "sent_back_again": 1}, "without_note": {"rounds": 2, "sent_back_again": 0}})
         self.assertIn("  with a design note: 1 rounds, 1 sent back again", stats(log))
-        self.assertIn("  without a design note: 0 rounds, 0 sent back again", stats([back(), back(), event("design_note", step="implement", by="ai-review", round=2)]))
+        self.assertIn("  without a design note: 0 rounds, 0 sent back again", stats([back(), back(), event("design_note", step="build", by="ai-review", round=2)]))
         self.assertEqual(stats_data(log)["design_note"], design_note.figures(log))
         self.assertNotIn("send-back by one step", stats([back()]))
 

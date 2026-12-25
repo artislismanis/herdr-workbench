@@ -178,7 +178,7 @@
     {
       "id": 2,
       "title": "Do we finish more?",
-      "description": "Tickets merged a day, and the median hours from the first claim to the merge. If it is worse than the week before: read the next panel.",
+      "description": "Work items merged a day, and the median hours from the first claim to the merge. If it is worse than the week before: read the next panel.",
       "type": "table",
       "datasource": {
         "type": "loki",
@@ -370,7 +370,7 @@
     {
       "id": 3,
       "title": "Where does the time go?",
-      "description": "The three slowest steps in minutes for each merged ticket. The steps qa, proof and ci log no minutes, so they are left out. If it is worse than the week before: file a fix for the first.",
+      "description": "The three slowest steps in minutes for each merged work item. The steps qa, proof and ci log no minutes, so they are left out. If it is worse than the week before: file a fix for the first.",
       "type": "table",
       "datasource": {
         "type": "loki",
@@ -573,7 +573,7 @@
     {
       "id": 4,
       "title": "Why is work sent back?",
-      "description": "How often a step sent work back for each merged ticket. Below it are the top three causes, as counts. If it is worse than the week before: change the prompt of the step that causes most.",
+      "description": "How often a step sent work back for each merged work item. Below it are the top three causes, as counts. If it is worse than the week before: change the prompt of the step that causes most.",
       "type": "table",
       "datasource": {
         "type": "loki",
@@ -798,7 +798,7 @@
     {
       "id": 5,
       "title": "What stops for me?",
-      "description": "Stops for each merged ticket. Below it are the top three kinds, as counts. If it is worse than the week before: change the setting or automate the answer.",
+      "description": "Stops for each merged work item. Below it are the top three kinds, as counts. If it is worse than the week before: change the setting or automate the answer.",
       "type": "table",
       "datasource": {
         "type": "loki",
@@ -1012,7 +1012,7 @@
     {
       "id": 6,
       "title": "What does a merge cost?",
-      "description": "Spend for each merged ticket. A round with no price counts as $0. If it is worse than the week before: try a cheaper model on the dearest step.",
+      "description": "Spend for each merged work item. A round with no price counts as $0. If it is worse than the week before: try a cheaper model on the dearest step.",
       "type": "table",
       "datasource": {
         "type": "loki",

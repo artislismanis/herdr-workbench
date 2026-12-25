@@ -17,7 +17,7 @@ class Rules:
     """The part of the engine that applies rule retries to a stop."""
 
     def _stopped(self, run: Run, step: dict[str, Any], reason: str, code: str) -> None:
-        """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run, unless GitHub's limit caused it."""
+        """A stop a rule can clear is tried again, and nobody hears of it. Any other stops the run, unless GitHub's limit caused it."""
         if limit := limited_by(sys.exception()):
             self._wait_for_github(run, limit)
             return
@@ -47,7 +47,7 @@ class Rules:
         if rule == TIME and step["kind"] == "command" and step["id"] != "qa":
             return None
         # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it, but for a builder, whose next agent starts from it. One that was denied a call would meet the same refusal.
-        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or step["id"] != "implement" and self._report(run, step).exists() or self._was_denied(run, step)):
+        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or step["id"] != "build" and self._report(run, step).exists() or self._was_denied(run, step)):
             return None
         # A new agent would meet the same refusal, or the same usage limit.
         if rule == MISSING and (run.cut_step == step["id"] or self.tools.limited(Path(run.worktree), run.started_at) or self._was_denied(run, step)):
@@ -105,7 +105,7 @@ class Rules:
         rule = run.restarted[1] if run.restarted[:1] == [step["id"]] else ""
         if rule == MISSING.name:
             return f"\n\nThe last agent on this step ended without writing its report. The missing file is `{self._report(run, step)}`. Write it before you end your turn."
-        if rule == TIME.name and step["id"] == "implement":
+        if rule == TIME.name and step["id"] == "build":
             return "\n\nThe last agent on this step ran out of time. Its commits and edits are in the worktree. Keep them, commit what is there and finish in small steps."
         return ""
 

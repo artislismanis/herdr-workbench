@@ -116,12 +116,12 @@ def attempts(events: list[dict[str, Any]], since: str = "") -> Iterator[Attempt]
                     at = e["step"] if e["state"] == "running" or e.get("verdict") in STOPPING else ""
                     if "arm" in e and e["step"] not in left:
                         arms[e["step"]] = _arm(e)
-                elif e["type"] in ("sent_back", "sent_to", "passed"):
+                elif e["type"] in ("sent_to", "overridden"):
                     at = ""
                 elif e["type"] == "trial_start_failed" and e["step"] not in left and e["at"][:10] >= since:
                     one.failed.append(_arm(e | {"arm": "trial"}))
-                step = at if e["type"] in ("parked", "waiting") and "step" not in e else e.get("step", "")
-                if step in arms and not no_round(e, skipped) and e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
+                step = at if e.get("held_as") in ("stop", "wait") and "step" not in e else e.get("step", "")
+                if step in arms and not no_round(e, skipped) and e.get("held_as", e["type"]) in ("step", "spent", "stop", "wait") and e["at"][:10] >= since:
                     one.taken.setdefault(arms[step], []).append(e)
             one.drawn = tuple(arms.values())
             one.ci_failures = sum(e["type"] == "step" and e["step"] == "ci" and e.get("verdict") == "FAILED" and e["at"][:10] >= since for e in attempt)
@@ -129,7 +129,7 @@ def attempts(events: list[dict[str, Any]], since: str = "") -> Iterator[Attempt]
 
 
 def stops(events: list[dict[str, Any]]) -> int:
-    return sum(e["type"] == "parked" or e["type"] == "waiting" and wait_in_trial(e["reason"], e.get("reason_code")) for e in events)
+    return sum(e.get("held_as") == "stop" or e.get("held_as") == "wait" and wait_in_trial(e["reason"], e.get("reason_code")) for e in events)
 
 
 def after_review(events: list[dict[str, Any]], builds: dict[int, T], since: str = "") -> tuple[dict[tuple[PR, T], set[tuple[str, str]]], set[tuple[PR, T, str]]]:

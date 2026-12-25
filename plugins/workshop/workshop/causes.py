@@ -3,7 +3,7 @@
 from .findings import FINDING_CAUSES, UNKNOWN, load
 
 CAUSES = ("missed requirement", "wrong approach", "tests", "scope", "style or conventions", "docs", "other")
-CAUSE_SOURCES = ("self-review", "ai-review", "copilot")
+CAUSE_SOURCES = ("your-review", "ai-review", "copilot")
 ROOM = 2000  # characters of the note that are read
 PROMPT = """Pick why a person sent this work back. Choose from this list only: {causes}.
 

@@ -1,4 +1,4 @@
-"""A `Breaks:` line that names something blocks, also where an earlier turn of the round gave the finding a ticket."""
+"""A `Breaks:` line that names something blocks, also where an earlier turn of the round gave the finding a work item."""
 
 import isolation  # noqa: F401
 import unittest
@@ -8,7 +8,7 @@ from workshop.review import findings
 
 
 class LaterTurn(base.Old):
-    def test_the_line_wins_over_the_ticket_in_the_same_round(self):
+    def test_the_line_wins_over_the_work_item_in_the_same_round(self):
         other = base.finding(id="F2", summary="Another", body="At a.py:3.\n\nBreaks: a done line")
         self.start().raised(base.proven(), other)
         self.both()

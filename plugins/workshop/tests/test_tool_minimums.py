@@ -484,7 +484,7 @@ class DoctorShowsEachTool(Bench):
 
 
 class MissingTool(Bench):
-    """Done line 10, with the ticket's settled rule: a missing hunk warns that reviews cannot open, in doctor and install."""
+    """Done line 10, with the work item's settled rule: a missing hunk warns that reviews cannot open, in doctor and install."""
 
     def test_doctor_names_each_missing_tool(self):
         for tool in ("herdr", "wt", "gh"):

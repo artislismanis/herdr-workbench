@@ -11,7 +11,7 @@ from test_reconcile import OLD, Reconcile  # noqa: E402
 from workshop import workstreams  # noqa: E402
 from workshop.sources import prepared, summary_of, wiki  # noqa: E402
 
-SHOWN = "```markdown\n## What the tickets before it agreed\n```"  # a design about workshop's own briefs shows this line in a code block
+SHOWN = "```markdown\n## What the work items before it agreed\n```"  # a design about workshop's own briefs shows this line in a code block
 BEFORE = f"### Approach\n\n{OLD}\n\nThe brief then reads:\n\n{SHOWN}\n"  # the sentence comes first, then the line
 AFTER = f"### Approach\n\nThe brief then reads:\n\n{SHOWN}\n\n{OLD}\n"
 
@@ -27,10 +27,10 @@ class DesignHoldsAgreedHeading(Reconcile):
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1"), ("DE-3", "")], design)
 
     def brief(self, key, design):
-        """A brief as `_write_brief` lays it out: the ticket, then the design, then what the blockers agreed."""
+        """A brief as `_write_brief` lays it out: the work item, then the design, then what the blockers agreed."""
         run = self.run_of(key)
-        text = f"# {key}: Title\n\nSee the design.\n\n## The design this ticket comes from\n\nThis ticket builds one part of the design of DE-1, as signed off.\n\n{design.strip()}\n\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below.\n\n### DE-0\n\nPass the slug through.\n"
-        (self.store.files(run) / "brief.md").write_text(text, encoding="utf-8")
+        text = f"# {key}: Title\n\nSee the design.\n\n## The design this work item comes from\n\nThis work item builds one part of the design of DE-1, as signed off.\n\n{design.strip()}\n\n## What the work items before it agreed\n\nThis work item is blocked by the work items below.\n\n### DE-0\n\nPass the slug through.\n"
+        (self.store.files(run) / "work-item.md").write_text(text, encoding="utf-8")
 
     def test_the_originals_design_is_cut_whole_on_github(self):
         self.split(BEFORE)

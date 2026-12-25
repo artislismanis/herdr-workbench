@@ -26,9 +26,9 @@ The panels **Merges to herdr-workshop** and **New models** list the same marks.
 
 ## Are we faster?
 
-**Hours from start to merge** is a median, on the day of the merge. Start is the first time a run took the ticket. **Merges** counts the tickets merged each day.
+**Hours from start to merge** is a median, on the day of the merge. Start is the first time a run took the work item. **Merges** counts the work items merged each day.
 
-- The hours chart drops a ticket that started too long ago. It looks back 30 days.
+- The hours chart drops a work item that started too long ago. It looks back 30 days.
 - Both charts skip a merge with no time from GitHub.
 
 ## Where does the time go?
@@ -36,7 +36,7 @@ The panels **Merges to herdr-workshop** and **New models** list the same marks.
 **Median minutes by step** is the middle time of a round, for each agent step. **Agent rounds by step** counts the rounds behind it.
 
 - Command steps such as `qa`, `proof` and `ci` log no rounds.
-- Neither chart counts your self-review.
+- Neither chart counts your review.
 
 **Minutes held or stopped** adds up the waits, on the day each began. The run ends a stop when it next moves. An open wait runs to the last event in the range.
 
@@ -48,7 +48,7 @@ The panels **Merges to herdr-workshop** and **New models** list the same marks.
 
 **Reviews that sent work back** gives the share of review rounds, by step and model. A review is a round of a step that gives a verdict such as `PASS`. It sent work back where it ended in `CHANGES_NEEDED`, `NOT_SAFE` or `NOT_SHOWN`.
 
-**Rounds per merged ticket** counts the times any step sent work back. It is the mean for that day of merges.
+**Rounds per merged work item** counts the times any step sent work back. It is the mean for that day of merges.
 
 - A second look at review findings is no new review.
 - Your own rejections don't count in either chart.
@@ -56,18 +56,18 @@ The panels **Merges to herdr-workshop** and **New models** list the same marks.
 
 ## What does it cost?
 
-**Spend per merged ticket** and **Spend per review** add up the `cost_usd` of each request. The first falls on the day of the merge. The second divides the spend of a step in a day by its rounds.
+**Spend per merged work item** and **Spend per review** add up the `cost_usd` of each request. The first falls on the day of the merge. The second divides the spend of a step in a day by its rounds.
 
 The spend of a review counts that second look.
 
-- **Spend per merged ticket** skips the lead and the talk that prepared the ticket.
+- **Spend per merged work item** skips the lead and the talk that prepared the work item.
 - It skips runs on its PR, such as `ci-12`.
 - It reads the 30 days before the end of the range.
-- It skips a ticket with no requests.
+- It skips a work item with no requests.
 
 ## Slowest and dearest steps
 
-**Slowest and dearest steps** lists ten of each. Each slow row is one round, without your self-review. Dear rows add up a step in one session, without the lead.
+**Slowest and dearest steps** lists ten of each. Each slow row is one round, without your review. Dear rows add up a step in one session, without the lead.
 
 To read a row, run its `Resume` line on the machine under `host`. Claude Code may need you to be in the folder the session ran in. Workshop removes a worktree after its merge.
 

@@ -20,7 +20,7 @@ class ListInTheVersion(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(root / "yours/config.toml"), "XDG_STATE_HOME": folder.name, **{f"WORKSHOP_{name}": str(root / "yours" / name.lower()) for name in ("PROMPTS", "PIPELINES", "REPOS")}})
         patch.start()
         self.addCleanup(patch.stop)
-        pipeline = validate(expand({"steps": ["tasks", "implement"], "step": {}}, "x"))
+        pipeline = validate(expand({"steps": ["tasks", "build"], "step": {}}, "x"))
         real = versions.contract_text
         edited = lambda name, repo="": real(name, repo) + ("\nMore." if name == "odd-cases.md" else "")  # noqa: E731
         before = versions.digest(pipeline, "M-low", {}, root, "r")

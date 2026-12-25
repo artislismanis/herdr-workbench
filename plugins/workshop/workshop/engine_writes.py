@@ -1,4 +1,4 @@
-"""Comments and moves on tickets, kept in a file until the source has them."""
+"""Comments and moves on work items, kept in a file until the source has them."""
 
 import uuid
 from collections.abc import Callable
@@ -18,7 +18,7 @@ class Writes:
     _notify: Callable[[Run, str, str], None]
 
     def _send(self, run: Run, kind: str, payload: str) -> None:
-        """Written down before it's sent. The ticket's earlier writes go first, and one that fails holds this one back."""
+        """Written down before it's sent. The work item's earlier writes go first, and one that fails holds this one back."""
         # The same move asked again, by a caller that never saved the run, keeps its count, so it still gives up.
         if kind == "move" and any((e["repo"], e["key"], e.get("move")) == (run.repo, run.key, payload) for e in self._pending()):
             return
@@ -29,7 +29,7 @@ class Writes:
             entry["said"] = engine_base.SAID
         else:
             entry["move"] = payload
-        # A newer move replaces a pending one, which would otherwise take the ticket backwards.
+        # A newer move replaces a pending one, which would otherwise take the work item backwards.
         kept = [e for e in self._pending() if not (kind == "move" == e["kind"] and (e["repo"], e["key"]) == (run.repo, run.key))]
         self._keep_pending([*kept, entry])
         for found in [e for e in kept if (e["repo"], e["key"]) == (run.repo, run.key)] + [entry]:
@@ -37,27 +37,27 @@ class Writes:
                 break
 
     def retry_writes(self) -> None:
-        """Once a tick: what's due, oldest first. A ticket stops at its first write that isn't due or fails, and one given up on is passed over."""
+        """Once a tick: what's due, oldest first. A work item stops at its first write that isn't due or fails, and one given up on is passed over."""
         stopped = set()
         for entry in self._pending():
-            ticket = entry["repo"], entry["key"]
-            if ticket in stopped or entry["gave_up"]:
+            work_item = entry["repo"], entry["key"]
+            if work_item in stopped or entry["gave_up"]:
                 continue
             if entry["next_at"] > self.clock():
-                stopped.add(ticket)
+                stopped.add(work_item)
                 continue
-            if not self.store.exists(*ticket):
+            if not self.store.exists(*work_item):
                 self._settled(entry)
                 self.store.note(entry["repo"], entry["key"], "write_dropped", write=entry["kind"])
                 continue
             try:
-                run = self.store.load(*ticket)
+                run = self.store.load(*work_item)
             except STOPS as failed:
                 self.store.note(entry["repo"], entry["key"], "check_failed", reason=str(failed))
-                stopped.add(ticket)
+                stopped.add(work_item)
                 continue
             if not self._write(run, entry):
-                stopped.add(ticket)
+                stopped.add(work_item)
 
     def _write(self, run: Run, entry: dict[str, Any], fresh: bool = False) -> bool:
         try:
@@ -102,7 +102,7 @@ class Writes:
         if tell:
             self.store.event(run, "write_gave_up", write=entry["kind"], tries=tries, reason=reason)
             what = "a comment" if entry["kind"] == "comment" else f"the move to {entry['move']}"
-            self._notify(run, "couldn't update the ticket", f"Gave up on {what} after {tries} tries: {reason}")
+            self._notify(run, "couldn't update the work item", f"Gave up on {what} after {tries} tries: {reason}")
 
     def _settled(self, entry: dict[str, Any]) -> None:
         self._keep_pending([e for e in self._pending() if e["id"] != entry["id"]])

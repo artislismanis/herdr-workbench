@@ -17,8 +17,8 @@ class RollbackLabel(unittest.TestCase):
             if key == "8":
                 raise ToolError("no such move")
 
-        case.tickets.move = move
-        case.tickets.tag = lambda key, label: held[key].append(label) if label not in held[key] else None  # a ticket holds a label once
+        case.work_items.move = move
+        case.work_items.tag = lambda key, label: held[key].append(label) if label not in held[key] else None  # a work item holds a label once
         with self.assertRaisesRegex(ToolError, "no such move"):
             without_me.queue(case.engine, case.cfg(None), "repo/7")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, True])

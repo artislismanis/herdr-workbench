@@ -15,7 +15,7 @@ class BrokenCardInAFreshStep(Case):
         (self.kept() / "ask.md").write_text("Which API version?\n", encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.assertIn("breaks these limits", self.tools.prompts[-1][1])
 
 

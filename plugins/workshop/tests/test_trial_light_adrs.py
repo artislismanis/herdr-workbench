@@ -27,11 +27,11 @@ class LightReviewAndAdrs(Case):
         self.engine.keeps_adrs = lambda run: True
         self.tools.files_at = {("origin/main", "docs/adr/0001-keep.md"): "# Keep it\n\nPaths: `app.py`\n"}
         self.tools.touched_files = ["app.py"]
-        pipeline = validate(expand({"steps": ["implement", "ai-review", "pr-text"], "step": {"ai-review": {"model": "opus", "trial": TRIAL}}}, "mine"))
+        pipeline = validate(expand({"steps": ["build", "ai-review", "pr-text"], "step": {"ai-review": {"model": "opus", "trial": TRIAL}}}, "mine"))
         self.engine.store.note("repo", "prep-DE-1", "rated", risk="low", by="you", suggested="")
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         with mock.patch.object(scoring.RNG, "random", return_value=0.1):
-            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "build")
         text = (self.engine.store.files(run) / "prompt-ai-review-1.md").read_text(encoding="utf-8")
         self.assertIn("docs/adr/0001-keep.md", text)
         self.assertNotIn("contradicts one of these ADRs is a `blocking` finding", text)

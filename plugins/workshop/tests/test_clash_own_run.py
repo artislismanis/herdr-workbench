@@ -41,18 +41,18 @@ class OwnRunCase(Case):
         super().setUp()
         self.source = PrSource()
         self.cfg = {"lead": {"act": ["fix", "merge"]}, "repos": {"repo": {"path": str(self.root), "merge": "admin", "without_me": {"merge": ["S-low"], "admin": ["S-low"]}}}}
-        ticket = mock.Mock(**{"labels.return_value": ["size-s", "risk-low"]})
+        work_item = mock.Mock(**{"labels.return_value": ["size-s", "risk-low"]})
         for patch in (
             mock.patch("workshop.launch.github_repo", return_value="o/r"),
             mock.patch("workshop.launch.CiSource", return_value=self.source),
             mock.patch("workshop.launch.tag_cell", return_value=""),
-            mock.patch("workshop.without_me.prepare_source", return_value=PrepareSource(ticket, {})),
+            mock.patch("workshop.without_me.prepare_source", return_value=PrepareSource(work_item, {})),
         ):
             patch.start()
             self.addCleanup(patch.stop)
 
     def save(self, key="DE-1", **fields):
-        self.engine.store.save(Run(**{"repo": "repo", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "status": "running", "pr": URL, "cell": "S-low", **fields}))
+        self.engine.store.save(Run(**{"repo": "repo", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "state": "working", "pr": URL, "cell": "S-low", **fields}))
 
     def fixes(self):
         return [run.key for run in self.engine.store.all() if run.resolving]
@@ -86,10 +86,10 @@ class Command(OwnRunCase):
                 self.assertIn("fixes the clash itself", said)
 
     def test_it_starts_a_fix_where_that_run_has_finished_or_stopped(self):
-        for status in ("done", "parked", "waiting"):
+        for status in ("finished", "stop", "wait"):
             with self.subTest(status):
                 self.setUp()
-                self.save(status=status)
+                self.save(stands=status)
                 code, said = self.fix_conflict()
                 self.assertEqual((code, self.fixes()), (0, ["conflict-9"]), said)
 
@@ -126,7 +126,7 @@ class Command(OwnRunCase):
         self.assertIn("no answer", said)
 
     def test_a_second_try_is_refused_the_same_way_and_the_last_fix_is_untouched(self):
-        self.save("conflict-9", status="done", fixing=True, resolving=True)
+        self.save("conflict-9", stands="finished", fixing=True, resolving=True)
         folder = self.engine.store.files(self.engine.store.load("repo", "conflict-9"))
         for name in ("fix-conflict.md", "answers.md"):
             (folder / name).write_text("From the last fix.", encoding="utf-8")
@@ -178,7 +178,7 @@ class SavedMerge(OwnRunCase):
 
     def test_a_refusal_ends_that_go_alone_and_the_tick_looks_at_the_next(self):
         self.save(pr=SPELLINGS[2])  # as the look before the merge matches the link as saved
-        self.save("DE-2", pr=OTHER, status="done")
+        self.save("DE-2", pr=OTHER, stands="finished")
         self.tools.pr, self.tools.ci, self.tools.ci_head = {"isDraft": False, "reviewDecision": "", "baseRefName": "main"}, GREEN, "a1"
         self.tools.open_threads, self.tools.closes = lambda url: 0, lambda url: {"1": ["size-s", "risk-low"]}
         self.tools.commit_checks = lambda repo, sha: GREEN
@@ -196,9 +196,9 @@ class AnyRuns(OwnRunCase):
     def test_a_fix_starts_only_where_no_run_that_opened_the_pr_is_at_work(self):
         rng, refused = random.Random(1186), 0
         for case in range(300):
-            made = [(rng.choice(KINDS), rng.choice(("running", "running", "waiting", "parked", "done")), rng.choice((*SPELLINGS, OTHER, ""))) for _ in range(rng.randrange(6))]
-            runs = [Run(repo=rng.choice(("repo", "copy")), key=f"DE-{at}", repo_path=str(self.root), base="main", status=status, pr=pr, **kind) for at, (kind, status, pr) in enumerate(made)]
-            at_work = any(kind == DELIVERS and status == "running" and pr in SPELLINGS for kind, status, pr in made)
+            made = [(rng.choice(KINDS), rng.choice(("working", "working", "wait", "stop", "finished")), rng.choice((*SPELLINGS, OTHER, ""))) for _ in range(rng.randrange(6))]
+            runs = [Run(repo=rng.choice(("repo", "copy")), key=f"DE-{at}", repo_path=str(self.root), base="main", stands=status, pr=pr, **kind) for at, (kind, status, pr) in enumerate(made)]
+            at_work = any(kind == DELIVERS and status == "working" and pr in SPELLINGS for kind, status, pr in made)
             with self.subTest(case=case, made=made), mock.patch.object(self.engine.store, "all", return_value=runs), mock.patch.object(self.engine, "start") as start:
                 with self.assertRaises(ToolError) if at_work else contextlib.nullcontext():
                     begin_fix_conflict(self.engine, self.cfg, rng.choice(SPELLINGS[:2]))

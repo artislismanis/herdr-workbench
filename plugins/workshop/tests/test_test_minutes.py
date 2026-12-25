@@ -62,29 +62,29 @@ class Case(unittest.TestCase):
 
 class Prompts(Case):
     def test_the_builder_gets_the_limit_and_the_commands_as_the_config_has_them(self):
-        text = self.sent(self.engine.advance(self.at("implement")), "implement")
+        text = self.sent(self.engine.advance(self.at("build")), "build")
         self.assertIn(OWN_TESTS, text)
         self.assertIn("- `tests/*.bats`: `bats {files}`\n- `tests/test_*.py`: `python3 -m pytest -n 4 {files}`", text)
 
     def test_each_send_back_to_the_builder_says_the_same(self):
         for sender, prompt in (("qa", "fix-qa.md"), ("proof", "fix-proof.md"), ("ai-review", "fix.md"), ("security", "fix.md")):
             with self.subTest(sender=sender):
-                run = self.at("implement", restart=True)
+                run = self.at("build", restart=True)
                 run.next_prompt, run.sent_back = prompt, sender
-                text = self.sent(self.engine.advance(run), "implement")
+                text = self.sent(self.engine.advance(run), "build")
                 self.assertIn(OWN_TESTS, text)
                 self.assertIn("`python3 -m pytest -n 4 {files}`", text)
 
     def test_without_touched_the_limit_names_no_command_and_leaves_no_mark(self):
         del self.commands["touched"]
-        text = self.sent(self.engine.advance(self.at("implement")), "implement")
+        text = self.sent(self.engine.advance(self.at("build")), "build")
         self.assertIn(OWN_TESTS, text)
         self.assertNotIn("{files}", text)
         self.assertNotIn("{own-tests}", text)
 
     def test_each_prompt_that_builds_and_tests_holds_the_limit(self):
         texts = {path.name: path.read_text(encoding="utf-8") for path in (Path(engine_base.__file__).parent / "prompts").glob("*.md")}
-        others = {"ai-review.md", "ai-review-light.md", "ai-re-review.md", "ai-re-review-light.md", "independent-review.md", "second-check.md"}  # they review
+        others = {"ai-review.md", "ai-review-light.md", "ai-re-review.md", "ai-re-review-light.md", "second-ai-review.md", "second-check.md"}  # they review
         replies = {"reply-pr.md", "reply-replan.md"}  # they make small fixes, and say nothing of a full suite
         self.assertEqual({name for name, text in texts.items() if "{own-tests}" in text}, {name for name, text in texts.items() if FULL_SUITE in text} - others | replies | {"after-merge.md"})
 
@@ -98,10 +98,10 @@ class Prompts(Case):
         self.assertNotIn("{own-tests}", text)
 
     def test_the_diagnostic_in_place_of_a_fix_has_the_limit(self):
-        run = self.at("implement")
-        run.diagnosis, run.premises = {"implement": "asked"}, {"implement": [{"premise": "a"}, {"premise": "b"}]}
+        run = self.at("build")
+        run.diagnosis, run.premises = {"build": "asked"}, {"build": [{"premise": "a"}, {"premise": "b"}]}
         run.premise_round = ["fix-qa.md", "qa"]
-        text = self.sent(self.engine.advance(run), "implement")
+        text = self.sent(self.engine.advance(run), "build")
         self.assertIn("Two fixes have failed", text)
         self.assertIn(OWN_TESTS, text)
         self.assertNotIn("{own-tests}", text)
@@ -152,12 +152,12 @@ class Figures(Case):
         lines = [call(1010, "a", f"pytest -k {MARKER}"), call(1040, "b", f"bats {MARKER}"), result(1070, "a"), result(1100, "b"), call(1100, "c", "grep pytest ."), result(1300, "c")]
         (folder / "a.jsonl").write_text("".join(json.dumps(each) + "\n" for each in lines), encoding="utf-8")
         self.tools.timed_calls = lambda work, since, until, wanted: transcripts.timed(folder, since, until, wanted)
-        run = self.engine.advance(self.at("implement"))
+        run = self.engine.advance(self.at("build"))
         self.now = 1400.0
         self.engine._log_spent(run, run.pipeline["steps"][run.step])
         events = self.engine.store.history()
         (tested,) = [e for e in events if e["type"] == "tested"]
-        self.assertEqual((tested["step"], tested["minutes"], tested["calls"]), ("implement", 1.5, 2))
+        self.assertEqual((tested["step"], tested["minutes"], tested["calls"]), ("build", 1.5, 2))
         self.assertNotIn(MARKER, json.dumps(events) + stats(events) + json.dumps(stats_data(events)))
 
     def test_qa_counts_its_own_run_from_when_it_left_the_line(self):

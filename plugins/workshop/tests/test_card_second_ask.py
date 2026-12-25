@@ -11,17 +11,17 @@ from test_card import GOOD, Sending  # noqa: E402
 class SecondAsk(Sending):
     def test_a_broken_ask_goes_back_again_after_an_earlier_one_was_answered(self):
         run = self.engine.advance(self.asked("Which one?\n"))
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         ask = self.engine.store.files(run) / "ask.md"
         ask.write_text(GOOD)
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         run = self.engine.answer(run, "go")
         ask.write_text("Another plain question?\n")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.assertIn("breaks these limits", self.tools.prompts[-1][1])
 
 

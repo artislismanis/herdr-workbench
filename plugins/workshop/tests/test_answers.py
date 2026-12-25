@@ -27,7 +27,7 @@ LINE = "Name migrations by date."
 
 
 class Recording(Case):
-    """Each thing you say at a stop is kept once, and nothing workshop or the lead agent does is."""
+    """Each thing you say at a stop is kept once, and nothing workshop or the Operator does is."""
 
     def asked(self):
         run = self.start()
@@ -35,7 +35,7 @@ class Recording(Case):
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
-    def parked(self):
+    def held(self):
         return self.park_gone(self.start())
 
     def gate(self):
@@ -63,16 +63,16 @@ class Recording(Case):
 
     def test_each_act_is_kept_once_with_its_question(self):
         self.one(self.asked, lambda run: self.engine.answer(run, "v2"), ("answer", "v2"))
-        self.one(self.parked, lambda run: self.engine.retry(run, "Use v2"), ("retry", "Use v2"))
-        self.one(self.parked, lambda run: self.engine.retry(run), ("retry", "retry"))
-        self.one(self.parked, lambda run: self.engine.accept(run, "Fine"), ("pass", "Fine"))
-        self.one(self.parked, lambda run: self.engine.accept(run), ("pass", "pass"))
+        self.one(self.held, lambda run: self.engine.retry(run, "Use v2"), ("retry", "Use v2"))
+        self.one(self.held, lambda run: self.engine.retry(run), ("retry", "retry"))
+        self.one(self.held, lambda run: self.engine.accept(run, "Fine"), ("override", "Fine"))
+        self.one(self.held, lambda run: self.engine.accept(run), ("override", "override"))
         self.one(self.gate, lambda run: self.engine.approve(run), ("approve", "approve"))
         self.one(self.gate, lambda run: self.engine.reject(run, "Split it"), ("reject", "Split it"))
         self.one(self.asked, self.comment("Use v2"), ("comment", "Use v2"))
-        self.one(self.parked, self.comment("Try again"), ("comment", "Try again"))
-        self.one(self.parked, self.comment("/ai retry Use v2"), ("retry", "Use v2"))
-        self.one(self.parked, self.comment("/ai pass"), ("pass", "pass"))
+        self.one(self.held, self.comment("Try again"), ("comment", "Try again"))
+        self.one(self.held, self.comment("/ai retry Use v2"), ("retry", "Use v2"))
+        self.one(self.held, self.comment("/ai override"), ("override", "override"))
 
     def test_an_answer_the_cli_routes_at_a_gate_with_no_step_to_go_to_is_kept_once(self):
         for typed, expected in (("", ("approve", "approve")), ("Split it", ("reject", "Split it"))):
@@ -92,7 +92,7 @@ class Recording(Case):
         lead.settle(self.engine, run, {"question": run.reason, "answer": "x", "rule": "r", "suggest": ""})
         self.assertEqual(self.said(), [])
         self.setUp()
-        run = self.parked()  # getting here took a rule's retry
+        run = self.held()  # getting here took a rule's retry
         self.assertTrue([e for e in self.engine.store.history() if e["type"] == "rule_retried"])
         lead.settle_stopped(self.engine, run, {"seen": {"suggest": "Gone."}, "retry": True, "note": "", "step": "tasks"})
         self.assertEqual(self.said(), [])
@@ -141,7 +141,7 @@ class Proposals(Case):
         self.answered("sync", "7")
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def looks(self):
         return [one for one in self.tools.asked if "Propose a standing decision" in one["prompt"]]
@@ -151,7 +151,7 @@ class Proposals(Case):
         self.look(self.proposal([1, 2]))
         ask_lead(self.engine, {})  # nothing new since
         self.assertEqual(len(self.looks()), 1)
-        self.assertEqual(self.looks()[0]["tags"], {"step": "lead"})
+        self.assertEqual(self.looks()[0]["tags"], {"role": "operator", "step": "operator"})
         self.answered("vault", "9")
         self.look(self.proposal([1, 2, 3], line="Date the migrations."))
         self.assertEqual([p["line"] for p in lead.pending(self.engine)], [LINE])
@@ -321,7 +321,7 @@ class Proposals(Case):
         run = lead.look(self.engine, self.engine.advance(run), {})
         self.assertIn(f"- {LINE}", self.tools.asked[-1]["prompt"])
         answered = self.events("lead_answered")[0]
-        self.assertEqual((run.status, answered["repo"], answered["rule"]), ("running", "vault", f"- {LINE}"))
+        self.assertEqual((run.stands, answered["repo"], answered["rule"]), ("working", "vault", f"- {LINE}"))
 
     def test_the_question_look_never_reads_the_log(self):
         self.answered(answer="SENTINEL-ANSWER")

@@ -1,4 +1,4 @@
-"""A pick of the Lead reaches the planner, though another clash of the same plan goes to the person."""
+"""A pick of the Principal reaches the planner, though another clash of the same plan goes to the person."""
 import isolation  # noqa: F401
 import sys
 import unittest
@@ -21,7 +21,7 @@ class LostPick(Clashes):
         self.ends(self.begin("DE-2"), plan(block("high, a guard"), low))
         self.tools.replies = ['{"clashes": [{"ticket": "DE-1", "clash": true, "risk": "high", "pick": "DE-1", "why": "a"}, {"ticket": "DE-3", "clash": true, "risk": "low", "pick": "DE-3", "why": "b"}]}']
         run = self.look()
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         run = self.engine.answer(run, "DE-1 holds")
         run = self.ends(run, plan(block("high, a guard", settled="DE-1"), low))
         self.assertEqual(run.current["id"], "tasks")

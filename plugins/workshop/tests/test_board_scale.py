@@ -99,7 +99,7 @@ class Reading(unittest.TestCase):
     def test_the_age_of_each_run_matches_one_worked_out_from_the_log(self):
         events = [event("a", "1", at="2026-10-31T10:00:00Z"), event("watching", "1", at="2026-10-31T11:00:00Z"), event("a", "2", at="2026-10-31T09:00:00Z"), event("c", "2", scorer=True, at="2026-10-31T12:00:00Z")]
         shared = moved_at(events)
-        runs = [run("1", "done", landed="merged"), run("2", "done", landed="merged")]
+        runs = [run("1", "finished", landed="merged"), run("2", "finished", landed="merged")]
         args = (runs, [], lambda r: False, events, 5e9)
         self.assertEqual(Standing(*args, last=shared).last, Standing(*args).last)
         self.assertEqual(shared, {("r", "1"): "2026-10-31T10:00:00Z", ("r", "2"): "2026-10-31T09:00:00Z"})
@@ -111,7 +111,7 @@ class Drawing(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = Store(Path(tmp.name))
         for n in range(RUNS):
-            self.store.save(run(str(n), "running" if n % 3 else "done"))
+            self.store.save(run(str(n), "working" if n % 3 else "finished"))
         spread = [event("step", str(n % RUNS), state="running", step="plan", at=f"2026-10-31T{n % 24:02d}:00:00Z") for n in range(EVENTS)]
         (self.store.root / "events.jsonl").write_text(lines_of(spread))
         self.board = Board(fake_engine(self.store), {"repos": {}}, lambda: 1.8e9)
@@ -162,7 +162,7 @@ class Drawing(unittest.TestCase):
             self.assertEqual(build.call_count, 1)
 
     def test_the_numbered_list_is_built_only_where_a_state_file_changed(self):
-        self.store.save(run("9999", "waiting", reason="Which?"))
+        self.store.save(run("9999", "wait", reason="Which?"))
         for saved in self.store.all():  # a draw makes the folder a run lacks, which reads as a changed run
             self.store.files(saved)
         with mock.patch("workshop.features.asks.listing", wraps=asks.listing) as listing:

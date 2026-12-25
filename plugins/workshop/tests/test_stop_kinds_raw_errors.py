@@ -7,7 +7,7 @@ from workshop.learn import _kind
 
 
 class RawToolErrors(unittest.TestCase):
-    def test_a_failed_git_command_parked_as_it_came_has_a_kind(self):
+    def test_a_failed_git_command_held_as_it_came_has_a_kind(self):
         with tempfile.TemporaryDirectory() as empty:
             for argv in (("git", "push"), ("git", "merge", "nothing")):
                 with self.assertRaises(shell.ToolError) as caught:

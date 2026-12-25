@@ -1,4 +1,4 @@
-"""The Lead brief, the prompt of each checker step and workbench.md give agents the same rule on their leftovers."""
+"""The Principal brief, the prompt of each checker step and workbench.md give agents the same rule on their leftovers."""
 
 import isolation  # noqa: F401
 import sys
@@ -26,10 +26,10 @@ class Rules(unittest.TestCase):
 
     def test_all_three_say_the_same_sentence(self):
         steps = tomllib.loads(STEPS.read_text(encoding="utf-8"))["step"]
-        for name in ("ai-review", "independent-review", "security", "evidence"):
+        for name in ("ai-review", "second-ai-review", "security", "evidence"):
             self.assertIn(LEFTOVERS, self.prompt(steps[name] | {"id": name}), name)
             self.assertIn(TEST_COPY, self.prompt(steps[name] | {"id": name}), name)
-        self.assertNotIn(LEFTOVERS, self.prompt(steps["implement"] | {"id": "implement"}))
+        self.assertNotIn(LEFTOVERS, self.prompt(steps["build"] | {"id": "build"}))
         self.assertIn(LEFTOVERS, LEAD)
         self.assertIn(LEFTOVERS, WORKBENCH)
 

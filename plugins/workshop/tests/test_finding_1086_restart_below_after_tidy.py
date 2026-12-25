@@ -20,12 +20,12 @@ class Stacking(leftovers_tests.RealGit):
     tip, contains, own_commits, reset_onto, fork_point = Tools.tip, Tools.contains, Tools.own_commits, Tools.reset_onto, Tools.fork_point
 
 
-class RestartOntoANewPrBelow(leftovers_tests.ClosedTickets):
+class RestartOntoANewPrBelow(leftovers_tests.ClosedWorkItems):
     TOOLS = Stacking
-    locals().update(dict.fromkeys((name for name in dir(leftovers_tests.ClosedTickets) if name.startswith("test_"))))  # its tests run in their own file
+    locals().update(dict.fromkeys((name for name in dir(leftovers_tests.ClosedWorkItems) if name.startswith("test_"))))  # its tests run in their own file
 
     def restart_onto_6(self, own):
-        """A run stacked on 5 waits at a gate, its ticket closes and opens again, and it restarts on top of 6."""
+        """A run stacked on 5 waits at a gate, its work item closes and opens again, and it restarts on top of 6."""
         self.commit("parent5")
         git(self.work, "push", "-q", "origin", "HEAD:workshop/5")
         five = git(self.work, "rev-parse", "HEAD")
@@ -38,9 +38,9 @@ class RestartOntoANewPrBelow(leftovers_tests.ClosedTickets):
         git(self.repo, "push", "-q", "origin", "six:workshop/6")
         git(self.repo, "switch", "-q", "main")
         pipeline = load("ticket")
-        pipeline["steps"].append({"id": "sign", "stage": "review", "kind": "gate", "report": "implement", "ask": "Fine?"})
+        pipeline["steps"].append({"id": "sign", "stage": "review", "kind": "gate", "report": "build", "ask": "Fine?"})
         at = [s["id"] for s in pipeline["steps"]].index("sign")
-        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.repo), base="workshop/5", below="5", below_head=five, pipeline=pipeline, step=at, worktree=str(self.work), branch="workshop/7", pane="w5:1", status="waiting", reason="stopped"))
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.repo), base="workshop/5", below="5", below_head=five, pipeline=pipeline, step=at, worktree=str(self.work), branch="workshop/7", pane="w5:1", stands="wait", reason="stopped"))
         self.look()
         self.assertFalse(self.work.exists())
         self.source.is_closed = False

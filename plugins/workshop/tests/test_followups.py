@@ -38,7 +38,7 @@ class Tracker:
         return self
 
     def backlog(self):
-        return [Item(key, f"Ticket {key}", [], False, "") for key in self.open]
+        return [Item(key, f"Work item {key}", [], False, "") for key in self.open]
 
 
 
@@ -79,7 +79,7 @@ class Followups(Case):
         self.assertEqual((group["repo"], group["key"], [d["number"] for d in group["drafts"]]), ("repo", "DE-1", [1, 2]))
         first = group["drafts"][0]
         self.assertEqual({k: first[k] for k in ("finding", "title", "problem", "where", "fix", "test", "size", "state", "source")}, {"finding": "1", "title": "Fix 1", "problem": "It breaks.", "where": "a.py:3", "fix": "Change it.", "test": "test_it", "size": "S", "state": "waiting", "source": "ai-review"})
-        self.assertEqual(self.tools.asked[0]["tags"], {"repo": "repo", "ticket": "DE-1", "step": "follow-ups"})
+        self.assertEqual(self.tools.asked[0]["tags"], {"repo": "repo", "ticket": "DE-1", "role": "operator", "step": "follow-ups"})
 
 
     def test_a_second_tick_drafts_nothing_new(self):
@@ -89,7 +89,7 @@ class Followups(Case):
         self.assertEqual(len(self.tools.asked), 1)
         self.assertEqual(len(self.listing()[0]["drafts"]), 2)
 
-    def test_a_draft_that_repeats_an_open_ticket_is_left_out_but_an_unknown_key_is_offered(self):
+    def test_a_draft_that_repeats_an_open_work_item_is_left_out_but_an_unknown_key_is_offered(self):
         self.tracker.open = ["DE-9"]
         self.merged()
         self.tick({"drafts": [draft("1", duplicate="DE-9"), draft("2", duplicate="DE-77")]})
@@ -136,7 +136,7 @@ class Followups(Case):
         self.merged()
         self.tick(TWO)
         spent = [e for e in self.store.history() if e["type"] == "spent"]
-        self.assertEqual([e["step"] for e in spent], ["lead"])
+        self.assertEqual([e["step"] for e in spent], ["operator"])
 
 
     def test_status_counts_the_drafts_that_wait(self):
@@ -148,7 +148,7 @@ class Followups(Case):
         self.throttle.hold_new = lambda active: ""
         with redirect_stdout(io.StringIO()) as out, cli_patch("your_pile", return_value=""):
             show_status(self.engine, {"repos": {}})
-        self.assertIn("drafted follow-up tickets: 1", out.getvalue())
+        self.assertIn("follow-up work items: 1", out.getvalue())
 
 
 

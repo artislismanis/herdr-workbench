@@ -44,15 +44,15 @@ class SameNumbers(Everything, Numbered):
         self.assertEqual(now, {thing: listed[thing] for thing in now})
         self.assertEqual(set(now), set(listed))
         self.assertLessEqual({url(500), url(200), url(106)}, set(now))
-        self.add("999", status="parked", reason="Another stop.")
-        self.log("999", "parked", 0)
+        self.add("999", stands="stop", reason="Another stop.")
+        self.log("999", "stop", 0)
         self.assertEqual({thing: number for thing, number in self.numbers(self.look(), NOW).items() if thing != "r/999"}, now, "each keeps its number")
 
 
 class Folded(Numbered):
     def test_a_draft_with_a_reply_that_waits_has_the_number_of_the_reply(self):
-        self.add("104", status="done", pr=url(104))
-        self.add("reply-104", status="done", replying=True, pr=url(104))
+        self.add("104", stands="finished", pr=url(104))
+        self.add("reply-104", stands="finished", replying=True, pr=url(104))
         self.pr(104, mine=True, state="draft")
         board = self.look()
         reply = next(one["number"] for one in self.decisions() if one["ref"] == "r/reply-104")
@@ -65,7 +65,7 @@ class MergesItself(Numbered):
 
     def setUp(self):
         super().setUp()
-        self.add("926", status="done", pr=url(926), quiet=0.1)
+        self.add("926", stands="finished", pr=url(926), quiet=0.1)
         self.pr(926, mine=True, state="draft")
 
     def verdict(self, kind, why="its reason", ago=60, number=926):
@@ -75,7 +75,7 @@ class MergesItself(Numbered):
         """The section the draft is in, and its row. No look at it asks GitHub anything."""
         with mock.patch("workshop.shell.run", side_effect=AssertionError("a call")), mock.patch("workshop.tools.run", side_effect=AssertionError("a call")):
             lines = self.listing(self.board(), tab)
-        return next(((title, line.text) for title in ("Needs you", "Merging by itself", "Parked", "With agents", "With people") for line in self.section(lines, title) if self.who(line.ref) == url(926)), ("", ""))
+        return next(((title, line.text) for title in ("Needs you", "Merging by itself", "On hold", "With agents", "With people") for line in self.section(lines, title) if self.who(line.ref) == url(926)), ("", ""))
 
     def merges_itself(self, why):
         for tab in (DELIVERY, NOW):
@@ -92,20 +92,20 @@ class MergesItself(Numbered):
         self.pr(926, mine=True, state="draft", checks="FAILURE")
         self.merges_itself("checks red")
 
-    def test_the_ticket_below_it(self):
+    def test_the_work_item_below_it(self):
         self.change("926", below="1132")
         self.verdict("held", "it sits on 1132")
         self.merges_itself("after 1132")
 
     def test_a_reply_under_way(self):
-        self.add("reply-926", status="running", replying=True, pr=url(926))
+        self.add("reply-926", stands="working", replying=True, pr=url(926))
         self.verdict("held", "reply-926 isn't finished with it")
         self.merges_itself("reply-926 isn't finished with it")
 
     def test_a_narrow_list_says_why_before_the_title(self):
         self.verdict("wait", "the base is red")
         row = next(line.text for line in self.section(self.listing(self.board(), DELIVERY, 90), "Merging by itself"))
-        self.assertIn("(the base is red) Ticket 926", row)
+        self.assertIn("(the base is red) Work item 926", row)
 
     def test_what_the_tick_leaves_needs_you_until_it_can_merge_again(self):
         for kind in ("leave", "refuse"):
@@ -204,10 +204,10 @@ class MergesItself(Numbered):
     def test_your_turn_on_a_pr_needs_you_while_the_run_is_running(self):
         self.change("926", opened=True)
         self.pr(926, move="others", mine=True, state="awaiting review")
-        self.add("reply-926", status="running", replying=True, pr=url(926), your_turn=True)
+        self.add("reply-926", stands="working", replying=True, pr=url(926), your_turn=True)
         board = self.look()
         self.assertIn(url(926), self.numbers(board, REVIEW))
-        self.assertEqual(self.sidebar("reply-926").split(" $")[0], "your turn")
+        self.assertEqual(self.sidebar("reply-926").split(" $")[0], "held")
 
     def test_a_cancelled_pr_that_has_since_merged_asks_nothing(self):
         self.marked_ready()
@@ -258,7 +258,7 @@ class HeldBySecondCheck(Numbered):
 
     def setUp(self):
         super().setUp()
-        self.add("926", status="done", pr=url(926), quiet=0.1, opened=True)
+        self.add("926", stands="finished", pr=url(926), quiet=0.1, opened=True)
         self.pr(926, mine=True, state="approved", repo="named-otherwise-on-github")
 
     def ask(self, records):
@@ -286,7 +286,7 @@ class HeldBySecondCheck(Numbered):
 
 class OffInConfig(Numbered):
     def test_a_draft_needs_you_and_your_own_go_still_merges_by_itself(self):
-        self.add("926", status="done", pr=url(926), quiet=0.1)
+        self.add("926", stands="finished", pr=url(926), quiet=0.1)
         self.pr(926, mine=True, state="draft")
         self.store.write(VERDICTS, {"at": self.now, "prs": {url(926): {"kind": "wait", "why": "x"}}})
         self.assertEqual(self.under(self.listing(self.board(), DELIVERY), "Needs you"), [("r", "926")])
@@ -295,55 +295,55 @@ class OffInConfig(Numbered):
         self.assertEqual((self.under(lines, "Needs you"), self.under(lines, "Merging by itself")), ([], [("r", "926")]))
 
     def test_a_run_whose_listed_merge_waits_needs_nothing(self):
-        self.add("7", status="waiting", reason="Merge these?")
+        self.add("7", stands="wait", reason="Merge these?")
         self.store.write(MERGING, {url(9): {"approved": "a", "from": "a", "branch": "main", "checks": [], "since": self.now, "rounds": 1, "run": "r/7"}})
         self.assertEqual(self.under(self.listing(self.board(), DELIVERY), "Merging by itself"), [("r", "7")])
 
 
 class Parked(Numbered):
-    def test_a_hold_parks_a_stopped_run_and_a_finished_one_until_it_ends(self):
-        self.add("838", status="parked", reason="The tests fail.")
-        self.add("926", status="done", pr=url(926))
+    def test_a_hold_stops_a_stopped_run_and_a_finished_one_until_it_ends(self):
+        self.add("838", stands="stop", reason="The tests fail.")
+        self.add("926", stands="finished", pr=url(926))
         self.pr(926, mine=True, state="draft")
         for key in ("838", "926"):
             with self.subTest(key):
-                self.assertEqual(self.cli("hold", key, "the", "Lead", "redoes", "it")[0], 0)
+                self.assertEqual(self.cli("hold", key, "the", "Principal", "redoes", "it")[0], 0)
                 board = self.look()
                 for tab in (DELIVERY, NOW):
-                    row = next(line.text for line in self.section(self.listing(board, tab), "Parked"))
-                    self.assertIn("the Lead redoes it", row)
+                    row = next(line.text for line in self.section(self.listing(board, tab), "On hold"))
+                    self.assertIn("the Principal redoes it", row)
                     self.assertNotIn(("r", key), self.under(self.listing(board, tab), "Needs you"))
-                self.assertEqual(self.sidebar(key).split(" $")[0], "parked")
+                self.assertEqual(self.sidebar(key).split(" $")[0], "held")
                 self.assertIn(("r", key), self.needs_you_json())
                 self.assertEqual(self.cli("hold", "off", key)[0], 0)
                 self.assertIn(("r", key), self.under(self.listing(self.look(), DELIVERY), "Needs you"))
-                self.assertEqual(self.under(self.listing(self.board(), DELIVERY), "Parked"), [])
+                self.assertEqual(self.under(self.listing(self.board(), DELIVERY), "On hold"), [])
 
     def test_a_held_draft_whose_reply_waits_to_be_posted_needs_you(self):
-        self.add("926", status="done", pr=url(926), hold_reason="later")
-        self.add("reply-926", status="done", replying=True, pr=url(926))
+        self.add("926", stands="finished", pr=url(926), hold_reason="later")
+        self.add("reply-926", stands="finished", replying=True, pr=url(926))
         self.pr(926, mine=True, state="draft")
         lines = self.listing(self.board(), DELIVERY)
-        self.assertEqual((self.under(lines, "Needs you"), self.under(lines, "Parked")), ([("r", "reply-926")], []))
+        self.assertEqual((self.under(lines, "Needs you"), self.under(lines, "On hold")), ([("r", "reply-926")], []))
         self.assertEqual(self.numbers(self.board(), DELIVERY), {url(926): next(one["number"] for one in self.decisions() if one["ref"] == "r/reply-926")})
 
     def test_an_answer_moves_on_past_a_held_run(self):
-        self.add("1", status="waiting", reason="x", hold_reason="later")
-        self.add("2", status="waiting", reason="Which?")
-        self.add("9", status="running")
+        self.add("1", stands="wait", reason="x", hold_reason="later")
+        self.add("2", stands="wait", reason="Which?")
+        self.add("9", stands="working")
         board = self.board()
         board.follow = {"r/9": None}
         board.follow_up()
         self.assertEqual(board.picked, ("r", "2"))
 
-    def test_now_says_nothing_needs_you_with_only_a_parked_run(self):
+    def test_now_says_nothing_needs_you_with_only_a_held_run(self):
         shown = "\n".join(line.text for line in self.listing(self.board(), NOW))
         self.assertIn("Nothing needs you.", shown)
         self.assertNotRegex(shown, "Merging by itself|Parked")
-        self.add("838", status="parked", reason="x", hold_reason="later")
+        self.add("838", stands="stop", reason="x", hold_reason="later")
         shown = "\n".join(line.text for line in self.listing(self.board(), NOW, WIDTH))
         self.assertIn("Nothing needs you.", shown)
-        self.assertRegex(shown, "─ Parked 1 ")
+        self.assertRegex(shown, "─ On hold 1 ")
 
 
 if __name__ == "__main__":

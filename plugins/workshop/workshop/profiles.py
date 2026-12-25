@@ -1,4 +1,4 @@
-"""The delivery profile table: what a ticket's size, risk and floor choose, as data in profiles.toml, which a repo can replace a cell of."""
+"""The delivery profile table: what a work item's size, risk and floor choose, as data in profiles.toml, which a repo can replace a cell of."""
 
 import re
 import tomllib
@@ -11,12 +11,12 @@ CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
 OLDER = {"medium": ("prepare-medium", "medium_pipeline"), "large": ("prepare", "prepare_pipeline")}  # the older name of each, and the repo's key that replaces it
-CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review", "ladder", "reviewers", "reviewer_models"}
-UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
-RISK = "low"  # a ticket never rated
+CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "second_ai_review", "ladder", "reviewers", "reviewer_models"}
+UNSIZED = "M"  # a work item with no size, which gets today's pipeline
+RISK = "low"  # a work item never rated
 MODELS = ("haiku", "sonnet", "opus", "fable")  # from the smallest to the largest
 MODEL = re.compile(rf"(?:claude-)?({'|'.join(MODELS)})(?:-[\d-]+)?(?:\[1m\])?")
-FLOOR = "profile-floor:"  # a line of a ticket's description
+FLOOR = "profile-floor:"  # a line of a work item's description
 FENCE = re.compile(r"`{3,}|~{3,}|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
 
 
@@ -46,7 +46,7 @@ def raise_to(cell: str, floor: str) -> str:
 
 
 def floor_in(text: str) -> str:
-    """The lowest cell a ticket's description asks for, or "" with no floor line. Only a whole line counts, alone or wrapped as code, so a mention in a sentence sets none, and nor does an example in a code block. A line that names no cell raises."""
+    """The lowest cell a work item's description asks for, or "" with no floor line. Only a whole line counts, alone or wrapped as code, so a mention in a sentence sets none, and nor does an example in a code block. A line that names no cell raises."""
     floor, fence = "", ""
     for written in text.splitlines():
         line = written.strip()
@@ -91,8 +91,8 @@ def check(name: str, cell: Any) -> None:
         raise PipelineError(f"{where}: rounds is a whole number, 1 or more")
     if "max_usd" in cell and (isinstance(cell["max_usd"], bool) or not isinstance(cell["max_usd"], (int, float)) or not cell["max_usd"] >= 0):
         raise PipelineError(f"{where}: max_usd is a number, 0 or more")
-    if "independent_review" in cell and not isinstance(cell["independent_review"], bool):
-        raise PipelineError(f"{where}: independent_review is true or false")
+    if "second_ai_review" in cell and not isinstance(cell["second_ai_review"], bool):
+        raise PipelineError(f"{where}: second_ai_review is true or false")
     if "ladder" in cell:
         ladder = cell["ladder"]
         shape = f"{where}: ladder is a list such as [\"medium\", \"high\", \"opus\"]: efforts from {', '.join(EFFORTS)}, then models from {', '.join(MODELS)}"
@@ -121,7 +121,7 @@ def where_of(name: str) -> str:
 
 
 def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str = "") -> dict[str, Any]:
-    """The cell's pipeline: the one it starts from, with its steps and settings, and its round cap on every way back to implement."""
+    """The cell's pipeline: the one it starts from, with its steps and settings, and its round cap on every way back to build."""
     check(name, cell)
     if cell.get("prepare", "none") != "none":
         try:
@@ -149,7 +149,7 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
     if "rounds" in cell:
         for step in pipeline["steps"]:
             for rule in step.get("then", {}).values():
-                if rule.get("goto") == "implement" and step["kind"] != "copilot":
+                if rule.get("goto") == "build" and step["kind"] != "copilot":
                     rule["max"] = cell["rounds"]
     for step in pipeline["steps"]:
         if step["id"] == "ai-review" and cell.get("reviewer_models"):
@@ -165,14 +165,14 @@ def table(repo: dict[str, Any], path: Path | None = None, repo_name: str = "") -
 
 
 def cell_of(repo: dict[str, Any], size: str, risk: str = RISK, floor: str = "") -> tuple[str, dict[str, Any], bool]:
-    """The cell a ticket of this size, risk and floor gets: its name, settings and whether the repo replaced it."""
+    """The cell a work item of this size, risk and floor gets: its name, settings and whether the repo replaced it."""
     name = raise_to(cell_for(size, risk), floor)
     mine = overrides(repo)
     return name, mine.get(name, shipped()[name]), name in mine
 
 
 def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None = None, repo_name: str = "", floor: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
-    """The ticket's cell, raised to its floor and built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
+    """The work item's cell, raised to its floor and built alone, so one bad cell only stops the work items that reach it: its name, settings, pipeline and whether the repo replaced it."""
     name, cell, replaced = cell_of(repo, size, risk, floor)
     try:
         built = build(name, cell, path, repo_name)
@@ -184,7 +184,7 @@ def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None 
 
 
 def analysis(size: str, path: Path | None = None, repo_name: str = "") -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """An analysis ticket's cell, settings and pipeline. A ticket with no size gets M's."""
+    """An analysis work item's cell, settings and pipeline. A work item with no size gets M's."""
     size = size if size in SIZES else UNSIZED
     cell = tomllib.loads(ANALYSIS.read_text(encoding="utf-8"))[size]
     return f"analysis-{size}", cell, build(f"analysis-{size}", cell | {"pipeline": "analysis"}, path, repo_name)
@@ -201,7 +201,7 @@ def stand_in(repo: dict[str, Any], name: str, path: Path | None = None, repo_nam
 
 
 def preparing(repo: dict[str, Any], size: str, risk: str, path: Path | None = None, repo_name: str = "") -> str:
-    """The pipeline that prepares a new ticket, or none. It's what the cell's prepare names, as stand_in changes it. A replaced cell that doesn't set prepare takes the shipped cell's own. A repo with its own pipeline skips the table, so size alone decides."""
+    """The pipeline that prepares a new work item, or none. It's what the cell's prepare names, as stand_in changes it. A replaced cell that doesn't set prepare takes the shipped cell's own. A repo with its own pipeline skips the table, so size alone decides."""
     name = shipped()[cell_for(size)]["prepare"]
     if "pipeline" not in repo:
         cell_name, cell, _ = cell_of(repo, size, risk)
@@ -211,6 +211,6 @@ def preparing(repo: dict[str, Any], size: str, risk: str, path: Path | None = No
 
 
 def can_prepare(name: str, pipeline: dict[str, Any], path: Path | None = None, repo_name: str = "") -> None:
-    """Refuses your own small, medium or large that doesn't end in `queue`. It's a delivery pipeline that happens to have the name, and its build agent would start on a ticket you only meant to prepare."""
+    """Refuses your own small, medium or large that doesn't end in `queue`. It's a delivery pipeline that happens to have the name, and its build agent would start on a work item you only meant to prepare."""
     if name in ("small", *OLDER) and pipeline["steps"][-1]["id"] != "queue":
-        raise PipelineError(f"{name}.toml from {pipeline_source(name, path, repo_name)} can't prepare a ticket, as its last step isn't queue. Workshop prepares tickets with the pipelines small, medium and large. Rename your file and each setting that names it, or make queue its last step.")
+        raise PipelineError(f"{name}.toml from {pipeline_source(name, path, repo_name)} can't prepare a work item, as its last step isn't queue. Workshop prepares work items with the pipelines small, medium and large. Rename your file and each setting that names it, or make queue its last step.")

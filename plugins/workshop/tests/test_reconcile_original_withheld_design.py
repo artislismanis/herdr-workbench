@@ -25,7 +25,7 @@ class OriginalWithheldDesign(Reconcile):
 
     def split(self):
         kept = workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1"), ("DE-3", "")], DESIGN)
-        self.assertEqual(kept, "a GitHub token")  # so the record leaves the design out, and the ticket still has it
+        self.assertEqual(kept, "a GitHub token")  # so the record leaves the design out, and the work item still has it
 
     def test_the_originals_design_is_cut_where_the_record_left_it_out(self):
         self.split()

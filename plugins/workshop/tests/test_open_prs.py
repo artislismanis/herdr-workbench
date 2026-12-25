@@ -258,7 +258,7 @@ class Focus(GitHub, test_focus.World):
         self.live = mock.Mock(side_effect=AssertionError("a read of one PR"))
         self.engine.tools.health = self.engine.tools.checks_done = self.live
         self.pr_run()
-        self.run_("2", pr=self.OTHER, status="done", step=test_focus.CI)
+        self.run_("2", pr=self.OTHER, stands="finished", step=test_focus.CI)
         self.verdict(10)
         self.event("independent_verdict", 10, key="rev-8", verdict="PASS", head="abc", blocking=[])
         self.both = page(node(test_focus.PR), node(self.OTHER))
@@ -363,7 +363,7 @@ class Watch(GitHub, test_tick.Watching):
         self.assertEqual(self.failures(), ["reading the open PRs: 502"] * 2)
 
     def test_a_whole_tick_makes_the_read_before_the_lock_and_a_failed_one_only_once(self):
-        steps = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "start_reviews", "start_ready", "start_sweeps", "sync_checkouts", "score")
+        steps = ("read_limits", "warm_work_items", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_work_items", "restack_all", "start_reviews", "start_ready", "start_sweeps", "sync_checkouts", "score")
         for answer, failed in ((page(node(self.URL, head="one"), node(self.OTHER, head="one")), 0), (ToolError("502"), 2)):
             with self.subTest(failed=failed), mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), look_outcomes=mock.Mock(return_value=[]), **dict.fromkeys(steps, mock.DEFAULT)), contextlib.redirect_stdout(io.StringIO()):
                 self.now += TICK_AGE + 1

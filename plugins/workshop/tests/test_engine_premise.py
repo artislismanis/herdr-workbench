@@ -14,7 +14,7 @@ from fakes import Case, OnAPr, to_draft  # noqa: E402
 
 DIAGNOSE = "Don't try a third fix yet"
 FIX_CI = "CI is failing on"
-LEAD = "The lead agent, from the standing decisions,"
+LEAD = "The Operator, from the standing decisions,"
 
 
 class RedThreeTimes(OnAPr):
@@ -53,7 +53,7 @@ class RedThreeTimes(OnAPr):
         return self.tools.prompts[-1][1]
 
     def events(self, run, kind):
-        return [e for e in self.engine.store.events(run) if e["type"] == kind]
+        return [e for e in self.engine.store.events(run) if e.get("held_as", e["type"]) == kind]
 
     def test_two_failures_on_one_premise_ask_only_for_a_diagnostic(self):
         run = self.gated()
@@ -116,7 +116,7 @@ class RedThreeTimes(OnAPr):
     def test_a_loop_gets_one_diagnostic(self):
         run = self.gated("a stale cache", "a stale cache", "SUPPORTED | yes")
         run = self.fix(self.diagnose(run))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         run = self.later(self.engine.retry(run))
         self.assertEqual((run.current["id"], len(run.premises["fix-ci"])), ("fix-ci", 3))
         self.assertIn(FIX_CI, self.sent())
@@ -126,7 +126,7 @@ class RedThreeTimes(OnAPr):
         run = self.gated("a stale cache", "a flaky cache", reply)
         run = self.diagnose(run, **diagnosis)
         report = (self.files(run) / "fix-ci.md").read_text()
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         self.assertIn("failed twice on one premise", run.reason)
         self.assertIn("## Needs you", report)
         self.assertIn("1. a stale cache\n2. a flaky cache\n", report)
@@ -156,7 +156,7 @@ class RedThreeTimes(OnAPr):
         self.tools.tree = "edited"
         run = self.diagnose(run)
         self.assertIn("It changed files", (self.files(run) / "fix-ci.md").read_text())
-        self.assertEqual((run.status, len(self.tools.asked)), ("parked", 1))
+        self.assertEqual((run.stands, len(self.tools.asked)), ("stop", 1))
 
     def test_a_long_output_is_cut_in_the_report_from_the_middle(self):
         run = self.stops("no", "UNSUPPORTED | no", text=f"PREMISE: x\n\n## Diagnostic\n\n$ make test\n{'.' * 9000}\nAssertionError\n")
@@ -184,7 +184,7 @@ class RedThreeTimes(OnAPr):
         run = self.gated()
         self.tools.statuses[run.agent] = "gone"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, len(self.events(run, "rule_retried")), len(self.tools.asked)), ("running", 1, 1))
+        self.assertEqual((run.stands, len(self.events(run, "rule_retried")), len(self.tools.asked)), ("working", 1, 1))
         self.assertEqual(sum(DIAGNOSE in text for _, text in self.tools.prompts), 2)
 
     def test_a_diagnostic_round_ends_on_its_premise_where_herdr_cant_tell(self):
@@ -221,7 +221,7 @@ class RedThreeTimes(OnAPr):
 
 
 class Loops(Case):
-    """The ticket pipeline, where qa and the AI review both send work back to implement."""
+    """The work item pipeline, where qa and the AI review both send work back to build."""
 
     writes_notes = True
 
@@ -229,12 +229,12 @@ class Loops(Case):
         self.tools.tree = None
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make test"})
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        return self.implement(run)
+        return self.build(run)
 
-    def implement(self, run, premise=None):
+    def build(self, run, premise=None):
         if premise:
             (self.kept() / "premise.md").write_text(f"PREMISE: {premise}\n")
-        return self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, run.step_agent, "build")
 
     def qa(self, run, code=1):
         self.assertEqual((run.current["id"], run.phase), ("qa", "prompted"))
@@ -245,8 +245,8 @@ class Loops(Case):
         return self.finish_agent(run, run.step_agent, "ai-review", f"VERDICT: {verdict}\n")
 
     def capped(self):
-        run = self.implement(self.qa(self.start()), "a stale cache")
-        run = self.implement(self.qa(run), "a stale cache")
+        run = self.build(self.qa(self.start()), "a stale cache")
+        run = self.build(self.qa(run), "a stale cache")
         run = self.qa(run)
         self.assertIn("qa still says FAILED after 2 rounds", run.reason)  # the cap is as it was
         return run
@@ -259,10 +259,10 @@ class Loops(Case):
         run = self.qa(self.engine.retry(self.capped()))
         self.assertIn(DIAGNOSE, self.sent())
         self.assertIn(str(self.kept() / "qa.md"), self.sent())
-        self.assertEqual(run.diagnosis, {"implement": "asked"})
+        self.assertEqual(run.diagnosis, {"build": "asked"})
 
     def test_a_diagnostic_whose_agent_went_away_is_asked_again_on_any_retry(self):
-        for note, person in (("", True), ("The lead agent: it went away", False)):
+        for note, person in (("", True), ("The Operator: it went away", False)):
             with self.subTest(person=person):
                 self.setUp()
                 self.tools.replies = ["SAME | the cache"]
@@ -295,25 +295,25 @@ class Loops(Case):
 
     def test_the_lead_agents_retry_keeps_the_history(self):
         self.tools.replies = ["SAME | the cache"]
-        self.qa(self.engine.retry(self.capped(), "The lead agent: flaky", person=False))
+        self.qa(self.engine.retry(self.capped(), "The Operator: flaky", person=False))
         self.assertIn(DIAGNOSE, self.sent())
 
     def test_a_fix_its_check_later_passed_isnt_counted(self):
-        run = self.implement(self.qa(self.start()), "a stale cache")
+        run = self.build(self.qa(self.start()), "a stale cache")
         run = self.qa(run, 0)
         for premise in ("a missing test", "a missing test"):
-            run = self.qa(self.implement(self.review(run), premise), 0)
+            run = self.qa(self.build(self.review(run), premise), 0)
             self.assertNotIn(DIAGNOSE, self.sent())
-        self.assertEqual([a["sender"] for a in run.premises["implement"]], ["ai-review", "ai-review"])
+        self.assertEqual([a["sender"] for a in run.premises["build"]], ["ai-review", "ai-review"])
         self.assertEqual(self.tools.asked, [])
 
     def test_a_review_that_passes_clears_what_it_sent_back(self):
         run = self.qa(self.start(), 0)
-        run = self.qa(self.implement(self.review(run), "a missing test"), 0)
-        self.assertEqual(self.review(run, "PASS").premises, {"implement": []})
+        run = self.qa(self.build(self.review(run), "a missing test"), 0)
+        self.assertEqual(self.review(run, "PASS").premises, {"build": []})
 
     def test_a_rejection_at_a_gate_isnt_a_fix_and_starts_the_loop_again(self):
-        pipeline = {"name": "x", "steps": [{"id": "work", "kind": "agent", "prompt": "implement.md"}, {"id": "look", "kind": "gate", "report": "work", "then": {"REJECTED": {"goto": "work", "max": 2, "prompt": "fix.md"}}}]}
+        pipeline = {"name": "x", "steps": [{"id": "work", "kind": "agent", "prompt": "build.md"}, {"id": "look", "kind": "gate", "report": "work", "then": {"REJECTED": {"goto": "work", "max": 2, "prompt": "fix.md"}}}]}
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "work")
         run.premises = {"work": [{"sender": "", "premise": "x"}] * 2}

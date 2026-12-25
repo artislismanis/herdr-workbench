@@ -43,11 +43,11 @@ def guard(flag: Path, stdin: str) -> tuple[int, str]:
         return main(["acting-guard", str(flag)]), said.getvalue()
 
 
-def lead(workstream: bool, tickets: str = "") -> Path:
+def lead(workstream: bool, work_items: str = "") -> Path:
     """The folder of a lead that has started, with both its settings files."""
     home = Path(tempfile.mkdtemp()) / "lead"
     with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[SPACES, *([] if workstream else [{"result": {"tabs": []}}]), MADE]), mock.patch("workshop.tools.run"):
-        Tools().open_workstream_lead(home, "Brief.", [], [], "Lead x") if workstream else Tools().open_lead(home, tickets=tickets)
+        Tools().open_workstream_lead(home, "Brief.", [], [], "Lead x") if workstream else Tools().open_lead(home, work_items=work_items)
     return home
 
 
@@ -93,14 +93,14 @@ class Rules(unittest.TestCase):
     def test_every_rule_holds_in_every_spacing(self):
         lists = {
             "run agent": agent_settings(Path("/w"), base="main"),
-            "workstream lead": json.loads((lead(True) / LEAD_FLAG).read_text()),
-            "Lead tab": json.loads((lead(False) / LEAD_FLAG).read_text()),
-            "Lead tab that acts on tickets": json.loads((lead(False, "[ai]") / LEAD_FLAG).read_text()),
+            "Lead": json.loads((lead(True) / LEAD_FLAG).read_text()),
+            "Principal": json.loads((lead(False) / LEAD_FLAG).read_text()),
+            "Principal that acts on work items": json.loads((lead(False, "[ai]") / LEAD_FLAG).read_text()),
             "second check": checker(inside=False),
             "second check inside a live check": checker(inside=True),
             "no_writes": launch_profile({"no_writes": True, "deny": ["Bash(npm publish:*)"]}, Path("/w"), skills=False).settings,
         }
-        self.assertLessEqual(set(tools.TICKET_KEEPS), set(lists["Lead tab that acts on tickets"]["permissions"]["deny"]))
+        self.assertLessEqual(set(tools.WORK_ITEM_KEEPS), set(lists["Principal that acts on work items"]["permissions"]["deny"]))
         seen = set()
         for name, settings in lists.items():
             deny = settings["permissions"]["deny"]

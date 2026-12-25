@@ -1,4 +1,4 @@
-"""What keeps a run in bounds: hooks nobody vouches for, local settings put back, secrets in commits, the run's budget, and a ticket that keeps failing."""
+"""What keeps a run in bounds: hooks nobody vouches for, local settings put back, secrets in commits, the run's budget, and a work item that keeps failing."""
 
 import hashlib
 import json
@@ -60,7 +60,7 @@ class Safety:
             run.budget_from, run.over_budget, run.budget_told, run.budget_spent_told = total(self.store.events(run)), False, False, False
 
     def _maybe_quarantine(self, run: Run) -> None:
-        """Looked at as a ticket's run parks, is dropped or finishes. A failure is only logged, as it mustn't stop what the run is doing."""
+        """Looked at as a work item's run stops, is dropped or finishes. A failure is only logged, as it mustn't stop what the run is doing."""
         if run.on_a_pr or run.preparing or run.sweeping:
             return
         try:
@@ -123,7 +123,7 @@ class Safety:
             )
 
     def _check_rules(self, run: Run, step: dict[str, Any], passing: bool = False, quiet: bool = False) -> bool:
-        """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step. `quiet` logs no hit."""
+        """Whether a rule of the repo now holds the run for your yes. A rule that refuses stops it, as does any new hit where you pass the step. `quiet` logs no hit."""
         from .features import diff_rules  # here, as `workshop update` loads no feature file
 
         if not (hits := diff_rules.find(self, run, step, quiet)):
@@ -157,7 +157,7 @@ class Safety:
         return untrusted
 
     def _guard_hooks(self, run: Run) -> None:
-        """Parks the run before an agent starts in a checkout whose hooks changed."""
+        """Stops the run before an agent starts in a checkout whose hooks changed."""
         try:
             untrusted = self._untrusted_hooks(run)
         except STOPS as failed:
@@ -171,11 +171,11 @@ class Safety:
             where = ", ".join(sorted({place for places in untrusted.values() for place in places}))
             raise Park(
                 f"{where} adds or changes hooks, which run outside the deny list. {since}Short hash: {marks}. Restore the file in {run.worktree} and retry, "
-                "or retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry.", "rule"
+                "or retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Principal must ask them to retry.", "rule"
             )
 
     def _accept_hooks(self, run: Run) -> None:
-        """Only what you were told about and is still there: hooks that changed since park it again, and that stop says so."""
+        """Only what you were told about and is still there: hooks that changed since stop it again, and that stop says so."""
         try:
             found = self._untrusted_hooks(run)
         except STOPS:
@@ -215,7 +215,7 @@ class Safety:
         kept = self.store.read(SETTINGS).get(run.worktree)
         if not kept or kept["wrote"] is None:
             return
-        works = works or any(r.worktree == run.worktree and r.status != "done" and (r.repo, r.key) != (run.repo, run.key) for r in self.store.all())
+        works = works or any(r.worktree == run.worktree and r.stands != "finished" and (r.repo, r.key) != (run.repo, run.key) for r in self.store.all())
         settings, rules = json.loads(kept["wrote"]), protected_edits(Path(run.worktree))
         held = settings.get("permissions", {}).get("deny", [])
         deny = [rule for rule in held if rule not in rules] + (rules if works else [])

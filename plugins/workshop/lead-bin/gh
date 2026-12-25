@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -BEP
-"""The `gh` that is first on PATH in the Lead tab: workshop/features/without_me.md."""
+"""The `gh` that is first on PATH in the Principal: workshop/features/without_me.md."""
 
 import sys
 from pathlib import Path

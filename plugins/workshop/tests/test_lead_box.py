@@ -1,4 +1,4 @@
-"""The question box of the Lead tab: a click on it queues one ticket or settles one gate. features/without_me.md."""
+"""The question box of the Principal: a click on it queues one work item or settles one gate. features/without_me.md."""
 
 import isolation  # noqa: F401
 import io
@@ -18,11 +18,11 @@ import test_asks  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from test_lead_tickets import opened  # noqa: E402
 from test_own_folders import refused  # noqa: E402
-from test_without_me import Tickets  # noqa: E402
+from test_without_me import WorkItems  # noqa: E402
 from workshop import acting  # noqa: E402
 from workshop.features import hide_tokens, question_guard  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
+from workshop.sources import WorkItem  # noqa: E402
 from workshop.tools import Tools, hide_hooks  # noqa: E402
 from workshop.without_me import label_guard  # noqa: E402
 
@@ -33,13 +33,13 @@ TWO = "Ask: Which table?\nWhy now: Two could hold it.\nOption 1: Use the old one
 FILES, BRIEF = opened(lambda tools, home: tools.open_lead(home, allow=["workshop", "question-guard"]))
 
 
-class Source(Tickets):
+class Source(WorkItems):
     def __init__(self, *labels):
         super().__init__(*labels)
         self.title, self.why = "Fix it", ""
 
     def get(self, key):
-        return Ticket(key, self.title, "")
+        return WorkItem(key, self.title, "")
 
     def guard(self, key):
         return self.why
@@ -49,7 +49,7 @@ class Source(Tickets):
 
 
 class Box(unittest.TestCase):
-    """Both hooks as the settings of the Lead tab name them, then the command, each through the command line."""
+    """Both hooks as the settings of the Principal name them, then the command, each through the command line."""
 
     save, stop, run_main, listed = test_asks.Listed.save, test_asks.Listed.stop, test_asks.Listed.run_main, test_asks.Listed.listed
 
@@ -96,7 +96,7 @@ class Box(unittest.TestCase):
         self.assertEqual(self.ask(box), "")
         return self.answer({box[0]: answer}, **response)
 
-    def ticket(self, key="7"):
+    def work_item(self, key="7"):
         return self.told(f"r/{key}?", f"Queue r/{key}", "Not now")
 
     def queue(self, key="7"):
@@ -118,13 +118,13 @@ class Box(unittest.TestCase):
 
 class Queued(Box):
     def test_a_click_queues_once_at_any_rating_while_a_run_is_live(self):
-        self.save("9", status="running")
+        self.save("9", stands="working")
         for labels in (["size-l", "risk-high"], []):
             with self.subTest(labels=labels):
                 self.source.held = list(labels)
                 for word in ("board", "Press", "`workshop"):
                     self.assertNotIn(word, self.refuses())
-                box = self.ticket()
+                box = self.work_item()
                 self.assertIn("`workshop queue r/7`", self.click(box, "Queue r/7"))
                 self.assertEqual(self.queue(), "Queued r/7.")
                 event = self.went()[-1]
@@ -134,25 +134,25 @@ class Queued(Box):
 
     def test_the_box_says_what_workshop_read(self):
         self.source.held, self.source.why = [], "blocked by #5, #6."
-        lines, options = self.ticket()
+        lines, options = self.work_item()
         self.assertEqual(lines.splitlines()[:4], ["r/7: Fix it", "Size: not rated. Risk: not rated.", "Waits on: #5, #6.", "Clashes with: not known, as it has no list of files."])
         for wrong in ("Risk: low.", ""):
             self.assertIn("Risk: not rated.", self.ask((lines.replace("Risk: not rated.", wrong), options)))
         self.source.why = "opened by someone else."
-        self.assertIn("Waits on: not known: opened by someone else.", self.ticket()[0])
+        self.assertIn("Waits on: not known: opened by someone else.", self.work_item()[0])
         hit = mock.Mock(path="a.py", left_out="", run=mock.Mock(key="3"))
         with mock.patch.multiple(question_guard, talked=lambda *_: ["a.py"], holding=lambda *_: [], sharing=lambda *_: [hit]):
-            self.assertIn("Clashes with: r/3 over `a.py`.", self.ticket()[0])
+            self.assertIn("Clashes with: r/3 over `a.py`.", self.work_item()[0])
 
-    def test_only_the_picked_tickets_of_one_box_count(self):
-        boxes = [self.ticket(key) for key in ("7", "8")]
+    def test_only_the_picked_work_items_of_one_box_count(self):
+        boxes = [self.work_item(key) for key in ("7", "8")]
         self.assertEqual(self.ask(*boxes), "")
         self.answer({boxes[0][0]: "Not now", boxes[1][0]: "Queue r/8 (Recommended)"})
         self.refuses()
         self.assertEqual(self.queue("8"), "Queued r/8.")
 
     def test_what_is_no_click_queues_nothing(self):
-        box = self.ticket()
+        box = self.work_item()
         for answer in ("Not now", "yes do it", "Queue r/7, Not now", ["Queue r/7", "Not now"], None, 3, {}, ""):
             with self.subTest(answer=answer):
                 self.click(box, answer)
@@ -169,7 +169,7 @@ class Queued(Box):
         self.refuses()
 
     def test_answers_from_the_lead_or_an_unnoted_call_save_nothing(self):
-        box = self.ticket()
+        box = self.work_item()
         for blocks in ("true", "false"):
             (self.tmp / "config.toml").write_text(f"[lead]\nblock_questions = {blocks}\n[repos.r]\npath = '/'\n", encoding="utf-8")
             self.assertIn("only the person answers", self.ask(box, answers={box[0]: "Queue r/7"}))
@@ -177,7 +177,7 @@ class Queued(Box):
             self.refuses()
             self.assertEqual(self.files(), [])
 
-    def test_a_ticket_that_says_so_is_no_click(self):
+    def test_a_work_item_that_says_so_is_no_click(self):
         self.source.title = "Queue r/7"
         self.refuses()
 
@@ -191,7 +191,7 @@ class Queued(Box):
         gh.parent.mkdir()
         gh.write_text(f"#!/bin/sh\ncat <<'END'\n{json.dumps(pr | {'data': {'repository': {'pullRequest': pr}}})}\nEND\n", encoding="utf-8")
         gh.chmod(0o755)
-        run = self.save("9", status="done", pr=test_asks.PR, worktree=str(self.tmp), reason="")
+        run = self.save("9", stands="finished", pr=test_asks.PR, worktree=str(self.tmp), reason="")
         folder, note = self.store.files(run), {"who": "me", "text": words}
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "pr.md").write_text(f"{words}\n\n{words}\n", encoding="utf-8")
@@ -209,13 +209,13 @@ class Queued(Box):
         self.refuses()
 
     def test_no_message_is_a_click(self):
-        for who, call in {"the Lead": {"last_assistant_message": "Queue r/7"}, "the person typing": {"prompt": "Queue r/7"}, "a task notice": {"message": "Queue r/7"}, "a tool": {"tool_use_id": "toolu_x", "tool_response": "Queue r/7"}}.items():
+        for who, call in {"the Principal": {"last_assistant_message": "Queue r/7"}, "the person typing": {"prompt": "Queue r/7"}, "a task notice": {"message": "Queue r/7"}, "a tool": {"tool_use_id": "toolu_x", "tool_response": "Queue r/7"}}.items():
             with self.subTest(who=who):
                 self.hook("PostToolUse", **call)
                 self.refuses()
 
     def test_a_click_lapses_and_none_comes_from_the_future(self):
-        box = self.ticket()
+        box = self.work_item()
         for later, counts in ((-1, False), (DAY, False), (DAY - 1, True)):
             with self.subTest(later=later):
                 self.now = 1000.0
@@ -225,19 +225,19 @@ class Queued(Box):
 
     def test_a_saved_click_that_wont_read_counts_as_none(self):
         for text in ("", "{", "[]", "{}", '{"at": null}'):
-            self.click(self.ticket(), "Queue r/7")
+            self.click(self.work_item(), "Queue r/7")
             [path] = self.files()
             path.write_text(text, encoding="utf-8")
             self.refuses()
 
     def test_a_changed_title_or_rating_needs_a_new_click(self):
         for change in (lambda: setattr(self.source, "title", "Drop it all"), lambda: self.source.held.remove("risk-high")):
-            self.click(self.ticket(), "Queue r/7")
+            self.click(self.work_item(), "Queue r/7")
             change()
             self.refuses()
 
     def test_a_click_counts_again_only_where_the_queueing_failed(self):
-        self.click(self.ticket(), "Queue r/7")
+        self.click(self.work_item(), "Queue r/7")
         with mock.patch.object(self.source, "move", side_effect=ToolError("no such move")):
             self.assertIn("no such move", self.queue())
         self.source.closed = lambda key: True
@@ -250,12 +250,12 @@ class Queued(Box):
 
     def test_a_part_the_box_leaves_out_holds_its_parent(self):
         self.store.note("r", "prep-7", "part_filed", part="8")
-        self.click(self.ticket(), "Queue r/7")
+        self.click(self.work_item(), "Queue r/7")
         self.assertIn("r/8", self.refuses())
 
     def test_no_merge_no_hooks_and_no_other_session_use_it(self):
-        self.click(self.ticket(), "Queue r/7")
-        self.save("7", status="done", pr=test_asks.PR)
+        self.click(self.work_item(), "Queue r/7")
+        self.save("7", stands="finished", pr=test_asks.PR)
         with mock.patch("workshop.merging.repo_of", return_value=("r", "9")), mock.patch.object(Tools, "open_below", return_value=[]), mock.patch.object(Tools, "checks", return_value=("abc1234", [])):
             code, _, err = self.run_main("merge", test_asks.PR)
         self.assertEqual((code, "allows no merge" in err), (1, True), err)
@@ -267,14 +267,14 @@ class Queued(Box):
         self.assertIn("Press p on the Backlog tab", self.queue())
 
     def test_a_hook_that_cant_write_says_why(self):
-        box = self.ticket()
+        box = self.work_item()
         self.ask(box)
         with mock.patch("workshop.store.write_json", side_effect=PermissionError("read-only")):
             code, _, err = self.hook("PostToolUse", **self.call, tool_response={"answers": {box[0]: "Queue r/7"}})
         self.assertEqual((code, "read-only" in err), (1, True))
 
     def test_any_mix_of_clicks_hooks_and_commands_queues_once_for_each_click(self):
-        rolls, box = random.Random(1185), self.ticket()
+        rolls, box = random.Random(1185), self.work_item()
         clicked = False
         for step in range(120):
             act = rolls.choice(("click", "again", "no", "queue"))
@@ -291,8 +291,8 @@ class Queued(Box):
 class Gates(Box):
     def gate(self, reason="Accept the plan?"):
         self.source.held = ["size-s", "risk-high"]
-        self.stop("1", status="waiting", step=1, reason=reason)
-        self.save("2", status="waiting", step=0, below="1")
+        self.stop("1", stands="wait", step=1, reason=reason)
+        self.save("2", stands="wait", step=0, below="1")
 
     def report(self, text):
         """The card, as the agent of the run writes it."""
@@ -313,7 +313,7 @@ class Gates(Box):
         for way in (("approve", "1"), ("answer", "1", "no"), ("send-to", "1", "plan", "no"), ("answer", "1", "Accept it"), ("decide", number, "yes")):
             sent, err = self.settle(*way)
             self.assertEqual((sent, "Open a question box" in err), ([], True), (way, err))
-        self.save("9", status="running")
+        self.save("9", stands="working")
         box = self.told("Settle r/1?", "Go")
         for line in ("r/1: Fix it", "Risk: high. Step: approve.", "Accept the plan?", "r/2 waits on this."):
             self.assertIn(line, box[0].splitlines())
@@ -335,8 +335,8 @@ class Gates(Box):
             "a conflict fix": ("conflict-9", 1, ci, fix | {"resolving": True}),
         }
         for what, (key, questions, pipeline, fields) in stops.items():
-            with mock.patch.dict(test_asks.PIPELINE, pipeline), mock.patch.object(question_guard.rules, "pr_tickets", return_value=("", {"7": ["risk-high"]}, "")), mock.patch("workshop.engine.Engine.outlet", return_value=self.source):
-                self.stop(key, status="waiting", **fields)
+            with mock.patch.dict(test_asks.PIPELINE, pipeline), mock.patch.object(question_guard.rules, "pr_work_items", return_value=("", {"7": ["risk-high"]}, "")), mock.patch("workshop.engine.Engine.outlet", return_value=self.source):
+                self.stop(key, stands="wait", **fields)
                 number = str(next(one["number"] for one in self.listed() if one["ref"] == f"r/{key}"))
                 ways = (("approve", key), ("answer", key, "no"), ("send-to", key, "plan", "no"), ("answer", key, "Accept it"), ("answer", key, "Push it"), *(("decide", number, said) for said in ("yes", "1", "2", "no", "approve the plan")))
                 for clicked in (False, True):
@@ -417,10 +417,10 @@ class Gates(Box):
     def test_the_text_of_the_refusal_opens_the_box_once_it_is_in_the_question(self):
         """The options keep their own descriptions, so the person reads each gain and cost in the question."""
         for reason, labels in (("Accept the plan?", ["Accept it"]), (f"plan asks: {TWO}", ["Use the old one", "Add a table", "Accept it"])):
-            for live in ("parked", "running"):
+            for live in ("stop", "working"):
                 with self.subTest(reason=reason, live=live):
                     self.gate(reason)
-                    self.save("9", status=live)
+                    self.save("9", stands=live)
                     options = [(label, "As the card has it") for label in (*labels, "Not now")]
                     why = self.ask(("Settle r/1?", options))
                     self.assertIn("described as: ", why)
@@ -471,11 +471,11 @@ class Gates(Box):
                 sent, err = self.settle("answer", "1", "Use the old one. Quick, but mixed.")
                 self.assertEqual((sent, "has changed since" in err), ([], True), err)
 
-    def test_a_ticket_that_joins_the_wait_leaves_the_click_good(self):
+    def test_a_work_item_that_joins_the_wait_leaves_the_click_good(self):
         self.gate()
         box = self.told("r/1", "Go")
         self.assertEqual(self.ask(box), "")
-        self.save("3", status="waiting", step=0, below="1")
+        self.save("3", stands="wait", step=0, below="1")
         self.assertIn("is saved", self.answer({box[0]: "Accept it"}))
         self.assertEqual(self.settle("approve", "1")[0], [("approve", "")])
 
@@ -488,7 +488,7 @@ class Gates(Box):
         due, seen = None, {"typed": 0, "vague": 0, "settled": 0, "refused": 0}
 
         def move_on(run):
-            run.status = "running"
+            run.stands = "working"
             self.store.save(run)
             return run
 
@@ -531,7 +531,7 @@ class Gates(Box):
             sent, err = self.settle("send-to", "1", "plan", "split it")
             self.assertEqual((sent, "that click doesn't count. Open a question box" in err), ([], True), err)
             self.assertIn("`workshop send-to r/1 plan 'split it'`", self.click(box, "split it"))
-            for way in (("answer", "1", "split it"), ("retry", "1"), ("pass", "1")):  # refused by the table, which leaves the click
+            for way in (("answer", "1", "split it"), ("retry", "1"), ("override", "1")):  # refused by the table, which leaves the click
                 sent, err = self.settle(*way)
                 self.assertEqual((sent, f"takes no `{way[0]}`" in err, "Open a question box" in err), ([], True, True), err)
             for step, words in (("other", "split it"), ("plan", "split")):
@@ -565,7 +565,7 @@ class Gates(Box):
 
     def test_a_fix_that_waits_to_push_is_a_gate(self):
         with mock.patch.dict(test_asks.PIPELINE, {"steps": [{"id": "ci", "kind": "ci"}]}):
-            self.stop("1", status="waiting", step=0, reason="Push the fix?")
+            self.stop("1", stands="wait", step=0, reason="Push the fix?")
             self.assertEqual(self.settle("approve", "1")[0], [])
             self.click(self.told("r/1", "Go"), "Push it")
             self.assertEqual(self.settle("approve", "1")[0], [("approve", "")])
@@ -575,7 +575,7 @@ class Gates(Box):
         other = ("Tea or coffee?", [("Tea", ""), ("Coffee", "")])
         self.assertEqual(self.ask(other), "")
         box = self.told("r/1", "Go")
-        self.save("9", status="running")
+        self.save("9", stands="working")
         for questions in ((other,), (box, other)):
             self.assertIn("Refused: a dialog stops this chat", self.ask(*questions))
         self.assertEqual(self.files(), [])
@@ -588,7 +588,7 @@ class Words(Box):
         for n in range(40):
             token = "ghp_" + "".join(rolls.choices("abcXYZ0189", k=36)) if n % 3 == 0 else ""
             self.source.title = "".join(rolls.choices("abZ āčēģīķļņšūž\"'\\`$\n{}", k=20)) + f"x {token}"
-            box = self.ticket()
+            box = self.work_item()
             with self.subTest(title=self.source.title):
                 self.click(box, "Queue r/7")
                 self.assertEqual(self.queue(), "Queued r/7.")
@@ -606,7 +606,7 @@ class Settings(Box):
 
     def test_the_lead_writes_no_click_and_runs_no_hook(self):
         files, _ = opened(lambda tools, home: tools.open_lead(home))
-        box = self.ticket()
+        box = self.work_item()
         self.ask(box)
         noted = self.files()
         self.answer({box[0]: "Queue r/7"})
@@ -627,10 +627,10 @@ class Settings(Box):
                 return bool(label_guard(json.dumps({"tool_input": {"command": command}}), {"repos": {}}))
 
         for form in ("herdr agent send-keys {} enter", "herdr agent prompt {} 'go on'", "herdr pane run {} ls", "herdr pane send-keys {} enter", "herdr pane send-text {} 1", "cd /x && env herdr pane send-keys {} enter", "bash -c 'herdr agent send-keys {} enter'"):
-            for own in ("w2:p5", "Lead", "$HERDR_PANE_ID"):
+            for own in ("w2:p5", "Principal", "$HERDR_PANE_ID"):
                 self.assertTrue(refuses(form.format(own)), form.format(own))
             self.assertFalse(refuses(form.format("w2:p6")), form)
-        for fine in ("herdr agent prompt b 'Tell the Lead'", "herdr agent read Lead", "herdr agent prompt b \"it's done; w2:p5 is mine\""):
+        for fine in ("herdr agent prompt b 'Tell the Principal'", "herdr agent read Principal", "herdr agent prompt b \"it's done; w2:p5 is mine\""):
             self.assertFalse(refuses(fine), fine)
 
     def test_the_rules_send_the_person_nowhere_else(self):

@@ -153,12 +153,12 @@ class SecondCheckVerdicts(test_second_check.Checks):
         return self.engine.store.read(VERDICTS)["prs"][test_second_check.URL]["kind"], row.group
 
     def test_a_check_still_running_is_waited_for(self):
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.tick()
         self.assertEqual(self.saved(), ("held", "Merging by itself"))
 
     def test_a_stopped_or_dropped_check_is_left_to_you(self):
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.tick()
         stopped = self.report(test_second_check.NO_VERDICT)
         self.assertEqual(self.saved(), ("leave", "Needs you"))
@@ -166,13 +166,13 @@ class SecondCheckVerdicts(test_second_check.Checks):
         self.assertEqual(self.saved(), ("leave", "Needs you"))
 
     def test_a_check_that_did_not_start_is_left_to_you(self):
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         with mock.patch("workshop.features.second_check.begin_check", side_effect=ToolError("no room on disk")):
             self.tick()
         self.assertEqual(self.saved(), ("leave", "Needs you"))
 
     def test_cut_off_records_are_left_to_you(self):
-        self.checked(status="done")
+        self.checked(stands="finished")
         path = self.engine.store.root / "second-checks.json"
         path.write_text(path.read_text(encoding="utf-8")[:20], encoding="utf-8")
         self.assertEqual(self.saved(), ("leave", "Needs you"))

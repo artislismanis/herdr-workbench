@@ -52,7 +52,7 @@ class Listed(Case):
         self.assertIn("(odd case: files)", self.prompt())
         self.assertIn("refuse it or show it", self.prompt())
 
-    def test_a_small_ticket_at_low_risk_gets_no_list_and_logs_no_count(self):
+    def test_a_small_work_item_at_low_risk_gets_no_list_and_logs_no_count(self):
         self.planned(9, cell="S-low")
         self.assertNotIn("Odd cases", self.prompt())
         self.assertNotIn("odd case:", self.prompt())
@@ -64,11 +64,11 @@ class Listed(Case):
 
     def test_nine_cases_go_back_once_with_the_count_and_the_limit(self):
         run = self.planned(9)
-        self.assertEqual((run.current["id"], run.status), ("tasks", "running"))
+        self.assertEqual((run.current["id"], run.stands), ("tasks", "working"))
         told = self.tools.prompts[-1][1]
         self.assertIn("9 odd cases, over the limit of 8", told)
         run = self.finish_agent(run, run.agent, "tasks", plan(9))
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual(self.logged(), [9])
 
     def test_a_plan_passed_by_hand_logs_its_count(self):
@@ -78,7 +78,7 @@ class Listed(Case):
         self.assertEqual(self.logged(), [3])
 
     def test_eight_go_through_and_so_do_too_few_or_a_blocked_plan(self):
-        for cases, verdict, at in ((8, "READY", "implement"), (0, "READY", "implement"), (0, "BLOCKED", "tasks")):
+        for cases, verdict, at in ((8, "READY", "build"), (0, "READY", "build"), (0, "BLOCKED", "tasks")):
             with self.subTest(cases=cases, verdict=verdict):
                 self.tearDown()
                 self.doCleanups()
@@ -140,19 +140,19 @@ class Logged(Case):
         return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", f"{report(body, head)}VERDICT: {verdict}\n")
 
     def events(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def test_the_send_back_and_the_finding_hold_the_cause_given(self):
         run = self.reviewed("Traced to: narrow format")
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual([e["causes"] for e in self.events("send_back_cause")], [["narrow format"]])
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: app.py:1\n\nVERDICT: PASS\n")
         self.assertEqual([(e["id"], e["outcome"], e["cause"]) for e in self.events("finding")], [("F1", "fixed", "narrow format")])
 
     def test_a_send_back_takes_causes_from_open_blocking_findings_only(self):
         run = self.reviewed("Traced to: plan\n\n### F2 note: naming\n\napp.py:2")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, run.step_agent, "build")
         again = report("Traced to: build", "### F3 blocking: it breaks again")
         self.finish_agent(run, run.step_agent, "ai-review", f"{again}\n## Addressed\n\n- F1 fixed: app.py:1\n\nVERDICT: CHANGES_NEEDED\n")
         self.assertEqual([e["causes"] for e in self.events("send_back_cause")], [["plan"], ["build"]])
@@ -165,7 +165,7 @@ class Logged(Case):
 
     def test_no_cause_is_unknown_and_still_sends_the_work_back(self):
         run = self.reviewed("Traced to: PIZZA-4471")
-        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(run.current["id"], "build")
         self.assertEqual([e["causes"] for e in self.events("send_back_cause")], [["unknown"]])
         self.assertNotIn("pizza", json.dumps(self.engine.store.history()).lower())
 
@@ -213,7 +213,7 @@ class Figures(unittest.TestCase):
         self.assertNotIn("ZEBRA", json.dumps(shared))
 
     def test_the_share_lets_out_only_fixed_names(self):
-        log = [ev("sent_back", step="build", by="ai-review", verdict="CHANGES_NEEDED"), ev("send_back_cause", source="ai-review", causes=["narrow format", "unknown", "ZEBRA-4471"])]
+        log = [ev("sent_to", step="build", sender="ai-review", verdict="CHANGES_NEEDED"), ev("send_back_cause", source="ai-review", causes=["narrow format", "unknown", "ZEBRA-4471"])]
         shared = build(log, "", "2026-12-20", None, None)
         self.assertEqual(sorted(row["cause"] for row in shared["send_back_causes"]), ["narrow format", "other", "unknown"])
         self.assertNotIn("ZEBRA-4471", json.dumps(shared))
@@ -222,7 +222,7 @@ class Figures(unittest.TestCase):
 class Compare(unittest.TestCase):
     """The command on the feature's page, run on a made-up log."""
 
-    def ticket(self, key, day, faults, cell="M-low", listed=False, finished=True):
+    def work_item(self, key, day, faults, cell="M-low", listed=False, finished=True):
         at = f"2026-12-{day:02d}T00:00:00Z"
         events = [ev("claimed", key, at), ev("profiled", key, at, cell=cell), ev("step", key, at, step="tasks", state="done")]
         if listed:
@@ -234,11 +234,11 @@ class Compare(unittest.TestCase):
 
     def test_it_counts_first_round_faults_on_each_side_of_the_list(self):
         log = [
-            *self.ticket("1", 1, 3),
-            *self.ticket("2", 2, 0),
-            *self.ticket("3", 3, 5, cell="S-low"),
-            *self.ticket("4", 4, 5, finished=False),
-            *self.ticket("5", 5, 1, listed=True),
+            *self.work_item("1", 1, 3),
+            *self.work_item("2", 2, 0),
+            *self.work_item("3", 3, 5, cell="S-low"),
+            *self.work_item("4", 4, 5, finished=False),
+            *self.work_item("5", 5, 1, listed=True),
         ]
         page = (PLUGIN / "workshop" / "features" / "odd_cases.md").read_text(encoding="utf-8")
         command = re.search(r"```bash\n(.*?)\n```", page, re.DOTALL)[1]
@@ -246,7 +246,7 @@ class Compare(unittest.TestCase):
             path = Path(tmp) / "events.jsonl"
             path.write_text("".join(json.dumps(e) + "\n" for e in log), encoding="utf-8")
             done = subprocess.run(["bash", "-c", command.replace("~/.local/state/workshop/events.jsonl", str(path))], capture_output=True, text=True, check=True)
-        self.assertEqual(done.stdout.splitlines(), ["before: 2 tickets, 3 blocking faults, 1 tickets with any", "after: 1 tickets, 1 blocking faults, 1 tickets with any"])
+        self.assertEqual(done.stdout.splitlines(), ["before: 2 work items, 3 blocking faults, 1 work items with any", "after: 1 work items, 1 blocking faults, 1 work items with any"])
 
 
 if __name__ == "__main__":

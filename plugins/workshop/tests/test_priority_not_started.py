@@ -12,17 +12,17 @@ class NotStarted(Case):
     def setUp(self):
         super().setUp()
         self.labelled = set()
-        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]  # what a run past implement built
+        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]  # what a run past build built
         self.source.labels = lambda key: ["priority"] if key in self.labelled else []
 
     def building(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
-        self.assertEqual((run.current["id"], run.phase), ("implement", "prompted"))
+        self.assertEqual((run.current["id"], run.phase), ("build", "prompted"))
         return run
 
     def built(self, run):
         self.now += 61
-        return self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, run.step_agent, "build")
 
     def arrives(self, run):
         """A priority run that shares the file turns up, and the tick looks again."""
@@ -48,7 +48,7 @@ class NotStarted(Case):
 
         self.engine._prompt_agent = failed
         run = self.built(run)
-        self.assertEqual((run.status, run.phase), ("parked", ""))
+        self.assertEqual((run.stands, run.phase), ("stop", ""))
         self.engine._prompt_agent = real
         self.arrives(run)
         self.assertEqual(self.engine.retry(self.engine.store.load("repo", "DE-1")).waits_on, "DE-0")

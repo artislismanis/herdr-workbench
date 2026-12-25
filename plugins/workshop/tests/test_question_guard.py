@@ -1,4 +1,4 @@
-"""The Lead tab is refused a question dialog while a run is live: features/question_guard.md."""
+"""The Principal is refused a question dialog while a run is live: features/question_guard.md."""
 
 import isolation  # noqa: F401
 import json
@@ -50,7 +50,7 @@ class Guard(unittest.TestCase):
 
     def test_a_live_run_refuses_the_dialog_and_names_the_list(self):
         self.save("1")
-        self.save("2", status="running")
+        self.save("2", stands="working")
         why = self.refusal()
         self.assertIn("`workshop ask <file>`", why)
         self.assertIn("r/2", why)
@@ -58,26 +58,26 @@ class Guard(unittest.TestCase):
 
     def test_with_no_live_run_the_dialog_goes_through(self):
         self.goes_through()
-        for key, status in enumerate(("parked", "waiting", "done")):
-            self.save(str(key), status=status)
+        for key, status in enumerate(("stop", "wait", "finished")):
+            self.save(str(key), stands=status)
         self.goes_through()
 
     def test_a_run_file_that_cant_be_read_lets_the_dialog_through(self):
-        self.save("2", status="running")
+        self.save("2", stands="working")
         for text in ("{", "[]", "{}", '{"odd": 1}'):
             with self.subTest(text=text):
                 self.store.path("r", "1").write_text(text, encoding="utf-8")
                 self.assertIn("can't be read", self.goes_through(1))
 
     def test_a_config_that_cant_be_read_lets_the_dialog_through(self):
-        self.save(status="running")
+        self.save(stands="working")
         self.configure("not toml")
         self.goes_through(1)
         (self.tmp / "config.toml").unlink()
         self.goes_through(1)
 
     def test_the_setting_turns_it_off(self):
-        self.save(status="running")
+        self.save(stands="working")
         for value, refused in (("true", True), ("false", False)):
             with self.subTest(value=value):
                 self.configure(f"[lead]\nblock_questions = {value}\n[repos]\n")
@@ -109,7 +109,7 @@ class Settings(unittest.TestCase):
             root = Path(tmp)
             (root / "config.toml").write_text("[repos]\n", encoding="utf-8")
             store = test_asks.Store(root / "workshop")
-            store.save(test_asks.Run("r", "1", "/x", "main", test_asks.PIPELINE, status="running"))
+            store.save(test_asks.Run("r", "1", "/x", "main", test_asks.PIPELINE, stands="working"))
             older = root / "older"
             older.mkdir()
             (older / "workshop").write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
@@ -123,9 +123,9 @@ class Settings(unittest.TestCase):
 
 class Words(unittest.TestCase):
     def test_the_brief_keeps_the_dialog_for_when_no_run_is_live(self):
-        for tickets in ("", "[ai]"):
-            text = lead_brief(tickets)
-            decisions, drafts = section(text, "Decisions", "##"), section(text, "Follow-up tickets", "##")
+        for work_items in ("", "[ai]"):
+            text = lead_brief(work_items)
+            decisions, drafts = section(text, "Decisions", "##"), section(text, "Follow-up work items", "##")
             self.assertIn("Open no question dialog while a run is live", decisions)
             self.assertIn("`[lead] block_questions`", decisions)
             [dialog] = [line for line in drafts.splitlines() if "multi-select" in line]
@@ -133,7 +133,7 @@ class Words(unittest.TestCase):
             self.assertIn("While a run is live, ", drafts)
 
     def test_the_docs_name_the_setting(self):
-        talk = section((DOCS / "lead-agent.md").read_text(encoding="utf-8"), "Talk to the lead", "###")
+        talk = section((DOCS / "lead-agent.md").read_text(encoding="utf-8"), "Talk to the Principal", "###")
         self.assertIn("`[lead] block_questions = false`", talk)
         self.assertIn("features/question_guard.md", talk)
         self.assertIn("# block_questions = true", (PLUGIN / "config.example.toml").read_text(encoding="utf-8"))

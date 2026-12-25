@@ -75,7 +75,7 @@ class Command(unittest.TestCase):
     def child(self):
         return self.source().child("cmd")
 
-    def test_every_open_ticket_of_several_sources_has_the_claimed_ones(self):
+    def test_every_open_work_item_of_several_sources_has_the_claimed_ones(self):
         (self.intents / "claimed").mkdir()
         (self.intents / "claimed" / "dark-mode.md").write_text("# Dark mode\n\nAdd it.\n")
         source = make_source("r", self.repo, {})
@@ -128,8 +128,8 @@ class Command(unittest.TestCase):
         source = self.source()
         source.claim("cmd:err-42")
         self.assertEqual(source.ready(), [])
-        ticket = source.get("cmd:err-42")
-        self.assertEqual((ticket.title, ticket.body, source.labels("cmd:err-42")), ("Crash on save", "Stack trace.", ["sentry"]))
+        work_item = source.get("cmd:err-42")
+        self.assertEqual((work_item.title, work_item.body, source.labels("cmd:err-42")), ("Crash on save", "Stack trace.", ["sentry"]))
         source.claim("cmd:err-42")  # a --restart claims again, from the snapshot
         self.assertEqual(self.calls().count("claim err-42"), 2)
         with self.assertRaisesRegex(ToolError, "r source cmd: err-1 isn't listed"):
@@ -254,7 +254,7 @@ class Command(unittest.TestCase):
         source = self.source()
         with self.assertRaisesRegex(ToolError, "can't be edited"):
             source.rewrite("cmd:err-42", "x")
-        with self.assertRaisesRegex(ToolError, "can't file tickets"):
+        with self.assertRaisesRegex(ToolError, "can't file work items"):
             self.source().create("t", "b")
 
     def test_config_that_cant_be_used_says_why(self):

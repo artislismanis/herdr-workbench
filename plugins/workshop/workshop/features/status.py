@@ -20,10 +20,10 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     held = engine.throttle.hold_new(len(running(engine))) or your_pile(engine, cfg) or load_held(cfg)
     file = state_root() / "skipped.json"
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
-    skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
+    skipped = {work_item: reason for work_item, reason in found.items() if not engine.store.exists(*work_item.split("/", 1))}
     copies = leftovers.kept(engine.store)
     kept = {f"{run.repo}/{run.key}": f"{run.worktree or run.branch}: {why}" for run in runs if (why := engine.kept_why(run))}
-    unpushed = {f"{run.repo}/{run.key}": left for run in runs if run.status == "done" and (left := engine.unpushed_left(run))}
+    unpushed = {f"{run.repo}/{run.key}": left for run in runs if run.stands == "finished" and (left := engine.unpushed_left(run))}
     holds = engine.store.read(LANDING_HELD) if landing_on(cfg) else {}
     if line := suite.holding():
         owner = suite.run_in(runs, line["folder"])
@@ -38,11 +38,11 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         if run.on_hold:
             print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.{unread}")
             continue
-        queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
+        queued = f"answer queued, {where.state(run)}" if run.stands == "working" and run.queued_at else ""
         aside = f" On hold: {run.hold_reason}" if run.hold_reason else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}{aside}{unread}")
     for run in runs:
-        if run.status == "done" and not (run.outcome or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
+        if run.stands == "finished" and not (run.outcome or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
             print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")
@@ -51,7 +51,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     for ref, left in unpushed.items():
         print(f"unpushed {ref} {left}")
     if held:
-        print(f"held     new tickets: {held}")
+        print(f"held     new work items: {held}")
     if line:
         print(f"suite    {line['run'] or line['folder']} has run {line['command']} in the line for full test suites for {ago(time.time() - line['since'])}")
     for one in waits:
@@ -62,9 +62,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     if proposed := reconcile.pending(engine):
         print(f"proposed notes for siblings: {len(proposed)}, see workshop reconcile")
     if drafted := followups.waiting(engine):
-        print(f"drafted follow-up tickets: {len(drafted)}, see workshop follow-ups")
-    for ticket, reason in skipped.items():
-        print(f"skipped  {ticket} {reason}")
+        print(f"follow-up work items: {len(drafted)}, see workshop follow-ups")
+    for work_item, reason in skipped.items():
+        print(f"skipped  {work_item} {reason}")
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:

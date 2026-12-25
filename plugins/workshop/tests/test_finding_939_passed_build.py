@@ -13,10 +13,10 @@ class Finding(Case):
         self.tools.size = 900
         run = self.to_verify()  # the builder is told it's over the target
         self.engine._ask_file(run).write_text(ASK, encoding="utf-8")
-        run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual(run.status, "waiting")
+        run = self.finish_agent(run, run.step_agent, "build")
+        self.assertEqual(run.stands, "wait")
         run = self.engine.accept(run, "keep it as one PR")
-        self.assertNotEqual(run.current["id"], "implement")
+        self.assertNotEqual(run.current["id"], "build")
         self.assertIn("Big diff: 900 changed lines", self.engine.handover(run))
 
 

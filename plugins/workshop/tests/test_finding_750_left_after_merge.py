@@ -12,7 +12,7 @@ class LeftAfterMerge(Numbered):
     extra = LANDS
 
     def test_a_merged_pr_that_waits_for_prod_asks_for_no_merge(self):
-        self.add("926", status="done", pr=url(926), quiet=0.1, opened=True, deployed="preprod", merged_by="you")
+        self.add("926", stands="finished", pr=url(926), quiet=0.1, opened=True, deployed="preprod", merged_by="you")
         self.store.write(CANCELLED, {url(926): "it waits for a new go from you, as you cancelled its merge"})
         self.assertEqual([one["ask"] for one in self.decisions() if one["ref"] == url(926)], [])
         self.assertEqual(self.section(self.listing(self.look(), OPERATE), "Needs you"), [])

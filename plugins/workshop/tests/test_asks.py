@@ -23,7 +23,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import settle, stopcards, workstreams  # noqa: E402
 from workshop.boardview import moved_at  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
-from workshop.engine_base import TICKET_CLOSED  # noqa: E402
+from workshop.engine_base import WORK_ITEM_CLOSED  # noqa: E402
 from workshop.features import asks  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -47,15 +47,15 @@ class Listed(unittest.TestCase):
         os.environ.pop("WORKSHOP_VIA", None)
         self.store = Store(cli.state_root())
 
-    def save(self, key="1", status="parked", step=2, **fields):
+    def save(self, key="1", stands="stop", step=2, **fields):
         fields.setdefault("reason", "The verify step failed.")
-        run = Run("r", key, "/x", "main", PIPELINE, status=status, step=step, **fields)
+        run = Run("r", key, "/x", "main", PIPELINE, stands=stands, step=step, **fields)
         self.store.save(run)
         return run
 
     def stop(self, key="1", **fields):
         run = self.save(key, **fields)
-        self.store.event(run, "parked" if run.status == "parked" else "waiting", reason=run.reason)
+        self.store.event(run, "stop" if run.stands == "stop" else "wait", reason=run.reason)
         return run
 
     def pr(self, **fields):
@@ -82,8 +82,8 @@ class Listed(unittest.TestCase):
 
     def test_a_stopped_run_a_gate_a_pr_and_a_lead_question_are_each_one_entry(self):
         self.stop("1")
-        self.stop("2", status="waiting", step=1, reason="Accept the plan?")
-        self.save("3", status="running", your_turn=True, reason="")
+        self.stop("2", stands="wait", step=1, reason="Accept the plan?")
+        self.save("3", stands="working", your_turn=True, reason="")
         self.pr()
         (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
         self.assertEqual(self.run_main("ask", str(self.tmp / "card.md"))[0], 0)
@@ -94,7 +94,7 @@ class Listed(unittest.TestCase):
         self.assertEqual([o["text"].split(":")[0] for o in found["stop"]["options"]], ["Run it again (recommended)"])
 
     def test_a_run_and_its_pr_are_one_entry(self):
-        self.save("1", status="done", pr=PR, reason="")
+        self.save("1", stands="finished", pr=PR, reason="")
         self.pr()
         self.assertEqual(self.only()["kind"], "draft")
 
@@ -157,8 +157,8 @@ class Listed(unittest.TestCase):
     def test_what_more_runs_wait_on_comes_first_and_says_so(self):
         self.stop("1")
         self.stop("2")
-        self.save("3", status="running", below="2")
-        self.save("4", status="running", below="3")
+        self.save("3", stands="working", below="2")
+        self.save("4", stands="working", below="3")
         first, second = self.listed()
         self.assertEqual((first["ref"], first["holds_up"]), ("r/2", "r/3, r/4 wait on this."))
         self.assertEqual(second["holds_up"], "Only this run waits.")
@@ -168,7 +168,7 @@ class Listed(unittest.TestCase):
         number = self.only()["number"]
 
         def carried_on(engine, run, *args, **kwargs):
-            run.status = "running"
+            run.stands = "working"
             engine.store.save(run)
             return run
 
@@ -179,10 +179,10 @@ class Listed(unittest.TestCase):
         self.assertEqual([(e["decision"], e["via"], e["choice"].split(":")[0]) for e in self.decided()], [(number, "chat", "Run it again (recommended)")])
 
     def test_an_old_command_logs_one_event_and_says_where_from(self):
-        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=1, reason="Accept the plan?")
 
         def carried_on(engine, run, *args, **kwargs):
-            run.status = "running"
+            run.stands = "working"
             engine.store.save(run)
             return run
 
@@ -217,12 +217,12 @@ class Listed(unittest.TestCase):
             ("reject", 1, "Accept the plan?", ("answer", "r/1", "Split it"), "Split it"),
         ):
             with self.subTest(command):
-                self.stop("1", status="parked" if command == "retry" else "waiting", step=step, reason=reason)
+                self.stop("1", stands="stop" if command == "retry" else "wait", step=step, reason=reason)
                 number = str(self.only()["number"])
                 before = len(self.decided())
 
                 def asks_again(engine, run, *args, **kwargs):
-                    self.store.event(run, "parked" if run.status == "parked" else "waiting", reason=run.reason)
+                    self.store.event(run, "stop" if run.stands == "stop" else "wait", reason=run.reason)
                     return run
 
                 with mock.patch(f"workshop.engine.Engine.{command}", autospec=True, side_effect=asks_again) as sent, mock.patch("workshop.engine.Engine.explain", return_value=""):
@@ -232,7 +232,7 @@ class Listed(unittest.TestCase):
                 self.assertEqual((sent.call_count, len(self.decided()) - before), (1, 1))
 
     def test_a_go_that_waited_never_merges_a_head_nobody_saw(self):
-        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        run = self.stop("1", stands="wait", step=2, reason="Merge these?")
         folder = self.store.files(run)
         (folder / "merges.md").write_text(f"{PR}\n", encoding="utf-8")
         (folder / "merge-heads.json").write_text(json.dumps({PR: "aaaaaaa"}), encoding="utf-8")
@@ -248,7 +248,7 @@ class Listed(unittest.TestCase):
         self.assertIn("bbbbbbb", self.only()["ask"])
 
     def test_several_questions_refuse_a_bare_number(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
         one = self.only()
         self.assertEqual(one["options"], [])
         code, _, err = self.run_main("decide", str(one["number"]), "1")
@@ -304,14 +304,14 @@ class Listed(unittest.TestCase):
     def test_your_merge_of_listed_prs_takes_the_row_off(self):
         for argv in (("decide", "NUMBER", "OPTION"), ("merge-listed", "r/1")):
             with self.subTest(argv[0]):
-                run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+                run = self.stop("1", stands="wait", step=2, reason="Merge these?")
                 (self.store.files(run) / "merges.md").write_text(f"{PR}\n", encoding="utf-8")
                 one = self.only()
                 words = {"NUMBER": str(one["number"]), "OPTION": str(next(o["number"] for o in one["options"] if o["text"].startswith("Approve and merge")))}
                 before = len(self.decided())
 
                 def carried_on(engine, found, *args, **kwargs):
-                    found.status = "running"
+                    found.stands = "working"
                     engine.store.save(found)
                     return found
 
@@ -348,7 +348,7 @@ class Listed(unittest.TestCase):
 
     def test_each_kind_of_decision_has_its_age(self):
         self.stop("1")
-        self.stop("2", status="waiting", step=1, reason="plan needs your approval.")
+        self.stop("2", stands="wait", step=1, reason="plan needs your approval.")
         self.pr()
         self.store.write("follow-ups.json", {"since": "2026-11-01T00:00:00Z", "drafts": [{"number": 4, "repo": "r", "key": "1", "state": "waiting", "finding": "f", "title": "Trim the log", "problem": "It grows.", "where": "", "fix": "Trim it.", "test": "One.", "size": "S"}]})
         (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
@@ -384,7 +384,7 @@ class Listed(unittest.TestCase):
         self.assertEqual((self.only()["number"], self.decided()), (one["number"], []))
 
     def test_listed_prs_the_lead_may_not_merge_keep_the_question(self):
-        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        run = self.stop("1", stands="wait", step=2, reason="Merge these?")
         listed = self.store.files(run) / "merges.md"
         listed.write_text(f"{PR}\n", encoding="utf-8")
         one = self.only()
@@ -425,7 +425,7 @@ class Listed(unittest.TestCase):
 
     def answering(self, method, via="", argv=()):
         def carried_on(engine, run, *args, **kwargs):
-            run.status = "running"
+            run.stands = "working"
             engine.store.save(run)
             return run
 
@@ -436,10 +436,10 @@ class Listed(unittest.TestCase):
 
     def test_each_kind_of_wait_is_listed_from_one_state_folder(self):
         self.stop("1")
-        self.stop("2", status="waiting", step=1, reason="Accept the plan?")
-        self.save("3", status="running", your_turn=True, reason="")
-        self.save("4", status="done", reason="", pr="https://github.com/o/r/pull/4")
-        self.save("5", status="done", reason="", pr="https://github.com/o/r/pull/5", replying=True)
+        self.stop("2", stands="wait", step=1, reason="Accept the plan?")
+        self.save("3", stands="working", your_turn=True, reason="")
+        self.save("4", stands="finished", reason="", pr="https://github.com/o/r/pull/4")
+        self.save("5", stands="finished", reason="", pr="https://github.com/o/r/pull/5", replying=True)
         self.pr()
         dropped = "https://github.com/o/r/pull/6"
         self.store.write("dropped-merges.json", {dropped: {"why": "its run went back to work", "run": "", "told": True}})
@@ -452,15 +452,15 @@ class Listed(unittest.TestCase):
     def test_a_settled_run_has_no_entry_and_a_snoozed_one_comes_last(self):
         self.stop("1")
         self.stop("2")
-        self.save("3", status="running", below="1")
+        self.save("3", stands="working", below="1")
         self.stop("4")
         self.store.write("snoozed.json", {"r/1": {"until": 2**40}})
         self.store.write("settled.json", {"r/4": 2**40})
         self.assertEqual([one["ref"] for one in self.listed()], ["r/2", "r/1"])
 
     def test_an_entry_holds_what_the_boards_card_does(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
-        self.stop("2", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}")
+        self.stop("2", stands="wait", step=1, reason="Accept the plan?")
         self.stop("3")
         engine = cli.Engine(mock.Mock(), self.store, {}, mock.Mock(), budget_for=lambda run: 0.0)
         found = {one["ref"]: one for one in self.listed()}
@@ -474,24 +474,24 @@ class Listed(unittest.TestCase):
         self.assertEqual([(o["number"], o["text"]) for o in found["r/1"]["options"]], [(2, "Add a new table."), (1, "Use the existing table.")])
 
     def test_an_option_by_its_number_sends_that_option(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}")
         number = str(self.only()["number"])
         self.assertEqual(self.answering("answer", argv=("decide", number, "1"))[0], "Use the existing table.")
         self.assertEqual([e["choice"] for e in self.decided()], ["Use the existing table."])
 
     def test_the_log_leaves_the_mark_off_the_choice(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}")
         self.answering("answer", argv=("decide", str(self.only()["number"]), "yes"))
         self.assertEqual([e["choice"] for e in self.decided()], ["Add a new table."])
 
     def test_own_words_at_a_gate_are_the_change(self):
-        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
         self.assertEqual(self.answering("reject", argv=("decide", number, "Split", "it"))[0], "Split it")
         self.assertEqual([e["choice"] for e in self.decided()], ["Split it"])
 
     def test_words_of_yes_never_reject_a_gate(self):
-        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
         for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good", "all good", "Accept the plan", "I agree", "approve the plan", "yes, thanks", "please accept", "all accepted", "perfect", "let\u2019s do it", "I'm happy with it", "start it"):
             with self.subTest(words), mock.patch("workshop.engine.Engine.reject", autospec=True) as rejected:
@@ -501,7 +501,7 @@ class Listed(unittest.TestCase):
                 rejected.assert_not_called()
 
     def test_a_change_that_opens_like_a_yes_still_rejects(self):
-        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=1, reason="Accept the plan?")
         with mock.patch("workshop.engine.Engine.reject", autospec=True, return_value=None) as rejected, mock.patch("workshop.engine.Engine.explain", return_value=""):
             self.run_main("decide", str(self.only()["number"]), "looks good to me, but split step 2")
         rejected.assert_called_once()
@@ -531,7 +531,7 @@ class Listed(unittest.TestCase):
     def test_the_label_of_an_option_sends_that_option(self):
         for words in ("Accept it", "accept it.", "Accept it (recommended)"):
             with self.subTest(words):
-                self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+                self.stop("1", stands="wait", step=1, reason="Accept the plan?")
                 self.answering("approve", argv=("decide", str(self.only()["number"]), words))
 
     def test_drop_it_typed_on_a_failed_stop_does_not_retry(self):
@@ -543,7 +543,7 @@ class Listed(unittest.TestCase):
         retried.assert_not_called()
 
     def test_a_pr_a_run_lists_and_that_is_ready_shows_once(self):
-        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        run = self.stop("1", stands="wait", step=2, reason="Merge these?")
         (self.store.files(run) / "merges.md").write_text(f"{PR}\n", encoding="utf-8")
         self.pr()
         self.assertEqual(self.only()["ref"], "r/1")
@@ -569,7 +569,7 @@ class Listed(unittest.TestCase):
 
     def test_a_missing_proposals_file_keeps_the_run_on_the_list(self):
         steps = [{"id": "plan", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "plan", "proposals": True}]
-        run = Run("r", "1", "/x", "main", {"name": "x", "steps": steps}, status="waiting", step=1, reason="Create it?")
+        run = Run("r", "1", "/x", "main", {"name": "x", "steps": steps}, stands="wait", step=1, reason="Create it?")
         self.store.save(run)
         one = self.only()
         self.assertIn("can't be read", one["why_now"][0])
@@ -589,8 +589,8 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.store.read("landed.json"), {PR: "abc1234"})
 
     def test_yes_on_a_card_that_did_not_parse_lists_the_options(self):
-        self.stop("1", status="waiting", step=0, reason="plan asks: Ask: Which one?")
-        self.save("2", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=0, reason="plan asks: Ask: Which one?")
+        self.save("2", stands="wait", step=1, reason="Accept the plan?")
         one = next(one for one in self.listed() if one["ref"] == "r/1")
         self.assertIsNone(one["recommendation"]["option"])
         code, _, err = self.run_main("decide", str(one["number"]), "yes")
@@ -625,7 +625,7 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.decided(), [])
 
     def test_listed_prs_with_one_still_waiting_leave_the_list(self):
-        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        run = self.stop("1", stands="wait", step=2, reason="Merge these?")
         other = "https://github.com/o/r/pull/10"
         (self.store.files(run) / "merges.md").write_text(f"{PR}\n{other}\n", encoding="utf-8")
         self.store.write("merging.json", {other: {"run": "r/1"}})
@@ -650,7 +650,7 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.only()["kind"], "merge")
 
     def test_talk_in_capitals_opens_the_talk(self):
-        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        self.stop("1", stands="wait", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
         with mock.patch("workshop.engine.Engine.talk") as talked:
             self.run_main("decide", number, "Talk")
@@ -663,13 +663,13 @@ class Listed(unittest.TestCase):
                 self.assertEqual(self.run_main("ask", str(self.tmp / "card.md"))[0], 1)
 
     def test_plain_needs_you_gives_each_recommendation_of_a_series(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
         out = self.run_main("needs-you")[1]
         self.assertIn("widgets? 2. Add a new table. it keeps them apart.", out)
         self.assertIn("gadgets? 2. Add a new table. it keeps them apart.", out)
 
     def test_plain_needs_you_leaves_the_mark_off_a_recommendation(self):
-        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
+        self.stop("1", stands="wait", step=0, reason=f"plan asks: {CARD}")
         self.assertIn("Recommendation: 2. Add a new table.. it keeps them apart.", self.run_main("needs-you")[1])
 
     def test_a_list_that_cannot_be_read_does_not_stop_an_answer(self):
@@ -684,55 +684,55 @@ class Listed(unittest.TestCase):
     def holds(self):
         return {one["ref"] or one["ask"]: one["holds"] for one in self.listed()}
 
-    def test_holds_has_its_own_ticket_the_runs_behind_and_the_later_parts_with_no_run(self):
+    def test_holds_has_its_own_work_item_the_runs_behind_and_the_later_parts_with_no_run(self):
         self.stop("1")
-        self.save("2", status="running", below="1")
-        self.save("3", status="running", waits_on="2", wake_at=1e12)
+        self.save("2", stands="working", below="1")
+        self.save("3", stands="working", waits_on="2", wake_at=1e12)
         workstreams.split(self.store, "r", [("1", ""), ("2", "1"), ("4", "3"), ("5", "4"), ("6", "")], "design")
         self.assertEqual(self.holds(), {"r/1": ["r/1", "r/2", "r/3", "r/4", "r/5"]})
 
-    def test_a_planning_run_counts_as_its_ticket(self):
+    def test_a_planning_run_counts_as_its_work_item(self):
         self.stop("prep-1", preparing=True)
         workstreams.split(self.store, "r", [("1", ""), ("2", "1")], "design")
         self.assertEqual(self.holds(), {"r/prep-1": ["r/1", "r/2"]})
 
-    def test_a_merged_ticket_and_a_drafted_follow_up_hold_nothing(self):
-        self.stop("1", status="waiting", step=1, reason="Release it?", pr=PR, merged_by="me")
-        self.save("2", status="running", below="1", pr="https://github.com/o/r/pull/8")
+    def test_a_merged_work_item_and_a_drafted_follow_up_hold_nothing(self):
+        self.stop("1", stands="wait", step=1, reason="Release it?", pr=PR, merged_by="me")
+        self.save("2", stands="working", below="1", pr="https://github.com/o/r/pull/8")
         self.pr(state="merged", move="done", url="https://github.com/o/r/pull/8")
         self.store.write("follow-ups.json", {"drafts": [{"number": 1, "state": "waiting", "repo": "r", "key": "1", "title": "t", "problem": "p", "fix": "f"}]})
         self.assertEqual([one["holds"] for one in self.listed()], [[], []])
 
-    def test_a_named_ticket_that_was_closed_holds_nothing(self):
-        self.save("1", status="done", landed="dropped", reason=TICKET_CLOSED)
+    def test_a_named_work_item_that_was_closed_holds_nothing(self):
+        self.save("1", stands="finished", landed="dropped", reason=WORK_ITEM_CLOSED)
         (self.tmp / "card.md").write_text(CARD + "Holds up: r/1\n", encoding="utf-8")
         self.run_main("ask", str(self.tmp / "card.md"))
         self.assertEqual(self.only()["holds"], [])
 
-    def test_a_loop_of_waits_ends_with_each_ticket_once(self):
+    def test_a_loop_of_waits_ends_with_each_work_item_once(self):
         self.stop("1", below="2")
-        self.save("2", status="running", below="1", waits_on="1", wake_at=1e12)
+        self.save("2", stands="working", below="1", waits_on="1", wake_at=1e12)
         workstreams.split(self.store, "r", [("1", "2"), ("2", "1")], "design")
         self.assertEqual(self.holds(), {"r/1": ["r/1", "r/2"]})
 
     def test_a_lead_question_holds_what_it_names_and_all_behind(self):
-        self.save("2", status="running", below="1")
+        self.save("2", stands="working", below="1")
         workstreams.split(self.store, "r", [("7", ""), ("8", "7")], "design")
         (self.tmp / "card.md").write_text(CARD + "Holds up: r/1 and r/7, see https://github.com/o/r/pull/9 and/or later.\n", encoding="utf-8")
         self.run_main("ask", str(self.tmp / "card.md"))
         self.assertEqual(self.only()["holds"], ["r/1", "r/2", "r/7", "r/8"])
 
-    def test_a_ticket_counts_once_however_it_waits_and_a_loop_ends(self):
+    def test_a_work_item_counts_once_however_it_waits_and_a_loop_ends(self):
         rand = random.Random(747)
         for case in range(200):
             keys = [str(n) for n in range(rand.randint(2, 7))]
-            runs = [Run("r", key, "/x", "main", PIPELINE, status="running", below=rand.choice(["", *keys]), waits_on=rand.choice(["", *keys]), wake_at=1e12) for key in keys[: rand.randint(1, len(keys))]]
+            runs = [Run("r", key, "/x", "main", PIPELINE, stands="working", below=rand.choice(["", *keys]), waits_on=rand.choice(["", *keys]), wake_at=1e12) for key in keys[: rand.randint(1, len(keys))]]
             after = {f"r/{key}": [f"r/{rand.choice(keys)}" for _ in range(rand.randint(0, 3))] for key in keys}
-            tickets = {f"r/{run.key}": f"r/{run.key}" for run in runs}
-            held = asks.held_by(runs, after, tickets, set(), ["r/0", "r/0"])
+            work_items = {f"r/{run.key}": f"r/{run.key}" for run in runs}
+            held = asks.held_by(runs, after, work_items, set(), ["r/0", "r/0"])
             with self.subTest(case=case):
                 self.assertEqual(held, sorted(set(held)))
-                waiting = {ref for one in held for ref in asks.behind(runs, "r", one.removeprefix("r/"))} | {part for one in held for part in after[one] if part not in tickets}
+                waiting = {ref for one in held for ref in asks.behind(runs, "r", one.removeprefix("r/"))} | {part for one in held for part in after[one] if part not in work_items}
                 self.assertLessEqual(waiting | {"r/0"}, set(held))
 
     def test_no_decision_comes_before_an_unsnoozed_one_that_holds_up_more(self):
@@ -747,7 +747,7 @@ class Listed(unittest.TestCase):
                     if rand.random() < 0.6:
                         self.stop(key, below=below)
                     else:
-                        self.save(key, status="running", below=below)
+                        self.save(key, stands="working", below=below)
                 workstreams.split(self.store, "r", [(key, rand.choice(["", *keys])) for key in [*keys, "90", "91"]], "design")
                 for _ in range(rand.randint(0, 2)):
                     (self.tmp / "card.md").write_text(CARD + f"Holds up: {' '.join('r/' + key for key in rand.sample(keys, 2))}\n", encoding="utf-8")
@@ -761,11 +761,11 @@ class Listed(unittest.TestCase):
     def test_decided_says_where_the_decision_stood_on_the_list(self):
         self.stop("1")
         self.stop("2")
-        self.save("3", status="running", below="2")
+        self.save("3", stands="working", below="2")
         second = self.listed()[1]
 
         def carried_on(engine, run, *args, **kwargs):
-            run.status = "running"
+            run.stands = "working"
             engine.store.save(run)
             return run
 

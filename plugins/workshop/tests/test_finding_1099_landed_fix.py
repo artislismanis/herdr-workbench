@@ -19,7 +19,7 @@ class LandedFix(unittest.TestCase):
     def test_m_refuses_a_draft_no_run_delivered(self):
         url = test_board_keys.Keys.DRAFT
         self.on_pr(url=url, mine=True, state="draft")
-        self.store.save(run("ci-9", status="done", pr=url, fixing=True, landed="green"))
+        self.store.save(run("ci-9", stands="finished", pr=url, fixing=True, landed="green"))
         self.store.note("r", "ci-9", "claimed", override=False, restart=False)
         self.board.seen = None
         self.board.reload()

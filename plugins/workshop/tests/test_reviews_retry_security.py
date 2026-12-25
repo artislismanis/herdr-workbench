@@ -24,9 +24,9 @@ class RetryToSecurity(Case):
         self.assertEqual(self.at(), "qa")
         self.engine._park(self.run, "qa ran past its time limit.", "broken")
         self.run = self.engine.retry(self.run, to="security")
-        while self.run.status == "running" and self.at() in SAW:
+        while self.run.stands == "working" and self.at() in SAW:
             self.finish(PASS)
-        self.assertEqual((self.run.status, self.at()), ("running", "qa"), self.run.reason)
+        self.assertEqual((self.run.stands, self.at()), ("working", "qa"), self.run.reason)
 
 
 if __name__ == "__main__":

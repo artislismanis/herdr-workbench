@@ -1,11 +1,11 @@
 ---
 type: Explanation
 title: "A reading list and a code search tool: a trial"
-description: "A paid trial of two ways to cut what agents read on a ticket, replayed on three finished tickets."
+description: "A paid trial of two ways to cut what agents read on a work item, replayed on three finished work items."
 tags: ["agents", "cost", "research"]
 status: draft
 ---
-Agents on one ticket keep opening the same files. This trial tests two ways to cut that: a reading list and a code search tool. Both replay three finished tickets. The trial changes no step of workshop. A [map of the whole repo](code-map.md) is a separate question.
+Agents on one work item keep opening the same files. This trial tests two ways to cut that: a reading list and a code search tool. Both replay three finished work items. The trial changes no step of workshop. A [map of the whole repo](code-map.md) is a separate question.
 
 ## Verdict
 
@@ -22,7 +22,7 @@ Build and review apart, leaving out the cost of writing the lists:
 | Search tool | Build | 5 | $4.46 | $4.06 | -10% |
 | Search tool | Review | 5 | $2.32 | $2.51 | +8% |
 
-The +10% for reviews with the list falls to about 7% on equal terms, under the bar. One review, of ticket 1056 on failed Dependabot jobs, was cut off and run again. The rerun reused text the first try had cached, which saved it $0.08.
+The +10% for reviews with the list falls to about 7% on equal terms, under the bar. One review, of work item 1056 on failed Dependabot jobs, was cut off and run again. The rerun reused text the first try had cached, which saved it $0.08.
 
 | Arm | Runs compared | Arm billed | Control billed | Saving | Faults missed | Control missed | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ The +10% for reviews with the list falls to about 7% on equal terms, under the b
 
 - Reading list: its reviews missed more faults. With the cost of writing the lists, it billed far more. One or two runs a cell is thin. Both sums still point the same way.
 - Search tool: agents called it once in 10 runs. This trial says little about what code search can do. One run can flip this verdict.
-- Cost: reruns of the same ticket, step and arm differed up to 1.5 times.
+- Cost: reruns of the same work item, step and arm differed up to 1.5 times.
 - Reading: search did not cut what agents read in builds. The list cut it over all five builds, but not on first runs. The agents that wrote the three lists read 352k characters on top. With those, the list arm read more than the control.
 
 ## Rules set before the first paid run
@@ -42,11 +42,11 @@ The +10% for reviews with the list falls to about 7% on equal terms, under the b
 - Count the cost of a run that hits an API error. Drop its result.
 - Stop the trial at a usage limit.
 
-## Tickets
+## Work items
 
-Each ticket had a blocking fault in its first review, with its own test on `main`.
+Each work item had a blocking fault in its first review, with its own test on `main`.
 
-| Ticket | Base | Reviewed commit | Known fault | Finding test |
+| Work item | Base | Reviewed commit | Known fault | Finding test |
 | --- | --- | --- | --- | --- |
 | 1013: tests the review writes must follow the test rules of the repo | `3c4fbf69` | `b8bbd3c3` | The import check stops naming bad files on a long list | `test_finding_1013_names.py` |
 | 1129: pass the settings of a one-off call as a file | `e6c466fd` | `a811bbe1` | A one-off call fails where the state folder is a relative path | `test_finding_1129_relative_state.py` |
@@ -54,10 +54,10 @@ Each ticket had a blocking fault in its first review, with its own test on `main
 
 ## Arms
 
-Each arm replays two steps. The build step (`implement`) starts from the base. The AI review (`ai-review`) reads the old reviewed commit, to hunt the same fault. Each step keeps the model and effort it first had. Only a review gets a review pack, the one from the first review of its ticket.
+Each arm replays two steps. The build step (`build`) starts from the base. The AI review (`ai-review`) reads the old reviewed commit, to hunt the same fault. Each step keeps the model and effort it first had. Only a review gets a review pack, the one from the first review of its work item.
 
 - Control: the step as it first ran.
-- Reading list: a fresh agent wrote one list a ticket at the base. Its prompt said that it had planned the ticket. It got the brief and the plan, and had to read the code first. A real planner has read the code already. The cost of a list here is not what that planner would pay.
+- Reading list: a fresh agent wrote one list a work item at the base. Its prompt said that it had planned the work item. It got the brief and the plan, and had to read the code first. A real planner has read the code already. The cost of a list here is not what that planner would pay.
 - Each list held under 60 lines. It gave functions, line ranges and why each matters. It went in the first message with "Start there". The reviewer was also told that a fault can be outside the list.
 - List models: `claude-sonnet-5-6` at `medium` wrote the list for 1013. `claude-opus-5-6` at `high` wrote the other two.
 - Search tool: Serena `2.1.0` over pyright `1.1.403`. It offered `find_symbol`, `find_referencing_symbols` and `get_symbols_overview`. The first message said to use it in place of reading whole files. The replay lifted the `mcp__*` deny rule in its own settings.
@@ -68,7 +68,7 @@ One cheap smoke run for each arm came first. The list arrived whole, and Serena 
 
 ## Cost by arm
 
-Totals of the first run on each of the three tickets. [Every run](#every-run) has each ticket on its own.
+Totals of the first run on each of the three work items. [Every run](#every-run) has each work item on its own.
 
 | Arm | Step | Runs | Billed | Tokens | Turns | Minutes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -80,11 +80,11 @@ Totals of the first run on each of the three tickets. [Every run](#every-run) ha
 | Search tool | Build | 3 | $3.00 | 5.15M | 58 | 13.4 |
 | Search tool | Review | 3 | $1.34 | 2.69M | 45 | 4.4 |
 
-Writing the three lists cost $2.71, at one list a ticket. A second run reused the list. The verdict counts its cost again.
+Writing the three lists cost $2.71, at one list a work item. A second run reused the list. The verdict counts its cost again.
 
 ## Found and missed
 
-| Ticket | Arm | Run | Known fault | Other blocking findings |
+| Work item | Arm | Run | Known fault | Other blocking findings |
 | --- | --- | --- | --- | --- |
 | 1013 | Control | 1 | found | 0 |
 | 1013 | Reading list | 1 | missed | 1 |
@@ -106,7 +106,7 @@ The control missed the 1013 fault on its second run. One run can flip a row.
 
 ## Builds
 
-| Ticket | Arm | Run | Finding test | Tests for the changed files |
+| Work item | Arm | Run | Finding test | Tests for the changed files |
 | --- | --- | --- | --- | --- |
 | 1013 | Control | 1 | failed | 163 passed, 32 failed, 0 new |
 | 1013 | Reading list | 1 | failed | 163 passed, 32 failed, 0 new |
@@ -124,11 +124,11 @@ The control missed the 1013 fault on its second run. One run can flip a row.
 | 1056 | Reading list | 1 | failed | 167 passed, 0 failed |
 | 1056 | Search tool | 1 | failed | 116 passed, 0 failed |
 
-The 1013 failures are in `test_evals.py`, and the same tests fail at its base inside the sandbox. Each finding test passes on the squash commit of its ticket. Each `failed` under Finding test is the known fault.
+The 1013 failures are in `test_evals.py`, and the same tests fail at its base inside the sandbox. Each finding test passes on the squash commit of its work item. Each `failed` under Finding test is the known fault.
 
 ## Reading per arm
 
-Characters that tools gave back, over the first run on each ticket. The counts take in subagents.
+Characters that tools gave back, over the first run on each work item. The counts take in subagents.
 
 | Arm | Build | Review |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ Agents called Serena in 1 of 10 search runs. They kept to Bash and `Read`, as in
 
 ## Every run
 
-| Ticket | Arm | Step | Run | Billed | Tokens | Turns | Minutes |
+| Work item | Arm | Step | Run | Billed | Tokens | Turns | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1013 | Reading list | Write list | 1 | $0.388 | 605k | 11 | 0.6 |
 | 1129 | Reading list | Write list | 1 | $1.197 | 835k | 16 | 1.7 |
@@ -187,7 +187,7 @@ Total spend: $24.11 of the $30 cap. One review was cut off when the session that
 ## Left out
 
 - Second runs of 1056 in all arms. They cost about $7 and the money left was less.
-- Third runs of any ticket.
+- Third runs of any work item.
 
 ## Limits of the trial
 
@@ -195,15 +195,15 @@ This trial can't show these things.
 
 - A small saving. One or two runs a cell are too few to prove 10%.
 - What heavy use of search does. A prompt line alone did not get agents to call Serena.
-- How large tickets behave. All three are small and from one repo.
-- What the engine would bill. Take the first build and review of all three tickets. The engine billed $4.44 for them and the control replays $4.36. The engine was higher in five of those six, and double on the 1013 build. Compare arms with each other.
+- How large work items behave. All three are small and from one repo.
+- What the engine would bill. Take the first build and review of all three work items. The engine billed $4.44 for them and the control replays $4.36. The engine was higher in five of those six, and double on the 1013 build. Compare arms with each other.
 - True minutes. Some runs ran side by side on one machine.
 
 ## Method, to rebuild it
 
 The repo holds no scripts for this.
 
-1. Checkout: run `git init` and fetch the one commit. Point `main` at the base of the ticket. Add no remote.
+1. Checkout: run `git init` and fetch the one commit. Point `main` at the base of the work item. Add no remote.
 2. Run folder: copy the brief, the plan and the standards. Add the first prompt of the step.
 3. Review files: add the review pack and the first `qa` report. Build `evidence.md` from the first build and proof reports.
 4. Settings: start from those the step first had. Drop hooks and tokens. Deny `github.com`.

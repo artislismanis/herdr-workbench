@@ -63,7 +63,7 @@ def prompt_added(engine: Any, run: Run, step: dict[str, Any]) -> str:
     return (
         f"## Design note first\n\n`{by}` has sent this work back {run.note['round']} times. Before you change anything, read every report it wrote in this run: {reports}. "
         f"Then write `{engine.store.files(run) / NOTE}` with {SHAPE}.\n\n"
-        "Build that rule. Don't patch the cases one by one. This wins over \"Fix what it found, nothing else\", but not over the ticket or an `**Invariant:**` of the plan."
+        "Build that rule. Don't patch the cases one by one. This wins over \"Fix what it found, nothing else\", but not over the work item or an `**Invariant:**` of the plan."
     )
 
 

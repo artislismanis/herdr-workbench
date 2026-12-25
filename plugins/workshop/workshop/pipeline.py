@@ -17,14 +17,14 @@ EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume rel
 SUBAGENT_MODEL = "sonnet"  # what an agent's own sub-agents run on, for a step that sets none
 FIGURES = ("cost", "minutes", "rounds", "stops", "later_bugs", "ci_failures")  # what can decide or guard a trial, where lower is better: features/trial.md
 EFFORT = "medium"  # for a step that sets none, so custom steps and ones workshop slots in get it too
-SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
+SECTIONS = ("Requirements", "Design")  # what a gate can write to a work item, in the order they read
 STAGES = ("planned", "designed")
-SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
+SIZES = ("S", "M", "L")  # how much preparing a new work item gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
 # The commands that act for the person, each with the words after its name that make it act. The `operate-workshop` skill lists them under "Acts for the person", and a test holds the two together.
 # Left out: follow-up, which contract.md has a run agent run on the person's ask, and reset-auto, which has its own rule in agent_settings.
 ACTING = {
-    **dict.fromkeys(("answer", "retry", "rethink", "pass", "drop", "tidy", "approve", "send-to", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),
+    **dict.fromkeys(("answer", "retry", "rethink", "override", "drop", "tidy", "approve", "send-to", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),
     **dict.fromkeys(("finish", "schedule", "update"), "*"),
     # The bare form reads. A trailing space keeps `pr` from taking in `pr-context`, and `answer` from taking in `answers`.
     # Named by the words that act, as no glob tells a redirect from them.
@@ -34,7 +34,7 @@ ACTING = {
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
     "focus": " *--top*",  # `--top` sets the top item, wherever it stands. The rest reads
-    "lead": " *--fresh*",  # it closes the chat the Lead has open. The bare form goes to the tab
+    "lead": " *--fresh*",  # it closes the chat the Principal has open. The bare form goes to the tab
     "wait": "*",  # one that a run agent ran would keep from a lead what it was told: features/lead_wait.md
 }
 STEP_KEYS = {"id", "stage", "queues", "parts", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial", "no_writes", "panel"}
@@ -221,7 +221,7 @@ def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:
 
 
 def for_parts(text: str, parts: list[str]) -> str:
-    """A prompt without the lines meant for other parts. See docs/how-to/change-a-pipeline.md, "Which parts of a ticket a step prepares"."""
+    """A prompt without the lines meant for other parts. See docs/how-to/change-a-pipeline.md, "Which parts of a work item a step prepares"."""
     wanted = "both" if len(parts) > 1 else parts[0]
     lines = ((line, ONLY.match(line)) for line in text.split("\n"))
     kept = [found[2] if found else line for line, found in lines if not found or wanted in re.split(", ?", found[1])]
@@ -287,7 +287,7 @@ def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
     if not isinstance(rule, dict) or set(rule) - RULE_KEYS:
         raise PipelineError(f"{where}: a rule takes only {sorted(RULE_KEYS)}")
     if ("goto" in rule) == ("park" in rule) and not set(rule) == {"last"}:
-        raise PipelineError(f"{where}: a rule needs exactly one of goto or park, or only a last step")
+        raise PipelineError(f"{where}: a rule needs exactly one of goto or stop, or only a last step")
     if "last" in rule and ("park" in rule or rule["last"] not in ids):
         raise PipelineError(f"{where}: last names the step a route ends on, after a goto or alone: {rule['last']}")
     if "goto" in rule:
@@ -330,8 +330,8 @@ def _check_trial(where: str, step: dict[str, Any]) -> None:
 
 
 def validate(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict) or not {"name", "steps"} <= set(raw) <= {"name", "ticket_stage", "steps", "skips"}:
-        raise PipelineError("a pipeline has name, steps and optionally ticket_stage and skips")
+    if not isinstance(raw, dict) or not {"name", "steps"} <= set(raw) <= {"name", "work_item_stage", "steps", "skips"}:
+        raise PipelineError("a pipeline has name, steps and optionally work_item_stage and skips")
     steps = raw["steps"]
     if not isinstance(steps, list) or not steps:
         raise PipelineError(f"{raw['name']}: steps must be a non-empty list")
@@ -398,7 +398,7 @@ def validate(raw: Any) -> dict[str, Any]:
             if step.get("report") not in ids:
                 raise PipelineError(f"{where}: a gate's report names the step whose report you approve")
             if ("section" in step) != ("label" in step):
-                raise PipelineError(f"{where}: a gate that writes to the ticket needs a section and a label")
+                raise PipelineError(f"{where}: a gate that writes to the work item needs a section and a label")
             if "section" in step and step["section"] not in SECTIONS:
                 raise PipelineError(f"{where}: section must be one of {SECTIONS}")
             if "label" in step and step["label"] not in STAGES:
@@ -437,7 +437,7 @@ def blocks() -> dict[str, dict[str, Any]]:
 def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[str, Any]:
     """A list of step names to the steps themselves: workshop's, changed by any [step.<name>] table, and yours, which a table defines. A step of yours under a name in LENT has its unset keys filled from workshop's only where `lend` names it."""
     if not isinstance(raw.get("steps"), list) or not all(isinstance(step, str) for step in raw["steps"]):
-        raise PipelineError(f'{name}: steps is a list of step names, like ["implement", "qa", "open-pr"]')
+        raise PipelineError(f'{name}: steps is a list of step names, like ["build", "qa", "open-pr"]')
     tables = raw.get("step", {})
     if not isinstance(tables, dict) or not all(isinstance(table, dict) and isinstance(table.get("then", {}), dict) for table in tables.values()):
         raise PipelineError(f"{name}: each [step.<name>] is a table of settings")

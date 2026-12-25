@@ -86,7 +86,7 @@ class Events(unittest.TestCase):
         logged["step"] |= {"arm", "model", "share", "effort", "trial", "decides", "guards", "later"}  # the store adds these, and `step` below, for a step on trial
         logged["trial_verdict"] |= verdict.logged(verdict._judged(verdict.Trial("qa", "a1"))).keys()
         logged["week_figure"] |= week_figures.rows([], 0, WORK)[0].keys()
-        logged["parked"].add("step")
+        logged["stop"].add("step")
         logged["waiting"].add("step")
         logged["sent_back"] = {"step", "by", "verdict"}  # on older lines only, before `sent_to`
         self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())

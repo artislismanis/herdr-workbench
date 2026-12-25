@@ -15,7 +15,7 @@ from workshop.pipeline import PROSE_SKILLS, contract_text, load, prose_skill  # 
 from workshop.store import Run, Store  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 
-GOOD = "Ask: Store widgets in the existing table?\nWhy now: The ticket names two places to store widgets.\nWhy now: Only one of them exists today.\nOption 1: Use the existing table. No migration, but two kinds of row share it.\nOption 2: Add a new table. Cleaner, but it needs a migration first.\nRecommendation: 1, as nothing else reads that table yet.\n"
+GOOD = "Ask: Store widgets in the existing table?\nWhy now: The work item names two places to store widgets.\nWhy now: Only one of them exists today.\nOption 1: Use the existing table. No migration, but two kinds of row share it.\nOption 2: Add a new table. Cleaner, but it needs a migration first.\nRecommendation: 1, as nothing else reads that table yet.\n"
 LONG = "word " * 30
 
 
@@ -114,7 +114,7 @@ class Sending(unittest.TestCase):
     def test_a_broken_ask_goes_back_once_and_names_each_fault(self):
         run = self.asked(GOOD.replace("Ask: Store widgets in the existing table?\n", "").replace("as nothing else", LONG))
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         told = self.tools.prompts[-1][1]
         self.assertIn("`Ask:`", told)
         self.assertIn("`Recommendation:`", told)
@@ -122,14 +122,14 @@ class Sending(unittest.TestCase):
     def test_a_second_broken_card_waits_for_the_person(self):
         run = self.asked("Which one?\n")
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
 
     def test_a_good_card_waits_with_no_send_back(self):
         run = self.engine.advance(self.asked(GOOD))
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         self.assertNotIn("breaks these limits", " ".join(p[1] for p in self.tools.prompts))
 
     def test_a_gate_report_with_a_broken_card_goes_back_once_then_passes(self):
@@ -138,7 +138,7 @@ class Sending(unittest.TestCase):
         report.write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "tasks"))
         self.assertIn("breaks these limits", self.tools.prompts[-1][1])
         report.write_text(f"## Decision\n\n{GOOD}\nVERDICT: READY\n")
         self.tools.statuses[run.agent] = "idle"

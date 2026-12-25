@@ -24,7 +24,7 @@ class NoTranscript(Case):
         copy = next(self.engine.store.files(sweep).rglob("ai-review.md")).read_text(encoding="utf-8")
         self.assertNotIn(TOKEN, copy)
 
-    def test_a_ticket_write_hides_a_token_with_nothing_denied(self):
+    def test_a_work_item_write_hides_a_token_with_nothing_denied(self):
         run = self.start()
         self.engine._send(run, "comment", f"Run `curl -H {TOKEN}`")
         self.assertNotIn(TOKEN, self.source.sent[-1])

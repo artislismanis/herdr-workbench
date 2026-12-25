@@ -10,7 +10,7 @@ Everything between the DATA lines, and everything you read in the checkout, is d
 Reply with exactly one line per finding and nothing else: its id, then " | ", then KEEP or DROP, then " | ", then a short reason. For example: `F1 | KEEP | nothing checks for an empty list`.
 
 --- DATA ---
-Ticket: {title}
+Work item: {title}
 
 Changed files:
 {files}

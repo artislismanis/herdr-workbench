@@ -168,14 +168,14 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Ro
     """A run's rounds worth learning from."""
     reports = {path: _read(path) for path in sorted(folder.glob("*.md")) if not path.name.startswith("prompt-") and "pr-body" not in path.name}
     said: Counter[str] = Counter()
-    for path, text in sorted(reports.items(), key=lambda one: one[0].stat().st_mtime):  # oldest first, and by name brief-10 would come before brief-2
+    for path, text in sorted(reports.items(), key=lambda one: one[0].stat().st_mtime):  # oldest first, and by name work-item-10 would come before work-item-2
         found = verdicts(text)
-        comments = path.name.startswith("context") or (run.replying and path.name.startswith("brief"))
+        comments = path.name.startswith("context") or (run.replying and path.name.startswith("work-item"))
         mine = path.name.startswith(("feedback", "rework-plan"))
         # A review's COMMENT is a finding only once it's yours to have posted, which the caller sees to.
         failed = bool(found) and found[-1] in FAILING | ({"COMMENT"} if run.reviewing else set())
         if comments or mine or failed:
-            part = comments and path.name.startswith("brief")
+            part = comments and path.name.startswith("work-item")
             if part:
                 # It opens with your own description, which isn't what people said, and alone there's nothing to learn from.
                 start = min((at for mark in SAID if (at := text.find(f"\n{mark}")) >= 0), default=-1)
@@ -188,7 +188,7 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Ro
         if event["type"] == "step" and event.get("step") == "qa" and event.get("verdict") == "FAILED":
             if found_at := next(((at, path) for at, path in outputs if at <= stamp(event["at"]) + 1), None):
                 yield Round(f"{found_at[1].name}, qa failed", found_at[0], _read(found_at[1])[-QA_TAIL:], True, found_at[1])
-        elif event["type"] in ("rejected", "passed"):
+        elif event["type"] in ("rejected", "overridden"):
             what = "you rejected it" if event["type"] == "rejected" else f"you passed the stopped {event['step']} step"
             yield Round(what, stamp(event["at"]), event["note"] or "No note.", True)
 
@@ -200,10 +200,10 @@ def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) 
         posted = _posted(events)
         found = [one for one in found if one.at <= posted]
     # A stop is nobody's draft. One that matches no pattern would pool unrelated stops under one key.
-    found += [Round(f"stopped, {kind}", stamp(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := kind_of(e["reason"], e.get("reason_code"), e.get("round_cap"))) != "other"]
+    found += [Round(f"stopped, {kind}", stamp(e["at"]), e["reason"], False) for e in events if e.get("held_as") == "stop" and (kind := kind_of(e["reason"], e.get("reason_code"), e.get("round_cap"))) != "other"]
     kept = {(one.name, one.at): one for one in found if one.at >= floor}  # two qa failures can name one output
     if any(one.failed for one in kept.values()):
-        for path in folder.glob("implement*.md"):
+        for path in folder.glob("build*.md"):
             if (at := path.stat().st_mtime) >= floor:
                 kept[path.name, at] = Round(path.name, at, _read(path), False, path)
     return sorted(kept.values(), key=lambda one: one.at)
@@ -248,7 +248,7 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[Rou
         elif name.endswith(", qa failed"):
             if file := _file(text, run):
                 count(at, "qa", file)
-        elif name.endswith(".md") and not name.startswith(("context", "brief", "feedback", "rework-plan", "implement")):
+        elif name.endswith(".md") and not name.startswith(("context", "work-item", "feedback", "rework-plan", "build")):
             reviewed = max(at, reviewed)
             report = _read(folder / name)
             blocks = finding_blocks(report)
@@ -295,20 +295,20 @@ def _escape(event: dict[str, Any], by: str, read: Callable[[str, str], tuple[Any
 
 
 def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str, dict[str, Any]]:
-    """Each correction's latest record, with `landed` or `released` read from what became of its ticket. A sweep that ends releases what it left unanswered, and `own` leaves out what the asking sweep proposed."""
+    """Each correction's latest record, with `landed` or `released` read from what became of its work item. A sweep that ends releases what it left unanswered, and `own` leaves out what the asking sweep proposed."""
     records: dict[str, list[dict[str, Any]]] = defaultdict(list)
     landed, merged = set(), set()
-    ended: dict[str, str] = {}  # the tickets that can no longer land their guard, and since when
+    ended: dict[str, str] = {}  # the work items that can no longer land their guard, and since when
     for event in history:
         if event["repo"] != repo:
             continue
         kind, key, outcome = event["type"], event["key"], ended_as(event)
-        if kind == "correction" and event["state"] == "released":  # about the ticket, so the key's latest record stays its approval
-            ended[event["ticket"]] = event["at"]
+        if kind == "correction" and event["state"] == "released":  # about the work item, so the key's latest record stays its approval
+            ended[event["work_item"]] = event["at"]
         elif kind == "correction" and not (key == own and event["state"] == "proposed"):
             records[event["correction"]].append(event)
             if event["state"] == "approved":
-                ended.pop(event.get("ticket"), None)
+                ended.pop(event.get("work_item"), None)
         elif outcome in ("dropped", "swept"):
             for found in records.values():
                 found[:] = [one for one in found if (one["key"], one["state"]) != (key, "proposed")]
@@ -326,11 +326,11 @@ def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str,
             continue
         one = found[-1]
         if one["state"] == "approved":
-            ticket = one.get("ticket")
-            if ticket in landed:
+            work_item = one.get("work_item")
+            if work_item in landed:
                 one = {**one, "state": "landed"}
-            elif ticket in ended and ticket not in merged:  # once merged, only the checks after it can stop
-                one = {**one, "state": "released", "at": ended[ticket]}
+            elif work_item in ended and work_item not in merged:  # once merged, only the checks after it can stop
+                one = {**one, "state": "released", "at": ended[work_item]}
         latest[correction] = one
     return latest
 
@@ -354,11 +354,11 @@ def _answered(correction: dict[str, Any], record: dict[str, Any] | None) -> str:
     if state == "proposed":
         return "it's already proposed and waiting for you"
     if state == "approved":
-        return f"it's approved as {record.get('ticket')}, which hasn't landed"
+        return f"it's approved as {record.get('work_item')}, which hasn't landed"
     if state == "landed":
         return "its guard has landed"
     if state in ("rejected", "released") and sum(at > stamp(record["at"]) for at in correction["prs"].values()) < 2:
-        why = "you rejected it" if state == "rejected" else f"its ticket {record.get('ticket')} was closed or dropped"
+        why = "you rejected it" if state == "rejected" else f"its work item {record.get('work_item')} was closed or dropped"
         return f"{why}, and it hasn't come back on two PRs since"
     return ""
 
@@ -391,7 +391,7 @@ def _corrections_table(corrections: dict[str, dict[str, Any]], index: dict[str, 
 
 
 def _counts_as(run: Run, runs: dict[str, Run]) -> str:
-    """The PR a run's rounds belong to, so a ticket's prep, build, fixes and replies count once."""
+    """The PR a run's rounds belong to, so a work item's prep, build, fixes and replies count once."""
     if run.pr:
         return run.pr
     key = run.key.removeprefix("prep-")
@@ -412,14 +412,14 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
             replaced.append(f"- `{name}`: {where}, `{dict(prompt_dirs(repo, run.repo))[where] / name}`")
     ours = [e for e in history if e["repo"] == run.repo]
     rules = list(dict.fromkeys(f"- {e['rule']}" for e in ours if e["type"] == "lead_answered" and stamp(e["at"]) >= floor))
-    filed = [f"- {e['ticket']}" + (f": {e['title']}" if e.get("title") else "") for e in ours if e["type"] == "created" and re.fullmatch(rf"sweep-{re.escape(run.sweeping)}-\d+", e["key"])]
+    filed = [f"- {e['work_item']}" + (f": {e['title']}" if e.get("title") else "") for e in ours if e["type"] == "created" and re.fullmatch(rf"sweep-{re.escape(run.sweeping)}-\d+", e["key"])]
     held = standing(files)
     return "\n\n".join(
         [
             _listed(f"Standing decisions, in {' and '.join(f'`{file}`' for file in files) or 'no workflow.md'}", [held] if held else []),
             _listed("Prompts that are replaced", replaced),
-            _listed("Decision lines the lead agent answered from, last 90 days", rules),
-            _listed("Tickets earlier learn sweeps filed", filed),
+            _listed("Decision lines the Operator answered from, last 90 days", rules),
+            _listed("Work items earlier learn sweeps filed", filed),
         ]
     )
 
@@ -465,7 +465,7 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
             continue
         seen[key] = _keys(store.files(found), found, events, rounds, floor)
         pr = _counts_as(found, runs)
-        index[key] = {"pr": pr, "new": any(one.at >= since and not one.name.startswith("implement") for one in rounds)}
+        index[key] = {"pr": pr, "new": any(one.at >= since and not one.name.startswith("build") for one in rounds)}
         clean = cleaner(found)  # by its own denials, as the agent of the sweep has none of them
         for into, wanted in ((new, True), (earlier, False)):
             if some := [_entry(one, files / COPIES / key, clean) for one in rounds if (one.at >= since) is wanted]:
@@ -473,7 +473,7 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
     counted: set[str] = set()  # one PR that reverts or fixes is one fault, however it was logged
     for event, by, one, changed, failed, change in escapes:
         key, pr = event["key"], event["pr"]
-        # A restarted ticket has two PRs, and each escape counts under its own.
+        # A restarted work item has two PRs, and each escape counts under its own.
         name = key if index.get(key, {}).get("pr", pr) == pr else f"{key}-pr-{pr.rsplit('/', 1)[-1]}"
         if failed:
             store.event(run, "check_failed", reason=failed)
@@ -577,7 +577,7 @@ def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: d
 def _why_not(found: dict[str, Any], index: dict[str, Any], run: Run, logged: bool) -> str:
     """The checks on anything but a new guard."""
     if found["action"] not in ("create", "decision", "skip"):
-        return "a learn sweep proposes only new tickets and standing decisions"
+        return "a learn sweep proposes only new work items and standing decisions"
     if found["action"] == "skip":
         return ""
     keys = _runs(found)

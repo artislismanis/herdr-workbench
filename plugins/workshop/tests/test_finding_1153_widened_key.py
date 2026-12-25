@@ -23,11 +23,11 @@ class WidenedKey(unittest.TestCase):
 
     def test_an_approved_guard_stays_answered_once_its_key_has_two_more_prs(self):
         run = self.again(self.engine.approve)
-        self.assertNotIn("Guard b.py", run.reason if run.status == "waiting" else "")
+        self.assertNotIn("Guard b.py", run.reason if run.stands == "wait" else "")
 
     def test_a_rejected_guard_stays_answered_once_its_key_has_two_more_prs(self):
         run = self.again(lambda run: self.engine.reject(run, "n"))
-        self.assertNotIn("Guard b.py", run.reason if run.status == "waiting" else "")
+        self.assertNotIn("Guard b.py", run.reason if run.stands == "wait" else "")
 
 
 if __name__ == "__main__":

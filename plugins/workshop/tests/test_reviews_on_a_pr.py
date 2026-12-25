@@ -22,9 +22,9 @@ class OnAPullRequest(Case):
         self.run = self.engine.start("r", "2", self.root, "main", self.run.pipeline, self.source, pr="https://github.com/o/r/pull/1", replying=True)
         self.files = self.engine.store.files(self.run)
         self.finish()
-        while self.run.status == "running" and self.at() in SAW:
+        while self.run.stands == "working" and self.at() in SAW:
             self.finish(PASS)
-        self.assertEqual((self.run.status, self.at()), ("running", "qa"), self.run.reason)
+        self.assertEqual((self.run.stands, self.at()), ("working", "qa"), self.run.reason)
 
 
 if __name__ == "__main__":

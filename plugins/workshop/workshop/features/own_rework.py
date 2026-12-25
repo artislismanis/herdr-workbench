@@ -1,4 +1,4 @@
-"""A reply run on a low-risk ticket builds the rework its plan recommends, with no yes: own_rework.md."""
+"""A reply run on a low-risk work item builds the rework its plan recommends, with no yes: own_rework.md."""
 
 import re
 from typing import Any
@@ -26,8 +26,8 @@ def starts(engine: Engine, run: Run) -> str:
     try:
         found = _deliveries(engine, run)
         # First, as the plan says it changes a done line wherever the prompt listed none.
-        unlisted = "workshop has no one delivery run for this PR" if len(found) != 1 else "" if _done(engine, found[0]) else "workshop has no done lines of the ticket"
-        why = unlisted or _plan_stops(engine, run) or _ticket_stops(engine, found[0]) or _pr_stops(engine, run)
+        unlisted = "workshop has no one delivery run for this PR" if len(found) != 1 else "" if _done(engine, found[0]) else "workshop has no done lines of the work item"
+        why = unlisted or _plan_stops(engine, run) or _work_item_stops(engine, found[0]) or _pr_stops(engine, run)
     except (Park, *STOPS) as failed:
         why = f"workshop couldn't check it: {' '.join(str(failed).split())}"
     if why:
@@ -36,7 +36,7 @@ def starts(engine: Engine, run: Run) -> str:
     used = delivery.loops.get(SENDER, 0)
     delivery.loops[SENDER] = used + 1
     engine.save(delivery)  # before the build, so a tick killed between them costs a round and never gives a free one
-    run.own_rework = f"the ticket is low risk, the PR is an open draft of workshop's, the plan changes no done line or protected file, no person has commented and it's round {used + 1} of {round_limit(delivery)}"
+    run.own_rework = f"the work item is low risk, the PR is an open draft of workshop's, the plan changes no done line or protected file, no person has commented and it's round {used + 1} of {round_limit(delivery)}"
     engine.store.event(run, "own_rework", why=run.own_rework, delivery=delivery.key)
     run.step += 1
     return ""
@@ -79,14 +79,14 @@ def _plan_stops(engine: Engine, run: Run) -> str:
     return ""
 
 
-def _ticket_stops(engine: Engine, delivery: Run) -> str:
+def _work_item_stops(engine: Engine, delivery: Run) -> str:
     if delivery.hold_reason:
         return "the delivery run is on hold"
     known =[risk for risk in (*ratings(engine, delivery), engine.risk_for(delivery)) if risk in RISKS]
     if not known:
-        return "the ticket has no known risk"
+        return "the work item has no known risk"
     if (worst := max(known, key=RISKS.index)) != "low":
-        return f"the ticket is {worst} risk"
+        return f"the work item is {worst} risk"
     if delivery.loops.get(SENDER, 0) >= (most := round_limit(delivery)):
         return f"the limit of {most} rounds with no person is used up"
     return ""
@@ -110,12 +110,12 @@ def _pr_stops(engine: Engine, run: Run) -> str:
 
 
 def prompt_added(engine: Engine, run: Run, step: dict[str, Any]) -> str:
-    """The done lines of the ticket, so the plan can say whether it changes one."""
+    """The done lines of the work item, so the plan can say whether it changes one."""
     if not (run.replying and step["id"] == "reply"):
         return ""
     found = _deliveries(engine, run)
     lines = _done(engine, found[0]) if len(found) == 1 else []
-    return "\n".join(["The done lines of this pull request's ticket are:", "", *(f"- {line}" for line in lines)]) if lines else ""
+    return "\n".join(["The done lines of this pull request's work item are:", "", *(f"- {line}" for line in lines)]) if lines else ""
 
 
 EVENTS = {

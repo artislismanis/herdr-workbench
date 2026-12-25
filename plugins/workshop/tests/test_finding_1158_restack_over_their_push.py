@@ -46,8 +46,8 @@ class RestackAfterTheirPush(Case):
         git(other, "push", "-q", "origin", "workshop/de-1")
 
         fields = {"repo": "r", "repo_path": str(repo), "pipeline": to_draft()}
-        self.engine.store.save(Run(key="DE-0", base="main", branch="workshop/de-0", status="done", **fields))
-        run = Run(key="DE-1", base="workshop/de-0", below="DE-0", below_head=below_head, branch="workshop/de-1", worktree=str(work), pr="https://example.test/pr/1", pushed=ours, status="parked", **fields)
+        self.engine.store.save(Run(key="DE-0", base="main", branch="workshop/de-0", stands="finished", **fields))
+        run = Run(key="DE-1", base="workshop/de-0", below="DE-0", below_head=below_head, branch="workshop/de-1", worktree=str(work), pr="https://example.test/pr/1", pushed=ours, stands="stop", **fields)
         self.engine.store.save(run)
         with self.assertRaisesRegex(Park, "Someone else pushed") as stopped:
             self.engine._push(run, work)

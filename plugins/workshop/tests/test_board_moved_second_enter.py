@@ -194,7 +194,7 @@ class SecondEnter(unittest.TestCase):
 
     def keep(self, step):
         """Answers, moves the run on where `step` says, then keeps the answer."""
-        self.stopped("1", status="waiting", reason="Dev asks: which table?")
+        self.stopped("1", stands="wait", reason="Dev asks: which table?")
         self.opened()
         self.type_in("old")
         with mock.patch("workshop.board.left", return_value=True):
@@ -218,7 +218,7 @@ class SecondEnter(unittest.TestCase):
         self.assertIn("r/1 has moved on. This is its next question.", self.board.message)
 
     def test_the_keep_offer_holds_enter(self):
-        self.stopped("1", status="waiting", reason="Dev asks: which table?")
+        self.stopped("1", stands="wait", reason="Dev asks: which table?")
         self.opened()
         self.type_in("that one")
         with mock.patch("workshop.board.left", return_value=True):
@@ -255,7 +255,7 @@ class SecondEnter(unittest.TestCase):
         self.assertEqual(self.board.asking.command, "drop")
 
     def test_a_drop_on_your_turn_is_refused_once_the_run_moved(self):
-        for name, move in (("goes on", lambda: self.saved(status="running")), ("a new turn", lambda: self.turn(200.0))):
+        for name, move in (("goes on", lambda: self.saved(stands="working")), ("a new turn", lambda: self.turn(200.0))):
             with self.subTest(name):
                 self.drop_card()
                 move()
@@ -268,7 +268,7 @@ class SecondEnter(unittest.TestCase):
         self.drop_card()
         self.queued()
         self.enter()
-        self.saved(status="running")
+        self.saved(stands="working")
         self.assertEqual(self.drain(), [])
         self.assertIn("r/1 has moved on", self.board.message)
 

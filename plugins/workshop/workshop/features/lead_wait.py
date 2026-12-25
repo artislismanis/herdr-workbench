@@ -21,10 +21,10 @@ USAGE = "Usage: workshop wait [<repo>/<key>] [--running]"
 EVERY, PAUSE, QUIET = 5 * 60, 5, 30 * 60  # seconds between looks, between reads of the log, and before a thing is told again
 FULL = 300_000  # tokens of context past which a lead starts a fresh chat. Both briefs name it
 TALK = 30 * 60  # seconds after the person last wrote in a lead's chat in which it isn't restarted
-COUNT = re.compile(r"(?<![\w/#.-])\d+(?:\.\d+)?(?!\.?\w|[-/])")  # never the number in a ticket, a PR or a version
-NUMBERED = re.compile(r"(?<!\S)[^\s/]*\d[^\s/]*(?!\S)")  # any word with a digit, such as the id of a failed request, but no path or ticket
+COUNT = re.compile(r"(?<![\w/#.-])\d+(?:\.\d+)?(?!\.?\w|[-/])")  # never the number in a work item, a PR or a version
+NUMBERED = re.compile(r"(?<!\S)[^\s/]*\d[^\s/]*(?!\S)")  # any word with a digit, such as the id of a failed request, but no path or work item
 COUNTED = ("base_red", "write_gave_up")  # the events whose text is a fault. A number in what an agent or a person wrote makes it another thing
-# The checks that never name a ticket, so a workstream lead isn't told that one can't be read.
+# The checks that never name a work item, so a Lead isn't told that one can't be read.
 OVERALL = ("red_base", "rework", "cap", "load_high", "not_installed", "old_plugins", "queue", "free_slot")
 
 
@@ -35,15 +35,15 @@ def quoted(text: str) -> str:
 
 def told_of(engine: Engine, event: dict[str, Any]) -> str:
     """What to tell of an event, or nothing. Any event not named here is quiet."""
-    ref, kind = f"{event['repo']}/{event['key']}", event["type"]
-    if kind == "waiting" and still(engine, event, "waiting"):
+    ref, kind = f"{event['repo']}/{event['key']}", event.get("held_as", event["type"])
+    if kind == "wait" and still(engine, event, "wait"):
         said = f"{ref} waits for the person: {quoted(event['reason'])}"
-    elif kind == "lead_left" and still(engine, event, "parked"):  # a question it left has woken the lead already
-        said = f"{ref} is stopped, and the lead agent left it: {quoted(event['suggest']) if event['suggest'] else 'it suggests nothing'}"
+    elif kind == "lead_left" and still(engine, event, "stop"):  # a question it left has woken the lead already
+        said = f"{ref} is stopped, and the Operator left it: {quoted(event['suggest']) if event['suggest'] else 'it suggests nothing'}"
     elif kind == "base_red":
         said = f"{event['repo']}: the base is red after the merge of {event['pr']}: {', '.join(event['checks'])}"
     elif kind == "write_gave_up":
-        said = f"{ref}: workshop gave up on a {event['write']} for its ticket: {quoted(event['reason'])}"
+        said = f"{ref}: workshop gave up on a {event['write']} for its work item: {quoted(event['reason'])}"
     elif kind == "decided" and event["via"] != "chat":  # the lead sent an answer given in the chat
         said = f"{ref}: the person answered {quoted(event['ask'])} with {quoted(event['choice'])}"
     else:
@@ -54,15 +54,15 @@ def told_of(engine: Engine, event: dict[str, Any]) -> str:
 def still(engine: Engine, event: dict[str, Any], status: str) -> bool:
     """Whether the run is where the event left it, as it can have moved on before the lead's next wait. One that can't be read counts, as nothing says it moved."""
     try:
-        return engine.store.load(event["repo"], event["key"]).status == status
+        return engine.store.load(event["repo"], event["key"]).stands == status
     except focus.BROKEN:
         return True
 
 
 def names(engine: Engine, name: str) -> set[str]:
     """The runs and PRs of a workstream, as a line writes them."""
-    tickets = [t["ticket"].partition("/") for t in engine.store.read(f"{workstreams.FOLDER}/{name}/record.json")["tickets"]]
-    runs = [(repo, f"{mark}{key}") for repo, _, key in tickets for mark in ("", "prep-", "check-")]
+    work_items = [t["ticket"].partition("/") for t in engine.store.read(f"{workstreams.FOLDER}/{name}/record.json")["tickets"]]
+    runs = [(repo, f"{mark}{key}") for repo, _, key in work_items for mark in ("", "prep-", "check-")]
     saved: list[Run] = [engine.store.load(*run) for run in runs if engine.store.exists(*run)]
     return {f"{repo}/{key}" for repo, key in runs} | {run.pr for run in saved if run.pr}
 
@@ -124,7 +124,7 @@ def full(engine: Engine, home: Path, name: str) -> list[str]:
             return []
     except ToolError as failed:
         return [str(failed)]
-    start = "ask the person to close this tab and open the workstream lead again" if name else "run `workshop lead --fresh`"
+    start = "ask the person to close this tab and open the Lead again" if name else "run `workshop lead --fresh`"
     return [f"This chat holds {tokens:,} tokens, over {FULL:,}. Write {handover(name or 'lead')}, then {start}"]
 
 

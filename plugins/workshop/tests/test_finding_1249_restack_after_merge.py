@@ -19,12 +19,12 @@ class RestackAfterMerge(unittest.TestCase):
         case.setUp()
         run = case.engine.advance(case.conflicted_onto("workshop/de-0"))
         run = case.finish_agent(run, run.step_agent, "restack", "VERDICT: FAILED\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         case.below(branch="workshop/de-0", merged_by="me")  # GitHub may delete its branch now
         case.tools.tips = {"main": "merged"}
         tick.restack_all(case.engine)
         run = case.engine.store.load("repo", "DE-1")
-        if run.status == "parked":
+        if run.stands == "stop":
             run = case.engine.retry(run)
         command = (case.engine.store.files(run) / "onto.md").read_text(encoding="utf-8")
         self.assertIn("--onto refs/remotes/origin/main", command)

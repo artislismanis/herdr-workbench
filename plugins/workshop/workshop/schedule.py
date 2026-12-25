@@ -37,7 +37,7 @@ def turn_on(every: str) -> str:
     systemctl("daemon-reload")
     systemctl("enable", TIMER)
     systemctl("restart", TIMER)
-    return f"on, every {every}. Ready tickets now start unattended."
+    return f"on, every {every}. Ready work items now start unattended."
 
 
 def turn_off() -> str:

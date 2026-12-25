@@ -1,4 +1,4 @@
-"""The Lead tab is refused a bare merge behind `env` and a shell: docs/reference/safety.md."""
+"""The Principal is refused a bare merge behind `env` and a shell: docs/reference/safety.md."""
 
 import isolation  # noqa: F401
 import json

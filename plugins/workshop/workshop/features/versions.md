@@ -7,7 +7,7 @@ Each run gets a short hash as it starts. The hash stands for the pipeline, promp
 Workshop makes the hash from these:
 
 - The pipeline the run gets, with its steps in order and all their settings.
-- The name and settings of the profile cell. `max_usd` and `independent_review` count too.
+- The name and settings of the profile cell. `max_usd` and `second_ai_review` count too.
 - The text of each prompt the pipeline names. Where a repo or you replace one, that copy counts.
 - `contract.md`, `reports.md` and each `workflow.md` the run reads.
 - Files that workshop adds to some steps, such as `rubric.md` and `visible.md`.
@@ -30,7 +30,7 @@ A version has these parts:
 
 - A prompt or another file, by its name. All `workflow.md` files count as one part.
 - The order of the steps and the other settings of the pipeline, as `ticket steps`.
-- The settings of one step, as `ticket.implement`.
+- The settings of one step, as `ticket.build`.
 - `settings of the cell`, such as its `max_usd` and `ladder`.
 
 ## Read the result
@@ -48,7 +48,7 @@ A shadow verdict counts for the hash of its own run. You changed work it had pas
 ## Compare the two sides
 
 - Two parts that change at once make two groups with the same runs. The figures can't tell you which of the two made the difference.
-- The runs on each side came at different times, on different tickets. A [trial](trial.md) runs its arms over the same weeks.
+- The runs on each side came at different times, on different work items. A [trial](trial.md) runs its arms over the same weeks.
 - A prompt edit during a run changes its later steps. The hash stays the same.
 - One side can mix runs from before and after a change to workshop.
 - A restarted run counts under the hash of each start.

@@ -1,4 +1,4 @@
-"""A session file that can't be read, or that names no folder, lets no gate through from the folder of the Lead tab: features/without_me.md."""
+"""A session file that can't be read, or that names no folder, lets no gate through from the folder of the Principal: features/without_me.md."""
 
 import isolation  # noqa: F401
 import os

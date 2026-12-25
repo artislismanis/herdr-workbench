@@ -14,7 +14,7 @@ from ..stats import _counted_for, _merges, _totals, _week
 from ..usage import spent_at
 
 GONE = "#shipped"  # leads the ref of a line with no run file
-KINDS = {"ticket": "tickets", "analysis": "analyses", "sweep": "sweeps"}
+KINDS = {"work item": "work items", "analysis": "analyses", "sweep": "sweeps"}
 
 
 class Row(NamedTuple):
@@ -27,7 +27,7 @@ class Row(NamedTuple):
     unpriced: bool
     rounds: int
     kind: str
-    place: str  # where a ticket is, or how a run with no PR ended
+    place: str  # where a work item is, or how a run with no PR ended
     reverted: str  # the week workshop saw the revert, or empty
 
     @property
@@ -63,10 +63,10 @@ def delivered(events: list[dict[str, Any]]) -> list[Merged]:
     taken = {id(e) for one in reports for e in one.spent}
     merges = _merges([e for e in events if id(e) not in taken])
     # The helpers `_merges` leaves out, added here so the figures of `workshop stats` stay as they are.
-    by_pr, by_ticket = {}, defaultdict(list)
+    by_pr, by_work_item = {}, defaultdict(list)
     for m in merges:
         by_pr[m.repo, number_of(m.pr)] = m
-        by_ticket[m.repo, m.key].append(m)
+        by_work_item[m.repo, m.key].append(m)
         taken.update(id(e) for e in m.spent)
     for e in events:
         if e["type"] != "spent" or id(e) in taken:
@@ -74,7 +74,7 @@ def delivered(events: list[dict[str, Any]]) -> list[Merged]:
         if on_pr := re.fullmatch(r"(?:rev|pr)-(\d+)", e["key"]):
             if found_pr := by_pr.get((e["repo"], on_pr[1])):
                 found_pr.spent.append(e)
-        elif e["key"].startswith("check-") and (found := by_ticket.get((e["repo"], e["key"].removeprefix("check-")))):
+        elif e["key"].startswith("check-") and (found := by_work_item.get((e["repo"], e["key"].removeprefix("check-")))):
             _counted_for(found, e).spent.append(e)
     return sorted([*merges, *reports], key=lambda one: one.at, reverse=True)
 
@@ -84,7 +84,7 @@ def build(board: Any) -> list[Row]:
     runs = {(run.repo, run.key): run for run in board.runs}
     rows = []
     for one in delivered(board.events):
-        kind, place = {"swept": ("sweep", "swept"), "finished": ("analysis", "reported")}.get(one.event["type"]) or ("ticket", next((e["environment"] for e in reversed(one.attempt) if e["type"] == "deployed"), "merged"))
+        kind, place = {"swept": ("sweep", "swept"), "finished": ("analysis", "reported")}.get(one.event["type"]) or ("work item", next((e["environment"] for e in reversed(one.attempt) if e["type"] == "deployed"), "merged"))
         run = runs.get((one.repo, one.key))
         spent = _totals(one.spent)
         rows.append(Row(one.repo, one.key, one.pr, one.at, board.title(run) if run else "", spent["usd"], spent["unpriced"], spent["rounds"], kind, place, reverted.get((one.repo, one.pr), "")))
@@ -111,7 +111,7 @@ def fitted(wide: str, narrow: str, width: int) -> str:
 
 
 def named(repo: str, rest: str, room: int, title: str = "") -> str:
-    """`rest`, the ticket and PR, stays whole as it tells two lines apart. The title gets only the room the name leaves."""
+    """`rest`, the work item and PR, stays whole as it tells two lines apart. The title gets only the room the name leaves."""
     if columns(repo + rest) > room:
         kept = room - columns(rest)
         repo = cell(repo, kept).rstrip() if kept > 0 else ""

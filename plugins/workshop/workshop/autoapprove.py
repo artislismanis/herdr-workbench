@@ -14,7 +14,7 @@ MATCHED = 95  # percent of judged handovers with no false approval
 
 
 def _sources(repo: dict[str, Any]) -> list[str]:
-    """Your tickets, workshop's sweeps and the repo's own."""
+    """Your work items, workshop's sweeps and the repo's own."""
     shipped = (file.stem.removeprefix("sweep-") for file in sorted(SHIPPED.glob("sweep-*.toml")))
     return list(dict.fromkeys(["ticket", *shipped, *repo.get("sweeps", {})]))
 

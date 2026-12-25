@@ -58,12 +58,12 @@ def figures(title, *values):
     return run_sql(last["expression"], **frames)
 
 
-def tickets(*rows):
-    return ("repo", "ticket", "__value__"), [*(("r", str(ticket), value) for ticket, value in rows), ("-", "-", 0)]
+def work_items(*rows):
+    return ("repo", "ticket", "__value__"), [*(("r", str(work_item), value) for work_item, value in rows), ("-", "-", 0)]
 
 
-def event(type, ticket, ts, **more):
-    return {"type": type, "repo": "r", "ticket": str(ticket), "ts": ts, **more}
+def event(type, work_item, ts, **more):
+    return {"type": type, "repo": "r", "ticket": str(work_item), "ts": ts, **more}
 
 
 class Shape(unittest.TestCase):
@@ -106,8 +106,8 @@ class Shape(unittest.TestCase):
 class Faster(unittest.TestCase):
     def test_median_hours_and_merges_by_day_of_merge_with_odd_and_even_counts(self):
         hour, later = 3600, DAY + 3600
-        claims = tickets((1, 0), (2, 0), (3, 0), (4, DAY), (5, DAY), (6, DAY), (7, DAY), (8, 0))
-        merges = tickets((1, hour), (2, 9 * hour), (3, 2 * hour), (4, later), (5, later + 3 * hour), (6, later + hour), (7, later + 8 * hour))
+        claims = work_items((1, 0), (2, 0), (3, 0), (4, DAY), (5, DAY), (6, DAY), (7, DAY), (8, 0))
+        merges = work_items((1, hour), (2, 9 * hour), (3, 2 * hour), (4, later), (5, later + 3 * hour), (6, later + hour), (7, later + 8 * hour))
         self.assertEqual(figures("Hours from start to merge", claims, merges), [{"time": 0, "Median hours": 2}, {"time": DAY * 1000, "Median hours": 3}])
         self.assertEqual(figures("Merges", merges), [{"time": 0, "Merges": 3}, {"time": DAY * 1000, "Merges": 4}])
 
@@ -126,63 +126,63 @@ class Time(unittest.TestCase):
         self.assertIn("by (d, step)", query)
         round_ = {"type": "spent", "launch": "trimmed"}
         self.assertTrue(passes(query, round_))
-        self.assertFalse(passes(query, {"type": "spent", "step": "self-review"}))  # it has no launch profile
+        self.assertFalse(passes(query, {"type": "spent", "step": "your-review"}))  # it has no launch profile
         self.assertFalse(passes(query, round_ | {"check": True}))
 
     def test_stops_and_holds_by_the_day_they_began(self):
         moves = [
-            *(event("parked", 1, 100), event("board_ask", 1, 200), event("intervened", 1, 300, what="talk"), event("retried", 1, 700)),
-            *(event("waiting", 1, 1000), event("intervened", 1, 1300, what="pass")),
-            event("waiting", 2, DAY + 100),  # still stopped, so it runs to the last event
+            *(event("stop", 1, 100), event("board_ask", 1, 200), event("intervened", 1, 300, what="talk"), event("retried", 1, 700)),
+            *(event("wait", 1, 1000), event("intervened", 1, 1300, what="override")),
+            event("wait", 2, DAY + 100),  # still stopped, so it runs to the last event
             event("claimed", 3, DAY + 1900),
         ]
-        held = [event("held", 4, 500), event("held", 4, 1100)]
+        held = [event("limit", 4, 500), event("limit", 4, 1100)]
         self.assertEqual(
             figures("Minutes held or stopped", moves, held),
             [{"time": 0, "kind": "Held", "Minutes": 10}, {"time": 0, "kind": "Stopped", "Minutes": 15}, {"time": DAY * 1000, "kind": "Stopped", "Minutes": 30}],
         )
 
     def test_a_hold_with_no_end_yet_runs_to_the_last_event(self):
-        held = [event("held", 4, 0), event("held", 4, 60), event("held", 4, 600)]
+        held = [event("limit", 4, 0), event("limit", 4, 60), event("limit", 4, 600)]
         self.assertEqual(figures("Minutes held or stopped", [event("claimed", 3, 900)], held), [{"time": 0, "kind": "Held", "Minutes": 6}])
 
 
 class Quality(unittest.TestCase):
     def test_the_share_of_rounds_that_sent_work_back_by_step_and_model(self):
-        def round_(ticket, ts, model, **more):
-            return event("spent", ticket, ts, step="ai-review", model=model, launch="trimmed", **more)
+        def round_(work_item, ts, model, **more):
+            return event("spent", work_item, ts, step="ai-review", model=model, launch="trimmed", **more)
 
-        def end(ticket, ts, verdict, step="ai-review"):
-            return event("step", ticket, ts, step=step, state="done", verdict=verdict)
+        def end(work_item, ts, verdict, step="ai-review"):
+            return event("step", work_item, ts, step=step, state="done", verdict=verdict)
 
         rounds = [
             round_(1, 100, "sonnet"),
             round_(1, 101, "haiku", check=True),  # a check call is no second review
             round_(2, 200, "sonnet"),
             round_(2, 900, "opus"),
-            event("spent", 1, 300, step="implement", model="sonnet", launch="trimmed"),
+            event("spent", 1, 300, step="build", model="sonnet", launch="trimmed"),
         ]
-        ends = [end(1, 102, "CHANGES_NEEDED"), end(2, 260, "PASS"), end(2, 960, "CHANGES_NEEDED"), end(1, 301, "REJECTED", "implement")]
+        ends = [end(1, 102, "CHANGES_NEEDED"), end(2, 260, "PASS"), end(2, 960, "CHANGES_NEEDED"), end(1, 301, "REJECTED", "build")]
         self.assertEqual(
             figures("Reviews that sent work back", rounds, ends),
             [{"time": 0, "series": "ai-review opus", "Share": 1}, {"time": 0, "series": "ai-review sonnet", "Share": 0.5}],
         )
 
-    def test_rounds_per_merged_ticket_leave_out_your_own_rejection(self):
-        sent = [event("sent_back", 1, 10, verdict="CHANGES_NEEDED"), event("sent_back", 1, 20, verdict="FAILED"), event("sent_back", 1, 30, verdict="REJECTED"), event("sent_back", 9, 40, verdict="FAILED")]
-        self.assertEqual(figures("Rounds per merged ticket", tickets((1, 100), (2, 200)), sent), [{"time": 0, "Rounds": 1}])
+    def test_rounds_per_merged_work_item_leave_out_your_own_rejection(self):
+        sent = [event("sent_to", 1, 10, verdict="CHANGES_NEEDED"), event("sent_to", 1, 20, verdict="FAILED"), event("sent_to", 1, 30, verdict="REJECTED"), event("sent_to", 9, 40, verdict="FAILED")]
+        self.assertEqual(figures("Rounds per merged work item", work_items((1, 100), (2, 200)), sent), [{"time": 0, "Rounds": 1}])
 
 
 class Cost(unittest.TestCase):
-    def test_spend_per_merged_ticket_and_none_from_a_run_on_a_pr(self):
-        self.assertEqual(figures("Spend per merged ticket", tickets((1, 100), (2, 200)), tickets((1, 3.0), (2, 1.0), (9, 50.0))), [{"time": 0, "Spend": 2}])
-        spend = panels()["Spend per merged ticket"]["targets"][1]["expr"]
+    def test_spend_per_merged_work_item_and_none_from_a_run_on_a_pr(self):
+        self.assertEqual(figures("Spend per merged work item", work_items((1, 100), (2, 200)), work_items((1, 3.0), (2, 1.0), (9, 50.0))), [{"time": 0, "Spend": 2}])
+        spend = panels()["Spend per merged work item"]["targets"][1]["expr"]
         self.assertFalse(passes(spend, {"event_name": "api_request", "service_name": "claude-code", "ticket": "rev-12"}))
 
     def test_spend_per_review_counts_a_check_in_the_spend_and_not_in_the_reviews(self):
         by_day = ("d", "step", "__value__")
-        spend = by_day, [(0, "ai-review", 3.0), (0, "implement", 9.0), ("-", "-", 0)]
-        rounds = by_day, [(0, "ai-review", 2), (0, "implement", 1), ("-", "-", 0)]
+        spend = by_day, [(0, "ai-review", 3.0), (0, "build", 9.0), ("-", "-", 0)]
+        rounds = by_day, [(0, "ai-review", 2), (0, "build", 1), ("-", "-", 0)]
         reviews = ("step", "__value__"), [("ai-review", 2), ("-", 0)]
         self.assertEqual(figures("Spend per review", spend, rounds, reviews), [{"time": 0, "step": "ai-review", "Spend": 1.5}])
         self.assertIn('check=""', panels()["Spend per review"]["targets"][1]["expr"])
@@ -193,7 +193,7 @@ class Top(unittest.TestCase):
     def test_each_row_has_a_line_that_resumes_its_own_session(self):
         columns = ("repo", "ticket", "step", "host", "session_id", "__value__")
         placeholder = ("-", "-", "-", "-", "-", 0)
-        slow = columns, [("r", "1", "implement", "box", "-", 9), ("r", "2", "qa", "box", "abc", 12), placeholder]
+        slow = columns, [("r", "1", "build", "box", "-", 9), ("r", "2", "qa", "box", "abc", 12), placeholder]
         dear = columns, [("r", "3", "ai-review", "nas", "def", 4.5), placeholder]
         rows = figures("Slowest and dearest steps", slow, dear)
         self.assertEqual(

@@ -22,12 +22,12 @@ FITS = {
     OPEN_GATE: ("approve", "send-to", "answer"),
     QUESTION: ("answer",),
     REVIEW_QUESTION: ("answer", "send-to"),
-    FAILURE: ("retry", "pass", "send-to"),
-    EDIT: ("apply-edit", "retry", "pass", "send-to"),
+    FAILURE: ("retry", "override", "send-to"),
+    EDIT: ("apply-edit", "retry", "override", "send-to"),
     PAGE: ("published", "retry", "send-to"),
 }
-TAKES = {"approve": "", "send-to": '<step> "<note>"', "answer": '"<text>"', "retry": '"<note>"', "pass": '"<note>"', "apply-edit": "", "published": '<publisher> "<link>"'}  # a command that isn't here keeps its own rules
-IN_COMMENTS = ("answer", "retry", "pass", "send-to")  # a comment settles no gate
+TAKES = {"approve": "", "send-to": '<step> "<note>"', "answer": '"<text>"', "retry": '"<note>"', "override": '"<note>"', "apply-edit": "", "published": '<publisher> "<link>"'}  # a command that isn't here keeps its own rules
+IN_COMMENTS = ("answer", "retry", "override", "send-to")  # a comment settles no gate
 
 
 class Refused(KeyError):
@@ -36,9 +36,9 @@ class Refused(KeyError):
 
 def kind(run: Run) -> str:
     """The kind of the stop a run is at, or nothing where it isn't stopped. The one place that tells them apart."""
-    if run.status not in ("parked", "waiting"):
+    if run.stands not in ("stop", "wait"):
         return ""
-    if run.status == "parked":
+    if run.stands == "stop":
         return FAILURE
     if run.found_late:
         return QUESTION
@@ -82,7 +82,7 @@ def reply(engine: Any, run: Run, text: str, where: str) -> tuple[str, str, Calla
 
 
 def ways(run: Run, mark: str = "", but: str = "") -> str:
-    """The commands that fit, as you would type them. `mark` opens a comment on the ticket."""
+    """The commands that fit, as you would type them. `mark` opens a comment on the work item."""
     at, found = kind(run), []
     for name in FITS.get(at, ()):
         said = mark and name in IN_COMMENTS and not at_gate(run)

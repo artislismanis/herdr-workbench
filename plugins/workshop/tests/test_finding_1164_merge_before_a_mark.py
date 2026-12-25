@@ -1,4 +1,4 @@
-"""The Lead tab is refused a merge behind a shell whatever ends the command: docs/reference/safety.md."""
+"""The Principal is refused a merge behind a shell whatever ends the command: docs/reference/safety.md."""
 
 import isolation  # noqa: F401
 import json

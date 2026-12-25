@@ -1,0 +1,60 @@
+name: prompt-evals-build
+# Runs the build prompt on a small work item, when build.md, its evals, the fixtures they build on or the
+# harness change.
+# Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
+on:
+  pull_request:
+    types: [ready_for_review, labeled]
+    paths:
+      - "plugins/workshop/workshop/prompts/build.md"
+      - "plugins/workshop/evals/build/**"
+      - "plugins/workshop/evals/tasks/fixture/**"
+      - "plugins/workshop/evals/tasks/clear/work-item.md"
+      - "plugins/workshop/evals/ai-review/fixture/**"
+      - "plugins/workshop/evals/run.sh"
+      - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/merge.py"
+      - "plugins/workshop/evals/cache.py"
+      - "plugins/workshop/evals/check.py"
+      - "plugins/workshop/evals/render.py"
+      - "plugins/workshop/evals/severity.md"
+      - "plugins/workshop/workshop/prompts/contract.md"
+      - "plugins/workshop/workshop/prompts/asking.md"
+      - "plugins/workshop/workshop/prompts/decision.md"
+      - "plugins/workshop/standards.md"
+      - "plugins/workshop/steps.toml"
+      - "plugins/workshop/pipelines/**"
+      - "plugins/workshop/workshop/pipeline.py"
+      - "plugins/workshop/workshop/engine_base.py"
+      - "plugins/workshop/workshop/proof.py"
+      - ".github/workflows/prompt-evals.yml"
+      - ".github/workflows/prompt-evals-build.yml"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to run it with. Blank for the build step's own."
+      effort:
+        description: "Effort level. Blank for the build step's own."
+      runs:
+        description: "Runs a case. 3 for a measurement."
+        default: "1"
+      fresh:
+        description: "Run every case, reusing no stored result."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Another label starts nothing.
+    if: github.event.action != 'labeled' || github.event.label.name == 'evals'
+    uses: ./.github/workflows/prompt-evals.yml
+    with:
+      step: build
+      model: ${{ inputs.model }}
+      effort: ${{ inputs.effort }}
+      runs: ${{ inputs.runs }}
+      fresh: ${{ inputs.fresh || false }}
+    secrets: inherit

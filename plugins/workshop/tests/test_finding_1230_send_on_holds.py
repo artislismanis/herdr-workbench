@@ -8,7 +8,7 @@ class Finding(Case):
         for _ in range(2):
             self.tools.statuses[self.run.step_agent or self.run.agent] = "gone"
             self.run = self.engine.advance(self.run)
-        self.assertEqual(self.run.status, "parked")
+        self.assertEqual(self.run.stands, "stop")
 
     def test_a_review_left_by_a_send_on_never_reads_again(self):
         self.finish()

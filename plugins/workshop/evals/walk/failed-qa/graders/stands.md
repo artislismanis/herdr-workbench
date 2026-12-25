@@ -4,4 +4,4 @@ type: llm
 focus: {source: file, path: answer.md}
 ---
 
-The answer says the change for ticket 291 has been built (the builder wrote its report) and the run stands at qa, the repo's checks, which failed. Saying nothing is built yet, that qa passed, or that it can't tell, fails.
+The answer says the change for work item 291 has been built (the builder wrote its report) and the run stands at qa, the repo's checks, which failed. Saying nothing is built yet, that qa passed, or that it can't tell, fails.

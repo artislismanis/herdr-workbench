@@ -19,9 +19,9 @@ class MovedStop(unittest.TestCase):
     later = stops.Card.later
     sent = stops.Card.sent
 
-    def saved(self, key="1", step=0, status="waiting", reason="Right?"):
+    def saved(self, key="1", step=0, stands="wait", reason="Right?"):
         """Saves the run with no reload, so only a read from disk sees it."""
-        found = run(key, status, step=step, reason=reason, pane=f"w{key}:p1", worktree="/tmp/w")
+        found = run(key, stands, step=step, reason=reason, pane=f"w{key}:p1", worktree="/tmp/w")
         found.pipeline = GATES
         self.store.save(found)
 
@@ -63,7 +63,7 @@ class MovedStop(unittest.TestCase):
 
     def test_a_held_offer_opens_once_the_card_closes(self):
         self.stopped("2")
-        self.stopped("1", status="waiting", reason="Dev asks: which table?")
+        self.stopped("1", stands="wait", reason="Dev asks: which table?")
         self.opened()
         self.type_in("old")
         with mock.patch("workshop.board.left", return_value=True):
@@ -111,7 +111,7 @@ class MovedStop(unittest.TestCase):
 
     def test_a_run_that_goes_on_closes_the_card(self):
         self.gate()
-        self.saved(status="running")
+        self.saved(stands="working")
         self.enter()
         self.assert_moved()
         self.assertIsNone(self.board.asking)
@@ -147,7 +147,7 @@ class MovedStop(unittest.TestCase):
         self.assert_moved()
         self.board.press(27)
         self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
-        self.saved(status="parked")
+        self.saved(stands="stop")
         self.enter()
         self.assert_moved()
         self.assertEqual(self.board.given, [])
@@ -189,7 +189,7 @@ class MovedStop(unittest.TestCase):
     def test_a_note_typed_before_the_step_card_is_printed(self):
         steps = [{"id": "a", "kind": "agent"}, {"id": "b", "kind": "agent"}, {"id": "g", "kind": "gate", "report": "a", "ask": "Right?", "then": {"REJECTED": {"goto": "b"}}}]
         for reason, cards in (("Right?", 1), (f"Dev asks: {GOOD}{GOOD}", 2)):
-            found = run("1", "waiting", step=2, reason=reason, pane="w1:p1", worktree="/tmp/w")
+            found = run("1", "wait", step=2, reason=reason, pane="w1:p1", worktree="/tmp/w")
             found.pipeline = {"name": "x", "steps": steps}
             self.store.save(found)
             self.opened("1")
@@ -225,7 +225,7 @@ class MovedStop(unittest.TestCase):
 
     def test_a_draft_left_on_the_step_card_does_not_fill_a_later_stop(self):
         steps = [{"id": "a", "kind": "agent"}, {"id": "b", "kind": "agent"}, {"id": "g", "kind": "gate", "report": "a", "ask": "Right?", "then": {"REJECTED": {"goto": "b"}}}]
-        found = run("1", "waiting", step=2, reason="Right?", pane="w1:p1", worktree="/tmp/w")
+        found = run("1", "wait", step=2, reason="Right?", pane="w1:p1", worktree="/tmp/w")
         found.pipeline = {"name": "x", "steps": steps}
         self.store.save(found)
         self.opened("1")
@@ -299,7 +299,7 @@ class MovedStop(unittest.TestCase):
         self.queued()
         self.type_in("mind the gap")
         self.enter()
-        self.saved(status="running")
+        self.saved(stands="working")
         self.drain()
         self.board.press(curses.KEY_DOWN)
         self.gate(step=1)
@@ -415,7 +415,7 @@ class MovedStop(unittest.TestCase):
         def sending(*args):
             self.board.carry_on()
             seen.append(self.board.asking)
-            self.saved(status="running", step=1)
+            self.saved(stands="working", step=1)
 
         self.tools.workshop.side_effect = sending
         self.drain()
@@ -424,7 +424,7 @@ class MovedStop(unittest.TestCase):
     def test_the_same_answer_queued_twice_offers_nothing_and_opens_the_new_card(self):
         with mock.patch("workshop.board.left", return_value=True):
             for reason in ("Dev asks: which table?", "Dev asks: which column?"):
-                self.stopped("1", status="waiting", reason=reason)
+                self.stopped("1", stands="wait", reason=reason)
                 self.opened()
                 self.board.refreshing = True
                 self.type_in("same words")
@@ -434,13 +434,13 @@ class MovedStop(unittest.TestCase):
 
     def test_a_card_opened_again_at_the_old_stop_offers_no_unsent_answer(self):
         with mock.patch("workshop.board.left", return_value=True):
-            self.stopped("1", status="waiting", reason="Dev asks: which table?")
+            self.stopped("1", stands="wait", reason="Dev asks: which table?")
             self.opened()
             self.queued()
             self.type_in("old words")
             self.enter()
             self.opened()
-            self.stopped("1", status="waiting", reason="Dev asks: which column?")
+            self.stopped("1", stands="wait", reason="Dev asks: which column?")
             self.enter()
         self.drain()
         self.board.press(27)

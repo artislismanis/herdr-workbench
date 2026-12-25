@@ -19,13 +19,13 @@ class StoppedRestackCommand(unittest.TestCase):
         case.setUp()
         run = case.engine.advance(case.conflicted_onto("workshop/de-0"))
         run = case.finish_agent(run, run.step_agent, "restack", "VERDICT: FAILED\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.stands, "stop")
         case.below(branch="workshop/de-0", merged_by="me")  # GitHub may delete its branch now
         case.tools.tips, case.tools.conflict = {"main": "merged"}, False
         tick.restack_all(case.engine)
         run = case.engine.store.load("repo", "DE-1")
         self.assertEqual(run.below, "")  # the branch did move
-        if run.status == "parked":
+        if run.stands == "stop":
             run = case.engine.retry(run)
         waiting = case.engine.store.files(run) / "onto.md"
         command = waiting.read_text(encoding="utf-8") if waiting.exists() else ""

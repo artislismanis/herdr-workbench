@@ -28,16 +28,16 @@ class MovedNewerAnswer(unittest.TestCase):
 
     def test_a_refused_old_answer_leaves_the_offer_of_the_newer_one(self):
         with mock.patch("workshop.board.left", return_value=True):
-            self.stopped("1", status="waiting", reason="Dev asks: which table?")
+            self.stopped("1", stands="wait", reason="Dev asks: which table?")
             self.opened()
             self.queued()
             self.type_in("old words")
             self.enter()
-            self.stopped("1", status="waiting", reason="Dev asks: which column?")
+            self.stopped("1", stands="wait", reason="Dev asks: which column?")
             self.opened()
             self.type_in("new words")
             self.enter()
-        self.tools.workshop.side_effect = lambda *args: self.saved(status="running", step=1)
+        self.tools.workshop.side_effect = lambda *args: self.saved(stands="working", step=1)
         self.assertEqual(self.drain(), [("answer", "r/1", "new words")])
         self.assertEqual(self.board.asking and self.board.asking.command, "keep")
 

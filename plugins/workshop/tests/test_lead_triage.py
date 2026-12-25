@@ -1,4 +1,4 @@
-"""The Lead brief on how its chat opens and how it brings a decision: docs/reference/lead-agent.md, Talk to the lead."""
+"""The Principal brief on how its chat opens and how it brings a decision: docs/reference/lead-agent.md, Talk to the Principal."""
 
 import isolation  # noqa: F401
 import sys
@@ -13,10 +13,10 @@ from workshop.tools import lead_brief  # noqa: E402
 
 class LeadTriage(unittest.TestCase):
     def wanted(self, heading, *lines):
-        for tickets in ("", "[ai]"):
-            part = section(lead_brief(tickets), heading, "##")
+        for work_items in ("", "[ai]"):
+            part = section(lead_brief(work_items), heading, "##")
             for line in lines:
-                with self.subTest(tickets=tickets, line=line):
+                with self.subTest(work_items=work_items, line=line):
                     self.assertIn(line, part)
 
     def test_the_chat_opens_with_what_happened_and_the_top_three(self):

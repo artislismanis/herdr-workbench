@@ -3,7 +3,7 @@
 import isolation  # noqa: F401
 import unittest
 
-from test_focus import IMPLEMENT, PR, World
+from test_focus import BUILD, PR, World
 
 
 class ClashLiveRun(World):
@@ -15,7 +15,7 @@ class ClashLiveRun(World):
 
     def test_its_own_rework_holds_the_clash_line(self):
         self.health["mergeable"] = "CONFLICTING"
-        self.pr_run(status="running", step=IMPLEMENT)
+        self.pr_run(stands="working", step=BUILD)
         self.assertEqual(self.said("clash"), "")
 
 

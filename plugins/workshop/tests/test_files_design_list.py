@@ -14,7 +14,7 @@ from workshop.pipeline import expand  # noqa: E402
 
 class DesignList(Case):
     def begin(self, key, *steps):
-        return self.engine.start("repo", key, self.root, "main", expand({"steps": list(steps or ("tasks", "implement"))}, "ticket"), self.source)
+        return self.engine.start("repo", key, self.root, "main", expand({"steps": list(steps or ("tasks", "build"))}, "ticket"), self.source)
 
     def ends(self, run, line):
         (self.engine.store.files(run) / "tasks.md").write_text(f"## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n{line}\nVERDICT: READY\n", encoding="utf-8")
@@ -33,7 +33,7 @@ class DesignList(Case):
         first = self.ends(self.begin("DE-1"), "FILES: src/a.py")
         self.assertEqual(files_of(self.engine.store, first), ["src/a.py"])
         run = self.ends(self.begin("DE-2"), "FILES: src/engine_base.py")
-        self.assertEqual((run.current["id"], run.phase, run.waits_on), ("implement", "prompted", ""))
+        self.assertEqual((run.current["id"], run.phase, run.waits_on), ("build", "prompted", ""))
 
     def test_a_plan_with_no_usable_line_leaves_the_design_list(self):
         self.designed("src/engine_base.py")
@@ -44,8 +44,8 @@ class DesignList(Case):
 
     def test_the_design_list_stays_until_the_gate_on_the_plan_is_passed(self):
         self.designed("src/engine_base.py")
-        run = self.ends(self.begin("DE-1", "tasks", "approve", "implement"), "FILES: src/a.py")
-        self.assertEqual((run.status, files_of(self.engine.store, run)), ("waiting", ["src/engine_base.py"]))
+        run = self.ends(self.begin("DE-1", "tasks", "approve", "build"), "FILES: src/a.py")
+        self.assertEqual((run.stands, files_of(self.engine.store, run)), ("wait", ["src/engine_base.py"]))
         self.assertEqual(files_of(self.engine.store, self.engine.approve(run)), ["src/a.py"])
 
     def test_a_hold_on_a_run_with_no_plan_says_so_and_lets_go_once_the_plan_leaves_it_out(self):

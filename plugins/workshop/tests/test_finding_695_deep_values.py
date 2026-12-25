@@ -34,18 +34,18 @@ class DeepValues(Case):
         self.tools.files_at[BASE] = rule("refuse", "no forced push", commands=["git push *+*"])
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.tools.ran = {"a": command}
-        return self.finish_agent(run, run.step_agent or run.agent, "implement")
+        return self.finish_agent(run, run.step_agent or run.agent, "build")
 
     def test_a_push_after_a_value_or_in_a_bare_function_stops_the_run(self):
         for command in HIDDEN:
             with self.subTest(command):
-                self.assertEqual(self.ends(command).status, "parked")
+                self.assertEqual(self.ends(command).stands, "stop")
 
     def test_a_value_with_no_push_after_it_stops_nothing(self):
         for command in PLAIN:
             with self.subTest(command):
                 run = self.ends(command)
-                self.assertEqual(run.status, "running", run.reason)
+                self.assertEqual(run.stands, "working", run.reason)
 
 
 if __name__ == "__main__":

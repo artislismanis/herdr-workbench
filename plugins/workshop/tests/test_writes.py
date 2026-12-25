@@ -18,7 +18,7 @@ class Pending(Case):
         return self.engine.store.read(PENDING).get("writes", [])
 
     def logged(self, kind):
-        return [e for e in self.engine.store.history() if e["type"] == kind]
+        return [e for e in self.engine.store.history() if e.get("held_as", e["type"]) == kind]
 
     def run_of(self):
         run = self.start()
@@ -72,7 +72,7 @@ class Pending(Case):
         self.engine._post(run, "Hello")
         for _ in range(12):
             self.later()
-        told = [n for n in self.tools.notes if "couldn't update the ticket" in n]
+        told = [n for n in self.tools.notes if "couldn't update the work item" in n]
         self.assertEqual(len(told), 1)
         self.assertEqual(len(self.logged("write_gave_up")), 1)
         self.assertEqual((self.waiting()[0]["tries"], self.waiting()[0]["gave_up"]), (10, True))
@@ -114,7 +114,7 @@ class Pending(Case):
         self.later()
         self.assertEqual(self.source.reports, ["[ai] One", "[ai] Two"])
 
-    def test_a_given_up_write_goes_with_the_tickets_next_one(self):
+    def test_a_given_up_write_goes_with_the_work_items_next_one(self):
         run = self.run_of()
         self.source.report_fails = True
         self.engine._post(run, "One")

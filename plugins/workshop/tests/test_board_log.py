@@ -20,7 +20,7 @@ from board_fakes import event, pr, run  # noqa: E402
 from test_board_keys import Screen  # noqa: E402
 
 STOP = "2026-10-31T12:30:00Z"
-SECRET = "ticket title that must not be logged"
+SECRET = "work item title that must not be logged"
 TYPED = "my own words"
 
 
@@ -44,14 +44,14 @@ class Logged(unittest.TestCase):
         self.stop("1")
 
     def stop(self, key):
-        self.store.save(run(key, "parked", reason="Stuck", pane=f"w{key}:p1"))
+        self.store.save(run(key, "stop", reason="Stuck", pane=f"w{key}:p1"))
         with mock.patch("workshop.store.now", return_value=self.stopped_at):
-            self.store.note("r", key, "parked", reason="Stuck")
+            self.store.note("r", key, "stop", reason="Stuck")
         self.board.seen = None
         self.board.reload()
 
     def logged(self, kind):
-        return [e for e in self.store.history() if e["type"] == kind]
+        return [e for e in self.store.history() if e.get("held_as", e["type"]) == kind]
 
     def drawn(self, width=120):
         self.board.draw(Screen(width), collections.defaultdict(int))
@@ -88,7 +88,7 @@ class Logged(unittest.TestCase):
         self.assertEqual([e["what"] for e in self.logged("board_ask")], ["shown", "peeked"])
         self.board.press(27)
         self.board.press(ord("q"))
-        self.store.save(run("2", "running"))
+        self.store.save(run("2", "working"))
         self.board.seen = None
         self.board.reload()
         self.board.enter(("r", "2"))
@@ -113,7 +113,7 @@ class Logged(unittest.TestCase):
 
     def test_a_click_that_picks_a_question_on_a_wide_window_is_one_peek(self):
         self.stop("2")
-        self.store.save(run("3", "running"))
+        self.store.save(run("3", "working"))
         self.board.seen = None
         self.board.reload()
         for key, wanted in (("2", ["2"]), ("2", ["2"]), ("3", ["2"]), ("1", ["2", "1"]), ("1", ["2", "1"])):
@@ -127,7 +127,7 @@ class Logged(unittest.TestCase):
         """Many orders of clicks, each made twice."""
         rng = random.Random(1158)
         self.stop("2")
-        self.store.save(run("3", "running"))
+        self.store.save(run("3", "working"))
         self.board.seen = None
         self.board.reload()
         wanted, last = [], ""
@@ -149,7 +149,7 @@ class Logged(unittest.TestCase):
     def test_a_click_on_a_pr_counts_for_the_run_that_asks(self):
         url = "https://github.com/o/r/pull/7"
         self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 1.0, "error": "", "items": [pr(url, mine=True, state="open"), pr(url[:-1] + "8", number=8)]}})
-        self.store.save(run("1", "parked", reason="Stuck", replying=True, pr=url))
+        self.store.save(run("1", "stop", reason="Stuck", replying=True, pr=url))
         self.board.seen = None
         self.board.reload()
         self.click(("#pr", url[:-1] + "8"))
@@ -159,7 +159,7 @@ class Logged(unittest.TestCase):
 
     def test_a_click_on_a_run_that_waits_for_a_talk_never_counts(self):
         """Its row has a question, but `a` has no answer to take."""
-        self.store.save(run("2", "running", your_turn=True))
+        self.store.save(run("2", "working", your_turn=True))
         self.board.seen = None
         self.board.reload()
         self.click(("r", "2"))
@@ -220,7 +220,7 @@ class Logged(unittest.TestCase):
         self.board.record.opened(self.board.runs[0], "tickets")
         self.board.press(27)
         found = self.answer()
-        self.assertEqual((found["reports"], found["diffs"], found["tickets"]), (2, 1, 1))
+        self.assertEqual((found["reports"], found["diffs"], found["work_items"]), (2, 1, 1))
 
     def test_opening_a_report_g_and_o_each_count_for_their_kind(self):
         self.board.press(10)
@@ -232,7 +232,7 @@ class Logged(unittest.TestCase):
         self.board.press(27)
         self.board.press(27)
         found = self.answer()
-        self.assertEqual((found["reports"], found["diffs"], found["tickets"]), (1, 2, 0))
+        self.assertEqual((found["reports"], found["diffs"], found["work_items"]), (1, 2, 0))
 
     def test_no_line_holds_what_you_typed_or_an_option_label(self):
         self.board.begin_note(Ask("r/1", SECRET, (SECRET,), ((SECRET, "retry", SECRET), ("Talk", "talk", "")), "Say", "retry", counted=True))

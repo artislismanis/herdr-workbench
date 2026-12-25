@@ -15,7 +15,7 @@ class ChangedAndAsked(Edits):
         said = self.command(old)[1]
         run = self.now_run()
         self.assertEqual(self.text(), "{}\n")
-        self.assertEqual(run.status == "running", len(self.tools.prompts) > before)
+        self.assertEqual(run.stands == "working", len(self.tools.prompts) > before)
         if not run.edit_digest:
             self.assertNotIn("Read the new one", said)
 

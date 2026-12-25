@@ -198,22 +198,22 @@ class Update(Clone):
 
     def test_an_agent_of_any_run_at_work_stops_it_and_names_the_run(self):
         self.merge()
-        self.store.save(saved_run("7", "parked", agent="a7", step_agent="s7"))
+        self.store.save(saved_run("7", "stop", agent="a7", step_agent="s7"))
         self.tools.agent_status.side_effect = lambda name: "working" if name == "s7" else "idle"
         self.refused("r/7")
         self.tools.agent_status.side_effect = lambda name: "blocked"
-        self.store.save(saved_run("8", "waiting", agent="a8", preparing=True))
+        self.store.save(saved_run("8", "wait", agent="a8", preparing=True))
         self.refused("r/")
 
     def test_a_finished_run_has_no_agent_to_ask_about(self):
         self.merge()
-        self.store.save(saved_run("7", "done", agent="a7"))
+        self.store.save(saved_run("7", "finished", agent="a7"))
         self.update()
         self.tools.agent_status.assert_not_called()
 
     def test_herdr_that_cannot_say_stops_it(self):
         self.merge()
-        self.store.save(saved_run("7", "running", agent="a7"))
+        self.store.save(saved_run("7", "working", agent="a7"))
         self.tools.agent_status.side_effect = Unanswered("Can't tell whether agent a7 is there.")
         self.refused("Can't tell")
 

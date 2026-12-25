@@ -108,7 +108,7 @@ class Rules(Folders):
         record = self.state / "workstreams" / "r--7" / "record.json"
         self.assert_refused(deny, f"echo x > {record}", f"echo x | tee {record}", f"rm {record}", f"mv /tmp/x {record}", f"rm -rf {self.state / 'workstreams'}")
 
-    def test_nothing_writes_a_saved_answer_or_the_copy_of_a_ticket(self):
+    def test_nothing_writes_a_saved_answer_or_the_copy_of_a_work_item(self):
         deny = self.deny()
         for path in (self.state / "etags" / "ab12.json", self.run_folder / "ticket.json"):
             self.assertTrue(refused(deny, "Write", str(path)), path)
@@ -126,7 +126,7 @@ class Rules(Folders):
             self.assert_allowed(deny, f"echo x > {run / name}", f"cat > {run / name} <<'EOF'", f"rm {run / name}", f"cp /tmp/x {run / name}")
         self.assertEqual(refused(deny, "Write", str(self.work / "config.toml")), [])
         self.assert_allowed(deny, "echo x > config.toml", "sed -i s/a/b/ config.toml", "rm events.jsonl", "grep -rn reset-auto .")
-        for path in (self.config / "config.toml", self.state / "events.jsonl", run / "brief.md"):
+        for path in (self.config / "config.toml", self.state / "events.jsonl", run / "work-item.md"):
             self.assert_allowed(deny, f"cat {path}", f"tail -n 5 {path}", f"grep -n x {path}", f"sed -n 1p {path}", f"cp {path} /tmp/x", f"cat {path} > /tmp/x", f"cat {path} 2>/dev/null")
         self.assert_allowed(deny, f"workshop follow-up 5 {run}/follow-up.md", f"workshop status --json > {run}/status.json", f"workshop explain r/5 'see {run}/tasks.md'")
 
@@ -135,9 +135,9 @@ class Rules(Folders):
             ("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'))))
         self.assert_refused(self.deny(), "PYTHONPATH=. python3 -m workshop.__main__ reset-auto r ticket")
         self.assert_refused(self.deny(), *(f"{before}workshop reset-auto r ticket{after}" for before, after in (
-            ("nohup ", ""), ("timeout 60 ", ""), ("echo r ticket | xargs ", ""), ("(", ")"), ("echo $(", ")"), ("if true; then ", "; fi"))))
+            ("nohup ", ""), ("timeout 60 ", ""), ("echo r work item | xargs ", ""), ("(", ")"), ("echo $(", ")"), ("if true; then ", "; fi"))))
 
-    def test_no_wording_rates_a_ticket(self):
+    def test_no_wording_rates_a_work_item(self):
         self.assert_refused(self.deny(), *(f"{before} prepare r/5 --small --low-risk" for before in ("workshop", "uv run workshop", "env X=1 workshop", "./bin/workshop", "PYTHONPATH=. python3 -m workshop.__main__")))
 
     def test_a_grep_or_a_commit_message_that_names_prepare_still_runs(self):
@@ -181,7 +181,7 @@ class HiddenTestsShell(Folders):
         self.work.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(self.work)], check=True)
         folder, flag = self.run_folder / "hidden-tests", self.state / "agent-settings" / "a.json"
-        launch = launch_profile(blocks()["implement"], self.work, skills=False, hidden_tests=folder)
+        launch = launch_profile(blocks()["build"], self.work, skills=False, hidden_tests=folder)
         with mock.patch("workshop.tools.run", side_effect=lambda *a, **k: subprocess.run(a, check=True, capture_output=True, text=True, **k).stdout if a[0] == "git" else ""):
             Tools().start_agent("a", "p", self.run_folder, work=self.work, flag=flag, launch=launch)
         spelled = [f"{start}/{folder.relative_to(self.home)}" for start in ("~", "$HOME")]
@@ -191,7 +191,7 @@ class HiddenTestsShell(Folders):
                 test = f"{path}/tree/tests/test_it.py"
                 self.assert_refused(deny, *(command.format(test) for command in ("cat {}", 'cat "{}"', "head {}", "tail -n 5 {}", "less {}", "grep -n x {}", "cp {} /tmp/x", "python3 {}")))
             self.assert_refused(deny, f"cd {self.run_folder} && cat hidden-tests/manifest.json")
-            self.assert_allowed(deny, f"cat {self.run_folder}/tasks.md", f"cat {self.run_folder}/brief.md", f"ls {self.run_folder}")
+            self.assert_allowed(deny, f"cat {self.run_folder}/tasks.md", f"cat {self.run_folder}/work-item.md", f"ls {self.run_folder}")
 
 
 class EveryLaunch(Folders):

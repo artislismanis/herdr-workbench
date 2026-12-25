@@ -39,7 +39,7 @@ class OneTurn(Case):
         line(1002)
         for self.now in (1300.0, 9000.0):
             workstream_lead.collect(self.engine)
-        spent = [e for e in store.history() if e["type"] == "spent" and e["step"] == "workstream-lead"]
+        spent = [e for e in store.history() if e["type"] == "spent" and e["step"] == "lead"]
         self.assertEqual(sum(e["turns"] for e in spent), 1)
         self.assertAlmostEqual(sum(e["usd"] for e in spent), cost.usd("claude-opus-5-5", {"input_tokens": 100_000, "output_tokens": 1000}), places=4)
 

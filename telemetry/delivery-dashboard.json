@@ -96,7 +96,7 @@
     {
       "id": 2,
       "title": "Hours from start to merge",
-      "description": "The median ticket, by the day it merged",
+      "description": "The median work item, by the day it merged",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -172,7 +172,7 @@
     {
       "id": 3,
       "title": "Merges",
-      "description": "Tickets merged each day",
+      "description": "Work items merged each day",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -418,7 +418,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo, ticket, type, ts) (count_over_time({service_name=\"workshop\"} | type=~\"parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\" | host=~\"$host\" | what!=\"talk\" | what!=\"self-review\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"type\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
+          "expr": "sum by (repo, ticket, type, ts) (count_over_time({service_name=\"workshop\"} | type=~\"parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\" | host=~\"$host\" | what!=\"talk\" | what!=\"your-review\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"type\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true
@@ -594,8 +594,8 @@
     },
     {
       "id": 10,
-      "title": "Rounds per merged ticket",
-      "description": "How often a step sent a merged ticket back",
+      "title": "Rounds per merged work item",
+      "description": "How often a step sent a merged work item back",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -683,8 +683,8 @@
     },
     {
       "id": 12,
-      "title": "Spend per merged ticket",
-      "description": "All a merged ticket spent, by the day it merged",
+      "title": "Spend per merged work item",
+      "description": "All a merged work item spent, by the day it merged",
       "type": "timeseries",
       "datasource": {
         "type": "loki",

@@ -1,4 +1,4 @@
-"""The rating timer writes no label on a ticket that only a saved answer of GitHub calls ready."""
+"""The rating timer writes no label on a work item that only a saved answer of GitHub calls ready."""
 
 import isolation  # noqa: F401
 import contextlib
@@ -18,7 +18,7 @@ class RateSavedList(unittest.TestCase):
     answer = test_etags.Etags.answer
     saved = test_etags.Etags.saved
 
-    def test_the_timer_rates_no_ticket_that_only_a_saved_answer_calls_ready(self):
+    def test_the_timer_rates_no_work_item_that_only_a_saved_answer_calls_ready(self):
         self.answer(test_etags.READY, [])
         self.answer("user", {"login": "me"})
         self.assertEqual(self.source.ready(), [])

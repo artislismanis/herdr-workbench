@@ -1,6 +1,6 @@
 ## The reviewer panel
 
-On a high-risk ticket, extra reviewers read the same change as `ai-review`. Workshop logs what they find and acts on none of it. The verdict, the report and the next step stay as they are.
+On a high-risk work item, extra reviewers read the same change as `ai-review`. Workshop logs what they find and acts on none of it. The verdict, the report and the next step stay as they are.
 
 Two settings of a [profile cell](../../../../docs/reference/pipelines.md) turn it on:
 
@@ -20,7 +20,7 @@ The extra reviewers start with the first round of `ai-review`. Later rounds star
 
 ### What each reviewer is given
 
-Each gets its own checkout, with the files as `ai-review` starts. It gets the ticket, the plan and the answers. 
+Each gets its own checkout, with the files as `ai-review` starts. It gets the work item, the plan and the answers. 
 
 It gets no report of another reviewer. Deny rules keep it from reading the folder of the run.
 
@@ -61,7 +61,7 @@ A drop or a restart stops the reviewers and removes their checkouts.
 
 ### What it costs
 
-By estimate, two `sonnet` reviewers and one merge call add about $2.25 a ticket. A large change can reach $4.
+By estimate, two `sonnet` reviewers and one merge call add about $2.25 a work item. A large change can reach $4.
 
 Workshop logs each as a `spent` event with `panel` set. It does not count toward `max_usd` or as a round of `ai-review`. A reviewer that fails or times out costs money with no `spent` event.
 

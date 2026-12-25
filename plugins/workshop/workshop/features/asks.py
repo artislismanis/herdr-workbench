@@ -16,7 +16,7 @@ from ..backlog import SNAPSHOT
 from ..boardview import APPLY, ASK_AGAIN, DONE_HOURS, LISTED, YOUR_MOVE, Row, Standing, ago, doing, heading, moved_at, name, next_move, number_of, rank, red_advice
 from ..card import RECOMMENDED, bare, joined, parse, spell
 from ..engine import Engine, Park
-from ..engine_base import DROPPED, LANDED, MERGES, MERGING, TICKET_CLOSED, at_gate, listed_prs
+from ..engine_base import DROPPED, LANDED, MERGES, MERGING, WORK_ITEM_CLOSED, at_gate, listed_prs
 from ..events import NAME, NUMBER, Event, Field
 from ..finishing import here
 from ..launch import repo_of
@@ -31,12 +31,12 @@ from . import Command, second_check
 STATE, LOCK = "asks.json", "asks.lock"
 QUEUE_ROW = "queue|"  # what starts the ident of a question on the queue
 TOP = 999
-SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
-RUN_ANSWERS = ("approve", "send-to", "answer", "retry", "rethink", "pass", "drop", "merge-listed", "published", APPLY_EDIT)
+YOUR_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
+RUN_ANSWERS = ("approve", "send-to", "answer", "retry", "rethink", "override", "drop", "merge-listed", "published", APPLY_EDIT)
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.:-]+")
 LINK = re.compile(r"https?://\S+")
-FOLLOW_ASK = "File a follow-up ticket: "
+FOLLOW_ASK = "File a follow-up work item: "
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
 UNREADABLE = (Park, PipelineError, ToolError, AttributeError, KeyError, IndexError, OSError, TypeError, ValueError)
 CLEAR_YES = frozenset("accept accepted agree agreed approve approved confirm confirmed lgtm ok okay y yeah yep yes yup".split())  # one of these first is a yes, whatever follows
@@ -65,7 +65,7 @@ class Found:
     holds_up: str = ""
     since: str = ""
     order: tuple[bool, int] = (False, 0)  # snoozed and its place in Needs you
-    holds: list[str] = field(default_factory=list)  # where its count starts, then each ticket it holds up
+    holds: list[str] = field(default_factory=list)  # where its count starts, then each work item it holds up
     place: int = 0  # on the list, from 1
     repo: str = "workshop"
     key: str = "asks"
@@ -172,13 +172,13 @@ def named_in(holds_up: str) -> set[str]:
 
 
 def question(store: Store, number: str) -> str:
-    """Which open question of no run has this number, from the Lead or on the queue, or nothing. Read with no lock, as in `held_up`."""
+    """Which open question of no run has this number, from the Principal or on the queue, or nothing. Read with no lock, as in `held_up`."""
     rows = read_state(store, STATE).get("rows")
     return next((ident for ident, row in (rows.items() if isinstance(rows, dict) else ()) if sound_row(row) and ("card" in row or ident.startswith(QUEUE_ROW)) and str(row["number"]) == number), "")
 
 
 def held_up(store: Store) -> set[str]:
-    """The runs that an open question from the Lead names. Read with no lock, so a tick never waits or writes."""
+    """The runs that an open question from the Principal names. Read with no lock, so a tick never waits or writes."""
     rows = read_state(store, STATE).get("rows")
     return {ref for row in (rows.values() if isinstance(rows, dict) else ()) if sound_row(row) and "card" in row for ref in named_in(row["card"]["holds_up"])}
 
@@ -209,35 +209,35 @@ def behind(runs: list[Run], repo: str, first: str) -> list[str]:
     return sorted(f"{repo}/{key}" for key in seen - {first})
 
 
-def held_by(runs: list[Run], after: dict[str, list[str]], tickets: dict[str, str], gone: set[str], starts: list[str]) -> list[str]:
-    """Each ticket that can't move until those in `starts` do: features/asks.md. A loop of waits ends, as each name is read once."""
-    started = {tickets[name(run)] for run in runs if not run.preparing}
+def held_by(runs: list[Run], after: dict[str, list[str]], work_items: dict[str, str], gone: set[str], starts: list[str]) -> list[str]:
+    """Each work item that can't move until those in `starts` do: features/asks.md. A loop of waits ends, as each name is read once."""
+    started = {work_items[name(run)] for run in runs if not run.preparing}
     seen: set[str] = set()
     held: set[str] = set()
     queue = list(starts)
     while queue:
         ref = queue.pop()
-        ticket = tickets.get(ref, ref)
-        if ref in seen or ticket in gone:
+        work_item = work_items.get(ref, ref)
+        if ref in seen or work_item in gone:
             continue
         seen.add(ref)
-        held.add(ticket)
+        held.add(work_item)
         repo, _, key = ref.partition("/")
-        queue += [ticket, *behind(runs, repo, key), *(part for part in after.get(ticket, []) if part not in started)]
+        queue += [work_item, *behind(runs, repo, key), *(part for part in after.get(work_item, []) if part not in started)]
     return sorted(held)
 
 
 def count_held(engine: Engine, cfg: dict[str, Any], found: list[Found], runs: list[Run]) -> None:
-    """Turns where each decision's count starts into the tickets it holds up."""
-    delivered = {run.pr: f"{run.repo}/{run.ticket}" for run in runs if run.pr and not run.on_a_pr}
-    tickets = {name(run): delivered.get(run.pr if run.on_a_pr else "", f"{run.repo}/{run.ticket}") for run in runs}
+    """Turns where each decision's count starts into the work items it holds up."""
+    delivered = {run.pr: f"{run.repo}/{run.work_item}" for run in runs if run.pr and not run.on_a_pr}
+    work_items = {name(run): delivered.get(run.pr if run.on_a_pr else "", f"{run.repo}/{run.work_item}") for run in runs}
     ended = {p["url"] for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", []) if p.get("state") in ("merged", "closed")} | set(read_state(engine.store, LANDED))
-    gone = {tickets[name(run)] for run in runs if not run.preparing and (run.pr in ended or not run.on_a_pr and (run.landed in ("merged", "closed") or run.merged_by or run.reason == TICKET_CLOSED))}
+    gone = {work_items[name(run)] for run in runs if not run.preparing and (run.pr in ended or not run.on_a_pr and (run.landed in ("merged", "closed") or run.merged_by or run.reason == WORK_ITEM_CLOSED))}
     repos = set(cfg.get("repos", {})) | {run.repo for run in runs}
     after = workstreams.after(engine.store)
     for one in found:
         starts = [ref for ref in one.holds if ref.partition("/")[0] in repos] if one.kind == "lead" else one.holds
-        one.holds = held_by(runs, after, tickets, gone, starts)
+        one.holds = held_by(runs, after, work_items, gone, starts)
 
 
 def said_holding(waiting: list[str], what: str) -> str:
@@ -262,7 +262,7 @@ def to_do(row: Row, runs: list[Run]) -> Found | None:
 
 
 def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[Standing, list[Run], list[dict[str, Any]]] | None = None) -> list[Found]:
-    """What waits on you by the files alone. The questions from the Lead are kept apart."""
+    """What waits on you by the files alone. The questions from the Principal are kept apart."""
     standing, runs, events = seen or (Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS), saved_landing(engine.store, cfg)), engine.store.all(), engine.store.history())
     landed, dropped = (read_state(engine.store, file) for file in (LANDED, DROPPED))
     merging = entries(engine, MERGING)
@@ -298,7 +298,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
     left = {url: why for url in {*prs, *on_board} - over if url not in dropped and prs.get(url, {}).get("move") != "done" and (why := standing.landing.left(url))}
     for url in sorted(ready | set(dropped) | set(left)):
         pr = prs.get(url, {})
-        working = any(run.pr == url and run.status == "running" for run in runs)
+        working = any(run.pr == url and run.stands == "working" for run in runs)
         if url in shown or (url in covered and url not in dropped) or (url in merging and url not in left) or url in merged or (url not in dropped and (working or url in landed)):
             continue
         waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run.repo, run.key)})
@@ -331,22 +331,22 @@ def configured(cfg: dict[str, Any], url: str, repo: str) -> str:
 
 def run_row(engine: Engine, run: Run, events: list[dict[str, Any]], runs: list[Run], snoozed: bool) -> Found:
     mine = [e for e in events if e["repo"] == run.repo and e["key"] == run.key]
-    stops = [e for e in mine if e["type"] in ("parked", "waiting")]
+    stops = [e for e in mine if e.get("held_as") in ("stop", "wait")]
     step = run.current["id"] if run.current else ""
     waiting = behind(runs, run.repo, run.key)
-    one = Found("", "", "", ref=name(run), holds_up=said_holding(waiting, "run"), order=(snoozed, rank(doing(run))), holds=[name(run)], repo=run.repo, key=run.key, run=run, since=moved_at(mine).get((run.repo, run.key), ""))
+    one = Found("", "", "", ref=name(run), holds_up=said_holding(waiting, "run"), order=(snoozed, rank(doing(run), run)), holds=[name(run)], repo=run.repo, key=run.key, run=run, since=moved_at(mine).get((run.repo, run.key), ""))
     if run.your_turn:
         started = sum(e["type"] == "step" and e.get("state") == "running" for e in mine)
         one.ident, one.kind, one.ask = f"run|{one.ref}|talk|{started}|{step}", "talk", f"{run.key} waits for you to talk at {step}."
         one.why_now = [engine.next_action(run)]
-    elif run.status not in ("parked", "waiting"):
+    elif run.stands not in ("stop", "wait"):
         finished = sum(e["type"] == "step" and e.get("state") == "done" for e in mine)
         one.ident, one.kind = f"run|{one.ref}|draft|{finished}|{run.pr}", "draft"
-        one.ask = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else f"{run.key} has a draft waiting for you to post: {run.pr}"
+        one.ask = f"A draft PR waits for your review: {run.pr}" if engine.reviewable(run) else f"{run.key} has a draft waiting for you to post: {run.pr}"
         one.why_now = [engine.next_action(run)]
     else:
-        gate = run.status == "waiting" and bool(run.current) and run.current["kind"] == "gate"
-        one.ident, one.kind = f"run|{one.ref}|{len(stops)}|{run.status}|{step}|{run.sent}|{run.reason}", "gate" if gate else "stop"
+        gate = run.stands == "wait" and bool(run.current) and run.current["kind"] == "gate"
+        one.ident, one.kind = f"run|{one.ref}|{len(stops)}|{run.stands}|{step}|{run.sent}|{run.reason}", "gate" if gate else "stop"
         one.since = stops[-1]["at"] if stops else one.since
         try:
             fill(one, cards(engine, run))
@@ -561,8 +561,8 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
         engine.tools.focus(one.run.pane)
         return 0
     if one.kind == "draft" and one.run:
-        hold(engine, one, choice, SELF_REVIEW_KEY)
-        print(f"{one.ask}\nPress {SELF_REVIEW_KEY} in its workspace to finish it.")
+        hold(engine, one, choice, YOUR_REVIEW_KEY)
+        print(f"{one.ask}\nPress {YOUR_REVIEW_KEY} in its workspace to finish it.")
         return 0
     if choice == "talk":
         if not one.run or one.kind == "draft":
@@ -657,7 +657,7 @@ def decide_lead(engine: Engine, one: Found, choice: str) -> int:
 
 
 def decide_queue(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> int:
-    """A yes is `workshop queue`, under its rules. A no leaves the ticket where it is."""
+    """A yes is `workshop queue`, under its rules. A no leaves the work item where it is."""
     from . import gate_pick  # here, as that file loads this one
 
     found = option(one, {"yes": "1", "no": "2"}.get(plain(choice)) or spelled(one, choice))
@@ -695,7 +695,7 @@ def drop(engine: Engine, number: str) -> str:
     with locked_state(engine) as state:
         ident = next((ident for ident, row in state["rows"].items() if "card" in row and str(row["number"]) == number), None)
         if ident is None:
-            raise ToolError(f"Decision {number} isn't a question from the Lead.")
+            raise ToolError(f"Decision {number} isn't a question from the Principal.")
         del state["rows"][ident]
     return f"Dropped decision {number}."
 

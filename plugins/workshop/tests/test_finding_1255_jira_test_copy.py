@@ -1,4 +1,4 @@
-"""The ticket for an old fault holds its test word for word in Jira's markup too."""
+"""The work item for an old fault holds its test word for word in Jira's markup too."""
 
 import isolation  # noqa: F401
 import unittest

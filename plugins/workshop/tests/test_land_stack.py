@@ -38,9 +38,9 @@ class Stack(test_land.Lands):
         tools.author = lambda url: self.authors.get(url, "me")
         tools.timeline, tools.mark_ready, tools.merge = self.timeline, self.mark_ready, self.merge
         self.on_ready = lambda url: None
-        ticket = mock.Mock(**{"labels.side_effect": lambda key: self.labelled.get(key, ["size-s", "risk-low"])})
+        work_item = mock.Mock(**{"labels.side_effect": lambda key: self.labelled.get(key, ["size-s", "risk-low"])})
         self.asks = []
-        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: test_land.PrepareSource(ticket, {})), mock.patch("workshop.features.asks.listing", side_effect=lambda engine, cfg: self.asks)):
+        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: test_land.PrepareSource(work_item, {})), mock.patch("workshop.features.asks.listing", side_effect=lambda engine, cfg: self.asks)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -114,7 +114,7 @@ class Stack(test_land.Lands):
         return (
             ("a cancelled merge", lambda: note.write(CANCELLED, {URL: "it waits for a new go"}), "it waits for a new go"),
             ("no finished run", lambda: self.change(pr=""), "no finished run"),
-            ("an unfinished run", lambda: self.other("DE-7", status="running", fixing=True), "DE-7 isn't finished"),
+            ("an unfinished run", lambda: self.other("DE-7", stands="working", fixing=True), "DE-7 isn't finished"),
             ("a below", lambda: self.change(below="DE-0"), "a layer below it"),
             ("a merge-after", lambda: self.change(merge_after="DE-0 ships"), "an order to merge in"),
             ("an open decision", lambda: self.asks.append(asks.Found("x", "lead", "Is DE-1 safe?")), "an open decision"),
@@ -131,7 +131,7 @@ class Stack(test_land.Lands):
             ("an unsafe second check", lambda: (self.medium(second_check=["medium"]), note.write(SECOND_VERDICTS, {pr_key(URL): {"url": URL, "head": "a1", "verdict": "not safe"}})), "says not safe"),
             ("no AI review at medium risk", lambda: (self.medium(), self.change(passed={})), "no AI review"),
             ("someone else's push at low risk", lambda: self.change(pushed="a0"), "someone else pushed"),
-            ("an ai-review passed by hand", lambda: (self.medium(), note.event(self.run_, "passed", step="ai-review", note="")), "passed by hand"),
+            ("an ai-review passed by hand", lambda: (self.medium(), note.event(self.run_, "overridden", step="ai-review", note="")), "passed by hand"),
             ("a review that asks for changes", lambda: self.verdict("CHANGES_NEEDED"), "asks for changes"),
             ("a review that hasn't ended", lambda: self.change(wants_review=True), "hasn't ended"),
             ("a head that moved", self.moves, "its head moved"),

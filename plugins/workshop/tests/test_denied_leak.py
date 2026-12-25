@@ -15,7 +15,7 @@ FAKE = "ghp_" + "a1B2" * 9
 
 
 class Leak(Case):
-    def test_a_token_in_a_denied_command_reaches_no_ticket_notice_or_event(self):
+    def test_a_token_in_a_denied_command_reaches_no_work_item_notice_or_event(self):
         folder = self.root / "transcripts"
         patch = mock.patch.object(transcripts, "transcripts", return_value=folder)
         patch.start()
@@ -30,7 +30,7 @@ class Leak(Case):
         (self.engine.store.files(run) / "ask.md").write_text("Ask: May I fetch the page?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.stands, "wait")
         log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(FAKE, "".join([run.reason, *self.source.sent, *self.tools.bodies, log]))
 

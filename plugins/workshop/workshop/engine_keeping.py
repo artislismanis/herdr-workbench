@@ -29,7 +29,7 @@ class Keeping:
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
-            if run.status != "parked":
+            if run.stands != "stop":
                 self._park(run, f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.", "changed")
                 self.save(run)
             return run
@@ -65,13 +65,13 @@ class Keeping:
             self._resolve(run, onto, (layer, was, tip, merged))
             return run
         except (Shadowed, Park) as found:
-            if run.status == "done":  # parked, a retry would hand it over again, so it moves at a later tick
+            if run.stands == "finished":  # held, a retry would hand it over again, so it moves at a later tick
                 since = self.store.events(run)
                 since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]
                 if not any(e["type"] == "check_failed" and e["reason"] == str(found) for e in since):
                     self.store.event(run, "check_failed", reason=str(found))
                     self._notify(run, "needs you", str(found))
-            elif run.status != "parked":  # told once, not at each tick
+            elif run.stands != "stop":  # told once, not at each tick
                 self._park(run, str(found), found.reason_code)
                 self.save(run)
             return run
@@ -94,25 +94,25 @@ class Keeping:
     def _new_start(self, run: Run) -> None:
         """The brief said the branch starts from the one below, which has merged. Only where it starts changes, so it needs no apply."""
         try:
-            self._write_brief(run)
+            self._write_work_item(run)
         except STOPS as failed:  # the move stands
             self.store.event(run, "check_failed", reason=f"the brief after the move: {failed}")
             return
-        run.brief_changed = True
+        run.work_item_changed = True
         self.save(run)
 
     def other_run(self, run: Run) -> bool:
         """Whether another live run is on this one's PR, perhaps in the same checkout. A merge offer isn't at work on it: a push ends the offer."""
-        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" and not r.offered for r in self.store.all())
+        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.stands != "finished" and not r.offered for r in self.store.all())
 
     def writer_on(self, run: Run) -> bool:
         """Whether a fix or a reply holds the checkout of this run's PR. Finished replies with something to send hold it until you do, as the send commits."""
-        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.owes_replies or r.fixing and r.status != "done") for r in self.store.all())
+        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.owes_replies or r.fixing and r.stands != "finished") for r in self.store.all())
 
     def _end_review(self, repo: str, pr: str, delivery: Run | None = None) -> None:
-        """A run about to write ends the independent review in its checkout, and the tick starts it again on the head the writer leaves. One that changed a file stops for you instead."""
+        """A run about to write ends the second AI review in its checkout, and the tick starts it again on the head the writer leaves. One that changed a file stops for you instead."""
         for review in self.store.all():
-            if not review.independent or review.check_of or (review.repo, review.pr) != (repo, pr) or review.landed or review.offered or review.status not in ("running", "waiting"):
+            if not review.independent or review.check_of or (review.repo, review.pr) != (repo, pr) or review.landed or review.offered or review.stands not in ("working", "wait"):
                 continue
             step = review.current
             self._let_go(review, keep=False)
@@ -169,7 +169,7 @@ class Keeping:
             return
         (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin {shlex.quote(tracking_refspec(onto))} && git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head}\n", encoding="utf-8")
         run.pipeline["steps"].insert(run.step, dict(RESTACK_STEP))
-        run.status, run.phase = "running", ""
+        run.stands, run.phase = "working", ""
         run.clashes, run.restack_clashes = run.clashes + 1, run.restack_clashes + 1
         self.store.event(run, "conflict", onto=onto, below=moved[0], was=moved[1], now=moved[2], merged=moved[3])
         self.save(run)
@@ -715,7 +715,7 @@ class Keeping:
         listed.write_text(check_lines([c for c in checks if c["state"] in FAILED_CHECKS]) + "\n", encoding="utf-8")
 
     def pr_context(self, run: Run, ci_status: str = "") -> Path:
-        """What a self-review needs from GitHub and CI, in one file. Workshop reads it, as its agents can't query GitHub's threads themselves."""
+        """What a your-review needs from GitHub and CI, in one file. Workshop reads it, as its agents can't query GitHub's threads themselves."""
         if not run.pr:
             raise KeyError(f"{run.key} has no PR")
         work = Path(run.worktree) if run.worktree and Path(run.worktree).is_dir() else Path(run.repo_path)

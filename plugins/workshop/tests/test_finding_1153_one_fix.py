@@ -15,7 +15,7 @@ class OneFix(unittest.TestCase):
         for key in ("21", "22"):
             self.engine.store.note("r", key, "followed_up", pr=f"https://x/pull/{key}", fix=fix)
         run = self.swept(self.guard("a.py"))
-        self.assertEqual((run.status, run.landed), ("done", "swept"))
+        self.assertEqual((run.stands, run.landed), ("finished", "swept"))
 
 
 if __name__ == "__main__":

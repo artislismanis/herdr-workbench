@@ -21,16 +21,16 @@ class Dropped(OnAPr):
         """A run handed over once, that stopped in its rework."""
         self.tools.work.mkdir()
         self.tools.pr = ""
-        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "open-pr", "kind": "draft_pr"}]
+        steps = [{"id": "build", "kind": "agent", "prompt": "build.md"}, {"id": "open-pr", "kind": "draft_pr"}]
         run = self.engine.start("r", "7", self.root, "main", {"name": "x", "steps": steps}, self.source)
-        (self.engine.store.files(run) / "implement.md").write_text("Done\n")
+        (self.engine.store.files(run) / "build.md").write_text("Done\n")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, self.rules()), ("done", []))
+        self.assertEqual((run.stands, self.rules()), ("finished", []))
         (self.engine.store.files(run) / "rework.md").write_text("Rename x to y.")
         self.tools.pr = {"isDraft": True, "state": "OPEN"}
         run = self.engine.rework(run)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.stands, "working")
         self.engine._park(run, "The rework is stuck.", "broken")
         self.engine.save(run)
         return run
@@ -47,7 +47,7 @@ class Dropped(OnAPr):
 
     def test_one_that_a_finished_reply_shares_is_too(self):
         run = self.reworked()
-        self.engine.store.save(Run(repo="r", key="reply-7", repo_path=str(self.root), base="main", pipeline=run.pipeline, worktree=run.worktree, pr=self.URL, replying=True, status="done"))
+        self.engine.store.save(Run(repo="r", key="reply-7", repo_path=str(self.root), base="main", pipeline=run.pipeline, worktree=run.worktree, pr=self.URL, replying=True, stands="finished"))
         self.dropped(run)
 
 

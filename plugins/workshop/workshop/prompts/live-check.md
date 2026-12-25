@@ -2,7 +2,7 @@
 
 1. Read the recipe at `{recipe}` in this checkout, which holds the merged code (`{commit}`).
 2. Your `workshop` commands already use the config and state of this check, never the person's.
-3. Follow the recipe. It says which tickets to start and how. Start each run with `workshop start`, as the recipe says.
+3. Follow the recipe. It says which work items to start and how. Start each run with `workshop start`, as the recipe says.
 4. Wait until every run you started has delivered or stopped. Look with `workshop status`. Workshop moves those runs on its own each tick, so don't run `workshop tick` yourself.
 5. Write down each run's key, its last state and its PR link. Where the recipe says what must hold, check it against the runs.
 

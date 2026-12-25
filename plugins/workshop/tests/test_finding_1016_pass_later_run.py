@@ -20,9 +20,9 @@ class PassLaterRun(Case):
     def test_a_pass_does_not_cover_a_run_that_was_queued_behind_you(self):
         self.tools.ahead_count = 0  # no code at the gate
         self.engine.store.save(Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=["src/a.py"], files_at=500.0, begun=500.0))
-        one = self.planned("DE-1", "tasks", "approve", "implement")
+        one = self.planned("DE-1", "tasks", "approve", "build")
         self.now += 5
-        two = self.planned("DE-2", "tasks", "implement")
+        two = self.planned("DE-2", "tasks", "build")
         self.assertEqual((one.waits_on, two.waits_on), ("DE-0", "DE-0"))
         self.now += 61
         one = self.engine.accept(one)
@@ -31,7 +31,7 @@ class PassLaterRun(Case):
         self.engine.store.save(first)
         self.now += 61
         two = self.engine.advance(self.engine.store.load("repo", "DE-2"))
-        self.assertEqual((two.current["id"], two.waits_on), ("implement", ""))
+        self.assertEqual((two.current["id"], two.waits_on), ("build", ""))
         one = self.engine.approve(self.engine.store.load("repo", "DE-1"))
         self.assertEqual(one.waits_on, "DE-2")
 

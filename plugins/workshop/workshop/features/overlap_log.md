@@ -2,13 +2,13 @@
 
 Workshop logs when two live builds of one repo change the same code. Use the log to judge if a warning would reach you before a PR opens. Logging sends no message.
 
-A live build delivers a ticket. It has a worktree and no PR. A stopped build counts, unlike a dropped or finished one.
+A live build delivers a work item. It has a worktree and no PR. A stopped build counts, unlike a dropped or finished one.
 
 Each tick compares the changes in every live build: commits, open edits and new files. It splits them into parts, as the [plan check](plan_check.md) does.
 
 The first time a pair shares a part, workshop logs an `overlap_found` event. The event names both runs and the step of each. It lists the parts shared at that first sighting.
 
-A restarted ticket is a new build, so its pairs can log again.
+A restarted work item is a new build, so its pairs can log again.
 
 ## Whose changes count
 

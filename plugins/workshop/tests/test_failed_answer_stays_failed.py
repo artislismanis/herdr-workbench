@@ -15,7 +15,7 @@ class FailedAnswer(unittest.TestCase):
     type_in = stops.Card.type_in
 
     def test_a_key_on_a_card_doesnt_make_a_failed_answer_count_as_sent(self):
-        self.stopped("1", status="waiting", reason="Dev asks: which table?")
+        self.stopped("1", stands="wait", reason="Dev asks: which table?")
         self.stopped("2")
         self.opened("1")
         self.type_in("the old one")

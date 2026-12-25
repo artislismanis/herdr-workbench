@@ -23,7 +23,7 @@ Stop only the processes you started, by their process id. Never kill by name or 
 
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
 
-The checks' output is in `{report}`. The ticket or PR is in `{run}/brief.md`, with earlier steps' reports beside it. {commits}
+The checks' output is in `{report}`. The work item or PR is in `{run}/work-item.md`, with earlier steps' reports beside it. {commits}
 
 When you're done, write `{out}` again, updated for what you changed, with its `##` sections kept.
 

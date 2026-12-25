@@ -1,4 +1,4 @@
-"""Who may write in the folder of a second check or an independent review: features/second_check.md."""
+"""Who may write in the folder of a second check or a second AI review: features/second_check.md."""
 
 import isolation  # noqa: F401
 import json
@@ -58,7 +58,7 @@ class Folders(unittest.TestCase):
         for folder in (self.own, self.check / "checkout", self.review, self.other):
             folder.mkdir(parents=True)
         self.work = self.repo(root / "wt")
-        self.guarded = (self.check / "check.md", self.check / "checkout" / "a.py", self.review / "independent-review.md")
+        self.guarded = (self.check / "check.md", self.check / "checkout" / "a.py", self.review / "second-ai-review.md")
 
     def repo(self, path):
         subprocess.run(["git", "init", "-q", str(path)], check=True)
@@ -114,9 +114,9 @@ class Folders(unittest.TestCase):
         self.assertFalse(any(rule.startswith("Read(") and "--check-" in rule for rule in settings["permissions"]["deny"]))
 
     def test_a_builder_is_kept_out_at_its_start_and_on_a_resume_and_writes_its_own_folder(self):
-        for settings in self.started("implement", self.own, self.work):
+        for settings in self.started("build", self.own, self.work):
             self.assert_kept_out(settings)
-            report = self.own / "implement.md"
+            report = self.own / "build.md"
             self.assertFalse(cant_edit(settings, report))
             for command in writes(report):
                 self.assertFalse(refused(settings, command), command)
@@ -126,13 +126,13 @@ class Folders(unittest.TestCase):
         for repo, key in (("repo", "check-5"), ("repo", "rev-5"), ("a--check-b", "DE-1")):
             own, later = runs / f"{repo}--{key}", runs / f"{repo}--check-{key}"
             own.mkdir()
-            for settings in self.started("implement", own, self.work, own=tools.RunFolder(own, check=later.name)):
+            for settings in self.started("build", own, self.work, own=tools.RunFolder(own, check=later.name)):
                 with self.subTest(own.name):
                     self.assertTrue(cant_edit(settings, later / "check.md"))
                     for command in (*writes(later / "check.md"), f"rm -rf {later}"):
                         self.assertTrue(refused(settings, command), command)
-                    self.assertFalse(cant_edit(settings, own / "implement.md"))
-                    for command in writes(own / "implement.md"):
+                    self.assertFalse(cant_edit(settings, own / "build.md"))
+                    for command in writes(own / "build.md"):
                         self.assertFalse(refused(settings, command), command)
 
     def test_the_lead_a_workstream_lead_a_talk_and_a_one_off_call_are_kept_out(self):
@@ -155,10 +155,10 @@ class Folders(unittest.TestCase):
     def test_a_checker_and_a_reviewer_write_their_own_report_and_no_other(self):
         for step, files, work, report, others in (
             ("second-check", self.check, self.repo(self.check / "checkout"), "check.md", (self.review, self.other)),
-            ("independent-review", self.review, self.work, "independent-review.md", (self.check, self.other)),
+            ("second-ai-review", self.review, self.work, "second-ai-review.md", (self.check, self.other)),
         ):
             # Over the file of an earlier agent in the checkout, which was kept out of every check.
-            builder = None if step == "second-check" else json.dumps(self.started("implement", self.own, work)[1])
+            builder = None if step == "second-check" else json.dumps(self.started("build", self.own, work)[1])
             for settings in self.started(step, files, work, builder, tools.RunFolder(files, checker=True)):
                 with self.subTest(step):
                     self.assertFalse(cant_edit(settings, files / report))
@@ -194,13 +194,13 @@ class Folders(unittest.TestCase):
 
     def test_a_checker_is_kept_from_a_check_that_is_live_or_whose_pr_is_open(self):
         kept = [
-            self.checked("DE-20", {"status": "running"}, pr="u/20"),
-            self.checked("DE-21", {"status": "parked"}, merged_by="someone"),
-            self.checked("DE-22", pr="u/22", status="done"),
+            self.checked("DE-20", {"state": "working"}, pr="u/20"),
+            self.checked("DE-21", {"state": "held", "held_as": "stop"}, merged_by="someone"),
+            self.checked("DE-22", pr="u/22", stands="finished"),
             self.checked("DE-23", pr="u/23", landed="dropped"),
             self.record("rev-24", independent=True, landed="reviewed", pr="u/24"),
         ]
-        self.record("DE-24", pr="u/24", status="done")
+        self.record("DE-24", pr="u/24", stands="finished")
         for settings in self.checker():
             for folder in kept:
                 self.assert_guards(settings, folder)
@@ -228,8 +228,8 @@ class Folders(unittest.TestCase):
                 self.assert_guards(settings, folder)
 
     def test_a_checker_writes_its_own_folder_beside_a_check_whose_name_ends_its_own(self):
-        short, self.check = self.check, self.checked("DE-1", {"status": "running"}, repo="my-repo")
-        self.checked("DE-1", {"status": "running"})
+        short, self.check = self.check, self.checked("DE-1", {"state": "working"}, repo="my-repo")
+        self.checked("DE-1", {"state": "working"})
         for settings in self.checker():
             self.assert_writes_its_own(settings, self.check)
             self.assert_guards(settings, short)
@@ -239,7 +239,7 @@ class Folders(unittest.TestCase):
     def test_a_checker_inside_a_live_check_writes_its_own_folder_beside_one_of_the_same_name_outside(self):
         outside = self.check
         with self.inside():
-            self.check = self.checked("DE-1", {"status": "running"})
+            self.check = self.checked("DE-1", {"state": "working"})
             for settings in self.checker():
                 self.assertFalse(cant_edit(settings, self.check / "check.md"))
                 for command in (*writes(self.check / "check.md"), "echo x > ../check.md", "cp a.txt ../check.md"):
@@ -255,9 +255,9 @@ class Folders(unittest.TestCase):
 
     def test_a_reviewer_writes_its_own_folder_after_a_builder_that_was_refused_it_by_name(self):
         builder = self.record("check-5", pr="u/9")
-        before = json.dumps(self.started("implement", builder, self.work, own=tools.RunFolder(builder, check="repo--check-check-5"))[1])
+        before = json.dumps(self.started("build", builder, self.work, own=tools.RunFolder(builder, check="repo--check-check-5"))[1])
         self.assertIn(self.review.name, before)
-        for settings in self.started("independent-review", self.review, self.work, before, tools.RunFolder(self.review, checker=True)):
+        for settings in self.started("second-ai-review", self.review, self.work, before, tools.RunFolder(self.review, checker=True)):
             self.assert_writes_its_own(settings, self.review)
             self.assert_guards(settings, self.other)
 
@@ -265,19 +265,19 @@ class Folders(unittest.TestCase):
         for repo, key in (("repo", "DE-50"), ("repo", "check-51"), ("a--rev-b", "DE-52")):
             own = self.record(key, repo, pr=f"u/{key}")
             check = own.with_name(f"{repo}--check-{key}")
-            for when, known in (("before", None), ("live", {"status": "running"}), ("over", {"landed": "reviewed"})):
+            for when, known in (("before", None), ("live", {"state": "working"}), ("over", {"landed": "reviewed"})):
                 if known:
                     self.checked(key, known, repo, pr=f"u/{key}", landed="merged" if when == "over" else "")
-                for settings in self.started("implement", own, self.work, own=tools.RunFolder(own, check=check.name)):
+                for settings in self.started("build", own, self.work, own=tools.RunFolder(own, check=check.name)):
                     with self.subTest(own.name, when=when):
                         self.assert_guards(settings, check)
-                        self.assertFalse(cant_edit(settings, own / "implement.md"))
+                        self.assertFalse(cant_edit(settings, own / "build.md"))
 
     def test_a_hundred_old_checks_add_nothing_and_a_checker_stays_under_the_limit(self):
         def written():
             self.checker()
             checker = self.sizes
-            self.started("independent-review", self.review, self.work, own=tools.RunFolder(self.review, checker=True))
+            self.started("second-ai-review", self.review, self.work, own=tools.RunFolder(self.review, checker=True))
             return [*checker, *self.sizes]
 
         none = written()
@@ -296,7 +296,7 @@ class Folders(unittest.TestCase):
         old_checks()
         with self.inside():
             old_checks()
-            self.check = self.checked("DE-1", {"status": "running"})
+            self.check = self.checked("DE-1", {"state": "working"})
             self.checker()
         for name, size in zip(("flag file", "local file"), self.sizes):
             self.assertLess(size, LIMIT, f"the {name} of a checker inside a live check is {size:,} bytes")
@@ -304,7 +304,7 @@ class Folders(unittest.TestCase):
     def test_a_checker_inside_a_live_check_is_kept_from_the_state_of_every_check_and_reads_it(self):
         checks = state_root() / "live-checks"
         with self.inside():
-            self.check = self.checked("DE-1", {"status": "running"})
+            self.check = self.checked("DE-1", {"state": "working"})
             for settings in self.checker():
                 for check in (checks / "a", checks / "b"):
                     state = check / "state" / "workshop"

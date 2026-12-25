@@ -30,7 +30,7 @@ class DroppedReview(Case):
         self.tick()
         (review,) = self.reviews()
         note.note(self.engine, ["note", review.key, "Not now.", "--stop"])
-        self.assertIn("independent review", self.why())
+        self.assertIn("second AI review", self.why())
         (review,) = self.reviews()
         self.engine.drop(review)
         self.assertNotEqual(self.why(), "")

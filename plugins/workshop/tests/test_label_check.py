@@ -42,7 +42,7 @@ sys.exit(int(os.environ.get("CODE", "0")))
 
 
 class Lead(unittest.TestCase):
-    """A shell set up as the Lead tab sets it up, with a fake `gh` behind the check."""
+    """A shell set up as the Principal sets it up, with a fake `gh` behind the check."""
 
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -59,7 +59,7 @@ class Lead(unittest.TestCase):
         self.start()
 
     def start(self, session="s1"):
-        """Runs what the settings of the Lead tab run when a session starts."""
+        """Runs what the settings of the Principal run when a session starts."""
         for group in LEAD_HOOK.get("SessionStart", []):
             with mock.patch("sys.stdin", io.StringIO(json.dumps({"session_id": session}))):
                 self.assertEqual(main(group["hooks"][0]["command"].split()[1:]), 0)
@@ -76,7 +76,7 @@ class Lead(unittest.TestCase):
         log.unlink(missing_ok=True)
         return found
 
-    def test_each_command_of_the_ticket_meets_both_checks(self):
+    def test_each_command_of_the_work_item_meets_both_checks(self):
         self.shell("true")
         for command, ran in (("gh $X edit 5 --add-label ai", []), ("gh issue edit $n --add-label size-s", [["issue", "edit", "5", "--add-label", "size-s"]])):
             with self.subTest(command=command):
@@ -136,7 +136,7 @@ class Lead(unittest.TestCase):
                     self.assertEqual([call for call in self.calls() if any("ai" in word.lower() for word in call)], [])
 
     def test_the_words_gh_gets(self):
-        from workshop.label_check import refused as judged  # here, so the test of the ticket loads without it
+        from workshop.label_check import refused as judged  # here, so the test of the work item loads without it
 
         refused = (
             "issue edit 5 --add-label ai", "issue edit 5 --add-label=ai", "issue create --label ai", "issue create -l ai", "issue create -lai", "issue create -l=ai", "issue new -wlai", "issue edit 5 --add-label bug,AI", "pr edit 5 --add-label Ai",

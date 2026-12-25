@@ -38,12 +38,12 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
     marks = {layer: at.ready for layer, at in seen.items() if not at.draft}
     for layer, mark in marks.items():
         if not mark:
-            return left(layer, "it has left draft with no mark from the tick, so it is left to the Lead")
+            return left(layer, "it has left draft with no mark from the tick, so it is left to the Principal")
     heads = {layer: at.head for layer, at in seen.items()}
     checks = [check for at in seen.values() for check in at.checks]
     for layer, mark in marks.items():
         if mark != heads[layer]:
-            return left(layer, "it was pushed to since the tick marked it ready, so it is left to the Lead")
+            return left(layer, "it was pushed to since the tick marked it ready, so it is left to the Principal")
 
     def tried() -> None:
         for layer, head in heads.items():
@@ -71,7 +71,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
         tried()
         notices = engine.store.read(DROPPED)  # none after such as a tick killed in its wait
         told = next((layer for layer in reversed(layers) if layer in notices), "")
-        why = f"its last merge failed at this commit: {notices[told]['why']}" if told else "the tick already tried this commit, so it is left to the Lead"
+        why = f"its last merge failed at this commit: {notices[told]['why']}" if told else "the tick already tried this commit, so it is left to the Principal"
         return left(told or url, why)
     kind, why = hold_stack(engine, cfg, heads)
     if kind:

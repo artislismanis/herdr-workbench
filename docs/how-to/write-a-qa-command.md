@@ -9,7 +9,7 @@ status: draft
 
 `qa` is worth most when it runs what CI runs, including checks against your warehouse or cloud, so a run fixes its own failures before you see them. One line is fine for a small repo. Past that, put a script in `~/.config/workshop/qa/` and point `commands.qa` at it. What a run expects of it:
 
-- **Leave the worktree as it found it.** After `qa`, workshop compares the files with how they were before it, ignored ones aside, and fails the step on any change, naming the files in `qa.md`, as they'd land in the PR. It lists them for a `qa` stopped at its time limit too, where the list may include temporary files its cleanup then removes. It doesn't put them back. A run that stops with such files waits for you, and the lead agent leaves it alone. A review parks instead if `qa` changed tracked files. Run tools that rewrite files, such as `terraform init` and its lock file, in a temporary copy.
+- **Leave the worktree as it found it.** After `qa`, workshop compares the files with how they were before it, ignored ones aside, and fails the step on any change, naming the files in `qa.md`, as they'd land in the PR. It lists them for a `qa` stopped at its time limit too, where the list may include temporary files its cleanup then removes. It doesn't put them back. A run that stops with such files waits for you, and the Operator leaves it alone. A review stops instead if `qa` changed tracked files. Run tools that rewrite files, such as `terraform init` and its lock file, in a temporary copy.
 - **Check logins first.** Set `preflight` beside `qa` to a cheap command that fails on an expired login and says how to renew it:
 
   ```toml
@@ -58,6 +58,6 @@ With `touched` set, `qa` runs outside the line for full suites. Several can run 
 - `qa.md` counts the test files and names the covering ones past the 30. A command with no files is skipped, and `qa.md` says that too.
 - Prompts tell agents to run test files by name and never the full suite.
 - The builder gets your `touched` commands. It puts its own test files in `{files}`.
-- A ticket won't start on a pipeline with no `ci` step after `qa`.
+- A work item won't start on a pipeline with no `ci` step after `qa`.
 - The `ci` step waits for each check the base requires. A PR with no checks, or only skipped ones, stops the run.
 - `workshop merge` needs at least one required check that it can read, and a pass from each. In a GitHub stack, the branch under the bottom PR sets those checks. Each open PR below must pass them too.

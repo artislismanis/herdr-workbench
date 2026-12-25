@@ -1,5 +1,5 @@
 """What an automatic approval would decide, worked out and logged but never acted on, so it can be checked against what you did first.
-The paths, size and source set the ceiling. A reviewer's view, which a ticket's or a PR's words can sway, only withholds a pass or supports one inside it."""
+The paths, size and source set the ceiling. A reviewer's view, which a work item's or a PR's words can sway, only withholds a pass or supports one inside it."""
 
 import math
 import re
@@ -19,7 +19,7 @@ LEAST_PAST = 10  # past runs before a percentile means anything, a guess
 CONFIDENCE = 8
 PROVEN_BAR = 50  # for a sweep that has earned it. None has yet
 SWEEP_BARS = {"deps": 20, "docs": 20, "backlog": 20}  # the highest percentile that may pass, by source
-BAR = 5  # your ticket, and any other source
+BAR = 5  # your work item, and any other source
 DOCS = (".md", ".mdx", ".rst", ".adoc")
 TEST_FOLDERS = {"test", "tests", "__tests__", "spec"}
 TEST_NAME = re.compile(r"^(test_.*|conftest\.py|.*(_test|[._-]spec|\.test)\.[a-z]+|.*\.bats)$", re.IGNORECASE)
@@ -171,7 +171,7 @@ def past_scores(events: list[dict[str, Any]], repo: str, key: str) -> list[int]:
 
 def at_gate(source: str) -> tuple[str, list[str]]:
     """There's no diff at a gate, so only the source speaks."""
-    return ("asks", ["it's your ticket, and there's no diff to judge yet"]) if source == "ticket" else ("passes", [])
+    return ("asks", ["it's your work item, and there's no diff to judge yet"]) if source == "ticket" else ("passes", [])
 
 
 def decide(policy: Policy, files: Files, ranked: float | None, source: str, reviewer: dict[str, Any] | None, size: str = "") -> tuple[str, list[str]]:
@@ -179,7 +179,7 @@ def decide(policy: Policy, files: Files, ranked: float | None, source: str, revi
     why = [policy.error] if policy.error else []
     if not files:
         why.append("the diff shows no changed files")
-    if size in ("M", "L"):  # none says nothing, so a ticket never sized is judged on the rest
+    if size in ("M", "L"):  # none says nothing, so a work item never sized is judged on the rest
         why.append(f"it's sized {size}, and only S is a candidate")
     bar, confidence = float(SWEEP_BARS.get(source, BAR)), CONFIDENCE
     for path, _, _ in files:

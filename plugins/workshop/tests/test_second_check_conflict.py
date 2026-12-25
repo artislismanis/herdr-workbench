@@ -55,15 +55,15 @@ class Conflicts(checks.Checks):
         return [r.start for r in self.checks()]
 
     def started(self):
-        return len(self.kinds("independent_review"))
+        return len(self.kinds("second_ai_review"))
 
 
 class AtCi(Conflicts):
     """A covered run whose PR clashes as it waits at `ci`."""
 
-    RED, GREEN, BATS, PARTLY = keeping.TicketCi.RED, keeping.TicketCi.GREEN, keeping.TicketCi.BATS, keeping.TicketCi.PARTLY
-    start, at_ci, at_partly, clashing = keeping.TicketCi.start, keeping.TicketCi.at_ci, keeping.TicketCi.at_partly, keeping.TicketCi.clashing
-    later, qa_passes = keeping.TicketCi.later, keeping.TicketCi.qa_passes
+    RED, GREEN, BATS, PARTLY = keeping.WorkItemCi.RED, keeping.WorkItemCi.GREEN, keeping.WorkItemCi.BATS, keeping.WorkItemCi.PARTLY
+    start, at_ci, at_partly, clashing = keeping.WorkItemCi.start, keeping.WorkItemCi.at_ci, keeping.WorkItemCi.at_partly, keeping.WorkItemCi.clashing
+    later, qa_passes = keeping.WorkItemCi.later, keeping.WorkItemCi.qa_passes
 
     def clash(self, both=True):
         """The run as `ci` starts the fix, with no second check yet."""
@@ -143,10 +143,10 @@ class DuringAConflictFix(AtCi):
             self.tick_on("one")
         self.tick_on("one")
         (check,) = self.checks()
-        self.assertEqual((check.status, check.landed), ("running", ""))
+        self.assertEqual((check.stands, check.landed), ("working", ""))
 
     def test_a_finished_run_that_still_has_a_base_tip_gets_its_check(self):
-        run = self.delivery(status="done", base_tip="left over")
+        run = self.delivery(stands="finished", base_tip="left over")
         self.assertEqual(self.engine.facts(run)["second_check_waits"], "")
         self.tick()
         self.assertEqual(self.read(), ["one"])
@@ -174,7 +174,7 @@ class DuringAConflictFix(AtCi):
                         move = getattr(self, rng.choice(choices).__name__)
                         stops += move.__name__ == "qa_fails"
                         run = move(self.run_())
-                        self.assertEqual(run.status, "running", run.reason)
+                        self.assertEqual(run.stands, "working", run.reason)
                     self.tick_on(old)
                     self.assertEqual(self.started(), before)
                     for _ in range(3):
@@ -209,33 +209,33 @@ class BeforeItsFirstCheck(AtCi):
         self.assertEqual(self.merged(head=run.pushed), [(checks.URL, "commit2")])
 
     def test_nor_one_that_had_no_conflict_or_sits_below_the_pr(self):
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.tools.below = (checks.URL,)
         for url in (checks.URL, checks.NEXT):
             with self.subTest(url), self.assertRaisesRegex(ToolError, f"pull/9 {self.NONE_YET}"):
                 self.merged(url)
 
     def test_a_drop_of_the_run_does_not_let_the_lead_merge(self):
-        self.engine.drop(self.delivery(status="parked"))
+        self.engine.drop(self.delivery(stands="stop"))
         self.assertEqual(self.run_().landed, "dropped")
         with self.assertRaisesRegex(ToolError, f"pull/9 {self.NONE_YET}"):
             self.merged()
 
     def test_the_card_of_the_merge_says_so_too(self):
-        self.delivery(status="done")
+        self.delivery(stands="finished")
         self.assertEqual(second_check.bars(self.engine, self.cfg, "repo", checks.URL, "one"), "it has no second check yet")
 
     def test_your_own_merge_and_a_risk_that_gets_no_check_go_through(self):
         for cell, person in (("S-medium", True), ("S-low", False)):
             with self.subTest(cell):
                 self.setUp()
-                self.delivery(cell=cell, status="done")
+                self.delivery(cell=cell, stands="finished")
                 self.engine.person = person
                 self.assertEqual(self.merged(), [(checks.URL, "one")])
 
 
 class AfterARestart(Conflicts):
-    """A new run of the ticket has no link to the PR the old run opened, and no check has read that PR."""
+    """A new run of the work item has no link to the PR the old run opened, and no check has read that PR."""
 
     merged = checks.Lands.merged
     restart = checks.Lands.restart
@@ -243,7 +243,7 @@ class AfterARestart(Conflicts):
 
     def waiting(self, **fields):
         """A covered run whose check waits for a slot, after one tick."""
-        run = self.delivery(**{"status": "done"} | fields)
+        run = self.delivery(**{"state": "finished"} | fields)
         self.full = True
         self.tick()
         self.assertEqual(self.read(), [])
@@ -264,7 +264,7 @@ class AfterARestart(Conflicts):
             self.refused(checks.NEXT)
 
     def test_a_drop_before_the_restart_changes_nothing(self):
-        self.engine.drop(self.waiting(status="parked"))
+        self.engine.drop(self.waiting(stands="stop"))
         self.restart()
         self.refused()
 
@@ -274,7 +274,7 @@ class AfterARestart(Conflicts):
         self.refused()
 
     def test_every_wait_of_the_check_keeps_the_hold(self):
-        for name, fields in (("a run on hold", {"hold_reason": "wait"}), ("a stopped run", {"status": "parked"}), ("a conflict fix", {"status": "running", "base_tip": "new"})):
+        for name, fields in (("a run on hold", {"hold_reason": "wait"}), ("a stopped run", {"state": "held", "held_as": "stop"}), ("a conflict fix", {"state": "working", "base_tip": "new"})):
             with self.subTest(name):
                 self.setUp()
                 self.delivery(**fields)
@@ -288,7 +288,7 @@ class AfterARestart(Conflicts):
         self.restart()
         run = self.run_()
         self.tools.pr = checks.URL  # the branch still has its PR
-        run.status, run.step = "done", len(run.pipeline["steps"])
+        run.stands, run.step = "finished", len(run.pipeline["steps"])
         self.engine.save(run)
         self.full = False
         self.tick()
@@ -299,7 +299,7 @@ class AfterARestart(Conflicts):
         self.waiting()
         self.restart()
         run = self.run_()
-        run.status, run.pr = "done", checks.URL
+        run.stands, run.pr = "finished", checks.URL
         self.engine.save(run)
         self.assertEqual(self.held(), ("held", "it has no second check yet"))
 
@@ -339,14 +339,14 @@ class DuringARestack(Conflicts):
         self.engine.save(run)
         self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/de-0": "new"}, False, True
         run = self.engine.advance(self.engine.restack(run))
-        self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
+        self.assertEqual((run.stands, run.current["id"]), ("working", "restack"))
         self.tick_on("one")
         self.assertEqual(self.read(), [])
         self.assertIn(f"Second check: {WAITS}", self.engine.explain(self.run_()))
         self.commit()
         self.tools.conflict, self.tools.ancestor = False, True
         run = self.engine.restack(self.finish_agent(self.run_(), run.step_agent, "restack", "VERDICT: DONE\n"))
-        self.assertEqual((run.status, run.pushed), ("done", "commit2"))
+        self.assertEqual((run.stands, run.pushed), ("finished", "commit2"))
         self.tick_on("one")
         self.assertEqual(self.read(), [])
         self.tick_on("commit2")
@@ -360,7 +360,7 @@ class Explain(AtCi):
         self.assertEqual(json.loads(json.dumps(self.engine.facts(run)))["second_check_waits"], WAITS)
 
     def test_it_says_nothing_with_no_fix_in_hand(self):
-        run = self.delivery(status="running")
+        run = self.delivery(stands="working")
         self.assertNotIn("Second check", self.engine.explain(run))
         self.assertEqual(self.engine.facts(run)["second_check_waits"], "")
 

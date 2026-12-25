@@ -1,4 +1,4 @@
-"""Where work comes from. Each source hands the runner the same Ticket."""
+"""Where work comes from. Each source hands the runner the same Work item."""
 
 import base64
 import contextlib
@@ -48,7 +48,7 @@ def filing(told: Callable[[str], None]) -> Iterator[None]:
 
 
 @dataclass
-class Ticket:
+class WorkItem:
     key: str
     title: str
     body: str
@@ -77,10 +77,10 @@ class Item:
     url: str = ""
 
 
-# Where a ticket has got to. Each source shows these its own way.
+# Where a work item has got to. Each source shows these its own way.
 SIZE_NAMES = {"S": "small", "M": "medium", "L": "large"}  # what [backlog] calls each size when you rename its label
-TICKET_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped", "done")
-CLOSING = ("merged", "done")  # moves that end the ticket: a PR in prod, or an analysis run's report posted
+WORK_ITEM_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped", "done")
+CLOSING = ("merged", "done")  # moves that end the work item: a PR in prod, or an analysis run's report posted
 ORIGINAL = "Original ticket"
 MARKER = re.compile(r"\n\n<!-- workshop:(\w+) -->$")  # ends each comment, so a retry can tell it has landed
 HEADING = r"(?:## |h2\. )"  # Markdown, or Jira's wiki markup
@@ -92,7 +92,7 @@ TABLE_RULE = re.compile(r"\s*\|?(\s*:?-{3,}:?\s*\|)+(\s*:?-{3,}:?\s*)?")
 
 class Source(Protocol):
     def ready(self) -> list[str]: ...
-    def get(self, key: str) -> Ticket: ...
+    def get(self, key: str) -> WorkItem: ...
     def claim(self, key: str) -> None: ...
     def report(self, key: str, text: str) -> None: ...
     def finish(self, key: str) -> None: ...
@@ -149,7 +149,7 @@ SUMMARY = re.compile(r"^### Summary[ \t]*\n(.*?)(?=^### |\Z)", re.MULTILINE | re
 
 
 def summary_of(text: str) -> str:
-    """The short map a report opens with, for the ticket. An old report has none."""
+    """The short map a report opens with, for the work item. An old report has none."""
     found = SUMMARY.search(text)
     return found.group(1).strip() if found else ""
 
@@ -190,8 +190,8 @@ def shortened(text: str, room: int, name: str) -> str:
 
 
 def prepared(body: str, section: str, text: str, heading: str = "## ", markup: Callable[[str], str] = str) -> str:
-    """A ticket with one section written. What's prepared sits on top, so a rerun replaces it and the original stays once.
-    markup turns Markdown into the ticket's own format: for the new section, and for a section written under the other heading."""
+    """A work item with one section written. What's prepared sits on top, so a rerun replaces it and the original stays once.
+    markup turns Markdown into the work item's own format: for the new section, and for a section written under the other heading."""
     # GitHub hands back a web edit with CRLF, which would hide the headings and nest the sections.
     parts = ORIGINAL_LINE.split(body.replace("\r\n", "\n"), maxsplit=1)
     top, original = parts if len(parts) == 2 else ("", parts[0])
@@ -202,7 +202,7 @@ def prepared(body: str, section: str, text: str, heading: str = "## ", markup: C
 
 
 def noted(body: str, origin: str, text: str, heading: str = "## ", markup: Callable[[str], str] = str) -> str:
-    """A ticket with a note under its own heading for each landing, after all else. A second note from the same landing replaces the first, and the rest stays as it is."""
+    """A work item with a note under its own heading for each landing, after all else. A second note from the same landing replaces the first, and the rest stays as it is."""
     title = f"{heading}Since the design: {origin}"
     block = f"{title}\n\n{markup(text).strip()}"
     body = body.replace("\r\n", "\n")
@@ -211,7 +211,7 @@ def noted(body: str, origin: str, text: str, heading: str = "## ", markup: Calla
 
 
 def taken_over(body: str, origin: str, what: str) -> str:
-    """A ticket with the one line another handed it, under a heading for that origin. A second one replaces that line alone, so what a person wrote below it stays."""
+    """A work item with the one line another handed it, under a heading for that origin. A second one replaces that line alone, so what a person wrote below it stays."""
     title = f"## Taken over from {origin}"
     body = body.replace("\r\n", "\n")
     earlier = re.compile(rf"^{re.escape(title)}[ \t]*$(?:\n+(?!## )[^\n]+)?", re.MULTILINE)
@@ -260,7 +260,7 @@ class GitHubSource:
 
     def __init__(self, repo: Path, label: str) -> None:
         self.repo, self.label = repo, label
-        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them. A closed one is out of the queue, so its delivery label is left out
+        self.guarded: dict[str, list[str]] = {}  # each work item's labels, as guard read them. A closed one is out of the queue, so its delivery label is left out
 
     def ready(self) -> list[str]:
         """What to look at next. It can come from a saved answer, so `left_queue` or `ready_now` decides."""
@@ -304,7 +304,7 @@ class GitHubSource:
         run("gh", "issue", "edit", key, "--title", title, cwd=self.repo)
 
     def note(self, key: str, origin: str, text: str) -> None:
-        """What a part that merged changed for this ticket, under its own heading. The ticket's design stays as it was."""
+        """What a part that merged changed for this work item, under its own heading. The work item's design stays as it was."""
         self.rewrite(key, noted(self.body(key), origin, text))
 
     def hand_on(self, origin: str, target: str, what: str) -> None:
@@ -335,7 +335,7 @@ class GitHubSource:
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{key}/dependencies/blocked_by", "-F", f"issue_id={blocking}", cwd=self.repo)
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), mark: str = "", **_: Any) -> str:
-        """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
+        """An issue for work no work item held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
         dropped = {name.lower() for name in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)}
         kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name.lower() not in dropped]
         for name in dict.fromkeys(kept):
@@ -356,11 +356,11 @@ class GitHubSource:
     def labels(self, key: str) -> list[str]:
         return [n["name"] for n in self._issue(key)["labels"]]
 
-    def get(self, key: str, writers_only: bool = False) -> Ticket:
+    def get(self, key: str, writers_only: bool = False) -> WorkItem:
         i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments,labels", cwd=self.repo)
         comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"] if not writers_only or c["authorAssociation"] in WRITERS]
         body = "\n\n".join([i["body"], *comments])
-        return Ticket(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])), description=i["body"])
+        return WorkItem(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])), description=i["body"])
 
     def opened_by_writer(self, key: str) -> bool:
         return run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}", cwd=self.repo)["author_association"] in WRITERS
@@ -382,7 +382,7 @@ class GitHubSource:
 
     def move(self, key: str, move: str) -> None:
         current = run_json("gh", "issue", "view", key, "--json", "labels", cwd=self.repo)["labels"]
-        stale = [f"{self.label}-{s}" for s in TICKET_MOVES if s != move and f"{self.label}-{s}" in [c["name"] for c in current]]
+        stale = [f"{self.label}-{s}" for s in WORK_ITEM_MOVES if s != move and f"{self.label}-{s}" in [c["name"] for c in current]]
         run("gh", "label", "create", f"{self.label}-{move}", "--force", cwd=self.repo)
         removals = [arg for name in stale for arg in ("--remove-label", name)]
         run("gh", "issue", "edit", key, "--add-label", f"{self.label}-{move}", *removals, cwd=self.repo)
@@ -406,7 +406,7 @@ class GitHubSource:
         return issue["data"]["repository"]["issue"], me
 
     def timeline(self, key: str) -> list[dict[str, Any]]:
-        """Everything GitHub lists on the issue's page, as a later fix may mention the ticket rather than its PR."""
+        """Everything GitHub lists on the issue's page, as a later fix may mention the work item rather than its PR."""
         pages = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}/timeline", "--paginate", "--slurp", cwd=self.repo)
         return [event for page in pages for event in page]
 
@@ -415,13 +415,13 @@ class GitHubSource:
         return [event["label"]["name"] for event in self.timeline(key) if event.get("event") in ("labeled", "unlabeled")]
 
     def queued_at(self, key: str) -> float | None:
-        """When the ticket last got your label, as labelling by hand is also a way into the queue."""
+        """When the work item last got your label, as labelling by hand is also a way into the queue."""
         issue, _ = self._history(key)
         added = [stamp(item["createdAt"]) for item in issue["timelineItems"]["nodes"] if item["__typename"] == "LabeledEvent" and item["label"]["name"] == self.label]
         return max(added, default=None)
 
     def guard(self, key: str, below: str = "") -> str:
-        """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
+        """Below is the blocker whose open PR the work item starts on top of, so it doesn't hold the work item back."""
         issue, me = self._history(key)
         labels = [n["name"] for n in issue.get("labels", {}).get("nodes", [])]
         if "labels" in issue:
@@ -458,7 +458,7 @@ def jira_moves(moves: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
 
 
 class JiraSource:
-    """Tickets assigned to you, carrying both the label and the repo's name."""
+    """Work items assigned to you, carrying both the label and the repo's name."""
 
     def __init__(self, repo_name: str, label: str, skip_statuses: list[str], cfg: dict[str, Any]) -> None:
         self.repo_name, self.label, self.skip = repo_name, label, skip_statuses
@@ -466,7 +466,7 @@ class JiraSource:
         self.unblocked = cfg.get("unblocked", [])
         self.estimate = cfg.get("estimate", "")  # the name of the field that holds the team's estimate, such as T-Shirt Size
         self.base = cfg["base_url"].rstrip("/")
-        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them
+        self.guarded: dict[str, list[str]] = {}  # each work item's labels, as guard read them
         self.email, self.token = cfg["email"], os.environ.get("JIRA_TOKEN") or cfg["token"]
         pair = f"{self.email}:{self.token}".encode()
         self.auth = "Basic " + base64.b64encode(pair).decode()
@@ -528,7 +528,7 @@ class JiraSource:
         return self._call("GET", f"issue/{key}?fields=status")["fields"]["status"]["statusCategory"]["key"] == "done"
 
     def backlog(self, *, every: bool = False) -> list[Item]:
-        # The repo's label is the scope, so new tickets show before anyone is assigned.
+        # The repo's label is the scope, so new work items show before anyone is assigned.
         unclaimed = "" if every else f'labels != "{self.label}-claimed" AND '
         asked = {"jql": f'labels = "{self.repo_name}" AND {unclaimed}statusCategory != Done ORDER BY updated DESC', "fields": "summary,labels,priority", "maxResults": 100}
         page = self._call("GET", f"search/jql?{urllib.parse.urlencode(asked)}")
@@ -593,13 +593,13 @@ class JiraSource:
 
     def create(self, title: str, body: str, *, labels: Sequence[str] = ()) -> str:
         if not self.project:
-            raise KeyError("[jira] needs project to create tickets")
+            raise KeyError("[jira] needs project to create work items")
         fields = {"project": {"key": self.project}, "summary": title, "description": wiki(body), "issuetype": {"name": "Task"}, "labels": [self.repo_name, *labels]}
         return self._call("POST", "issue", {"fields": fields})["key"]
 
     def close(self, key: str, why: str) -> None:
         if "dropped" not in self.moves:
-            raise ValueError("[jira.moves] needs a dropped status to close tickets")
+            raise ValueError("[jira.moves] needs a dropped status to close work items")
         self.report(key, why)
         self.move(key, "dropped")
 
@@ -607,7 +607,7 @@ class JiraSource:
         self._call("PUT", f"issue/{key}", {"update": {"labels": [{"add": label}]}})
 
     def take(self, key: str) -> None:
-        """Delivery only picks up tickets assigned to you. Someone else's stays theirs."""
+        """Delivery only picks up work items assigned to you. Someone else's stays theirs."""
         if not self._call("GET", f"issue/{key}?fields=assignee")["fields"]["assignee"]:
             self._call("PUT", f"issue/{key}/assignee", {"accountId": self._call("GET", "myself")["accountId"]})
 
@@ -617,13 +617,13 @@ class JiraSource:
     def labels(self, key: str) -> list[str]:
         return self._call("GET", f"issue/{key}?fields=labels")["fields"]["labels"]
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         f = self._call("GET", f"issue/{key}?fields=summary,description,comment,attachment,issuetype")["fields"]
         comments = [f"{c['author']['displayName']}: {c['body']}" for c in f["comment"]["comments"]]
         attached = self._attached(f.get("attachment") or [])
         body = "\n\n".join([f.get("description") or "", *self._sections(attached), *comments])
         bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""), requirements_file=attached.get("requirements.md", ""), description=f.get("description") or "")
+        return WorkItem(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""), requirements_file=attached.get("requirements.md", ""), description=f.get("description") or "")
 
     @staticmethod
     def _sections(attached: dict[str, str]) -> list[str]:
@@ -642,7 +642,7 @@ class JiraSource:
         return found
 
     def add_part(self, original: str, blocker: str, title: str, body: str) -> str:
-        """A ticket for one more PR of a design: filed like the original, with its sections attached, and blocked by the PR before it."""
+        """A work item for one more PR of a design: filed like the original, with its sections attached, and blocked by the PR before it."""
         f = self._call("GET", f"issue/{original}?fields=labels,parent,assignee,priority,issuetype,attachment")["fields"]
         fields: dict[str, Any] = {"project": {"key": original.rsplit("-", 1)[0]}, "summary": title, "description": wiki(body), "issuetype": {"id": f["issuetype"]["id"]}, "labels": [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", label_for(self.label))]}
         if f.get("parent"):
@@ -667,7 +667,7 @@ class JiraSource:
             self._call("POST", "issueLink", {"type": {"name": "Blocks"}, "inwardIssue": {"key": blocker}, "outwardIssue": {"key": key}})
 
     def hand_on(self, origin: str, target: str, what: str) -> None:
-        """What another ticket gave this one, under its own heading inside the original, so a later prepare of this ticket keeps it. A rerun replaces it."""
+        """What another work item gave this one, under its own heading inside the original, so a later prepare of this work item keeps it. A rerun replaces it."""
         block = f"h2. Taken over from {origin}\n\n{wiki(what)}"
         earlier = re.compile(rf"^h2\. Taken over from {re.escape(origin)}[ \t]*\n.*?(?=^h2\. |\Z)", re.MULTILINE | re.DOTALL)
         body = self.body(target)
@@ -679,7 +679,7 @@ class JiraSource:
         self.rewrite(key, noted(self.body(key), origin, text, "h2. ", wiki))
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = (), mark: str = "") -> str:
-        """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
+        """A work item for work no work item held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
         f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
         dropped = (self.label, f"{self.label}-claimed", label_for(self.label), *drop)
         kept = [name for name in f["labels"] if name not in dropped]
@@ -707,7 +707,7 @@ class JiraSource:
         return key
 
     def upstream(self, key: str) -> list[tuple[str, str]]:
-        """What each ticket blocking this one agreed, in full, so a handover nobody wrote down still reaches the build."""
+        """What each work item blocking this one agreed, in full, so a handover nobody wrote down still reaches the build."""
         links = self._call("GET", f"issue/{key}?fields=issuelinks")["fields"].get("issuelinks", [])
         found = []
         for blocker in [link["inwardIssue"]["key"] for link in links if link["type"]["inward"] == "is blocked by" and "inwardIssue" in link]:
@@ -734,7 +734,7 @@ class JiraSource:
         if not target:
             return
         # Boards often allow only the next column, so a longer move walks the route. Only forwards
-        # towards a status on it: a ticket never steps along the route to reach one that isn't.
+        # towards a status on it: a work item never steps along the route to reach one that isn't.
         before = self.route[: self.route.index(target)] if target in self.route else []
         for _ in range(len(self.route) + 1):
             options = self._call("GET", f"issue/{key}/transitions?expand=transitions.fields")["transitions"]
@@ -754,12 +754,12 @@ class JiraSource:
         raise ValueError(f"{key} didn't reach {target}")
 
     def at(self, key: str, move: str) -> bool:
-        """Whether the ticket has the move already, as Jira offers no transition to the status it's in."""
+        """Whether the work item has the move already, as Jira offers no transition to the status it's in."""
         target = self.moves.get(move, ("", None))[0]
         return not target or self._call("GET", f"issue/{key}?fields=status")["fields"]["status"]["name"] == target
 
     def forward(self, key: str, move: str) -> None:
-        """A move that only goes forward: a ticket already at or past the status on the route, or off it, stays put."""
+        """A move that only goes forward: a work item already at or past the status on the route, or off it, stays put."""
         target = self.moves.get(move, ("", None))[0]
         if target in self.route:
             status = self._call("GET", f"issue/{key}?fields=status")["fields"]["status"]["name"]
@@ -790,7 +790,7 @@ class JiraSource:
         return [name for entry in self._history(key) for item in entry["items"] if item["field"] == "labels" for side in ("fromString", "toString") for name in (item.get(side) or "").split()]
 
     def queued_at(self, key: str) -> float | None:
-        """When the ticket last got your label, as labelling by hand is also a way into the queue."""
+        """When the work item last got your label, as labelling by hand is also a way into the queue."""
         added = [
             stamp(entry["created"])
             for entry in self._history(key)
@@ -800,7 +800,7 @@ class JiraSource:
         return max(added, default=None)
 
     def guard(self, key: str, below: str = "") -> str:
-        """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
+        """Below is the blocker whose open PR the work item starts on top of, so it doesn't hold the work item back."""
         me = self._call("GET", "myself")["accountId"]
         f = self._call("GET", f"issue/{key}?fields=creator,created,comment,issuelinks,labels")["fields"]
         if "labels" in f:
@@ -859,7 +859,7 @@ class MarkdownSource:
 
     def backlog(self, *, every: bool = False) -> list[Item]:
         ready = [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
-        claimed = sorted(p.stem for p in (self.folder / "claimed").glob("*.md") if every and not p.name.endswith(".log.md"))  # `report` keeps its log beside the ticket
+        claimed = sorted(p.stem for p in (self.folder / "claimed").glob("*.md") if every and not p.name.endswith(".log.md"))  # `report` keeps its log beside the work item
         # Held proposals are listed so a sweep doesn't propose them again, but they aren't queued: nothing will build them until you move them.
         return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in dict.fromkeys([*self.triage(), *claimed])]
 
@@ -915,10 +915,10 @@ class MarkdownSource:
     def labels(self, key: str) -> list[str]:
         return []
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         body = self.body(key)
         heading = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-        return Ticket(key, heading[1] if heading else key, body, str(self._file(key)))
+        return WorkItem(key, heading[1] if heading else key, body, str(self._file(key)))
 
     def release(self, key: str) -> None:
         """Move a held proposal up into the folder, which is what makes it ready. An intent of that name already there or claimed stays as it is, and the proposal stays held."""
@@ -1015,9 +1015,9 @@ class CommandSource:
         claimed = {p.stem: self._saved(p.stem) for p in sorted(self.saved.glob("*.open")) if every}
         return [Item(key, one["title"], one["labels"], key in listed) for key, one in (claimed | listed).items()]
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         one = self._item(key)
-        return Ticket(key, one["title"], one["body"])
+        return WorkItem(key, one["title"], one["body"])
 
     def body(self, key: str) -> str:
         return str(self._item(key)["body"])
@@ -1043,7 +1043,7 @@ class CommandSource:
     def guard(self, key: str, below: str = "") -> str:
         if self.trusted:
             return ""
-        return f"{self.name}'s items are other people's words: set trusted = true on its entry to run them, or start one with --override"
+        return f"{self.name}'s items are other people's words: set trusted = true on its entry to run them, or start one with --over-cap"
 
     def closed(self, key: str) -> bool:
         return False  # an item the script stops listing after its claim is normal
@@ -1052,7 +1052,7 @@ class CommandSource:
         raise ToolError(f"{self.name}: a command source's items can't be edited")
 
     def create(self, title: str, body: str, **_: Any) -> str:
-        raise ToolError(f"{self.name}: a command source can't file tickets")
+        raise ToolError(f"{self.name}: a command source can't file work items")
 
     def report(self, key: str, text: str) -> None:
         pass
@@ -1106,9 +1106,9 @@ class PullRequestSource:
             return "it comes from a fork, and forks never run"
         return "" if pr["state"] == "OPEN" else f"it is {pr['state'].lower()}"
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         pr = self.details(key)
-        return Ticket(key, pr["title"], pr["body"], pr["url"])
+        return WorkItem(key, pr["title"], pr["body"], pr["url"])
 
     def closed(self, key: str) -> bool:
         return self.details(key)["state"] != "OPEN"
@@ -1164,7 +1164,7 @@ class PullRequestSource:
 
 
 BOT_CLAIM = " (bot: a claim to check)"
-REVIEW_CLAIM = "(independent review: a claim to check)"
+REVIEW_CLAIM = "(second AI review: a claim to check)"
 PERMISSIONS: dict[tuple[str, str], bool] = {}  # who can write, by repo path and login. Each command and tick is its own process, so it lasts that long
 
 
@@ -1220,7 +1220,7 @@ class ReplySource(PullRequestSource):
             return "it isn't your PR"
         return super().guard(key)
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         pr = self.details(key)
         trusted, others = self.said(key)
         says = lambda node: _who(node) + (BOT_CLAIM if (node["author"] or {}).get("__typename") == "Bot" else "")  # noqa: E731
@@ -1235,7 +1235,7 @@ class ReplySource(PullRequestSource):
             parts += [f"## Thread on {thread['path']}:{thread['line'] or 'outdated'}, answered with comment {thread['answer']}", *(f"{says(n)}: {n['body']}" for n in thread["notes"])]
         context = [f"{_who(n)} on the PR: {n['body']}" for n in [*others["reviews"], *others["comments"]]]
         context += [f"{_who(n)} on {t['path']}:{t['line'] or 'outdated'}: {n['body']}" for t in others["threads"] for n in t["notes"]]
-        return Ticket(key, pr["title"], "\n\n".join(parts), pr["url"], "\n\n".join(context))
+        return WorkItem(key, pr["title"], "\n\n".join(parts), pr["url"], "\n\n".join(context))
 
     def reply(self, key: str, comment: int | None, text: str) -> None:
         if comment is None:
@@ -1245,14 +1245,14 @@ class ReplySource(PullRequestSource):
 
 
 class IndependentSource(PullRequestSource):
-    """A drafted PR read against the ticket that asked for it, and nothing the run that built it wrote."""
+    """A drafted PR read against the work item that asked for it, and nothing the run that built it wrote."""
 
-    def __init__(self, repo: Path, ticket: Callable[[], Ticket]) -> None:
+    def __init__(self, repo: Path, work_item: Callable[[], WorkItem]) -> None:
         super().__init__(repo)
-        self.ticket = ticket
+        self.work_item=work_item
 
-    def get(self, key: str) -> Ticket:
-        return self.ticket()
+    def get(self, key: str) -> WorkItem:
+        return self.work_item()
 
 
 class CheckSource(IndependentSource):
@@ -1268,15 +1268,15 @@ class CheckSource(IndependentSource):
 class CiSource(ReplySource):
     """Your own PR with failing checks. The agent reads them itself, with whatever the repo's CI uses."""
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         return PullRequestSource.get(self, key)
 
 
 class PrepareSource:
-    """A talk about a ticket. It reads the ticket, and changes it only through publish and signed, which your go calls."""
+    """A talk about a work item. It reads the work item, and changes it only through publish and signed, which your go calls."""
 
-    def __init__(self, ticket: EditableSource, labels: dict[str, str]) -> None:
-        self.ticket, self.names = ticket, labels
+    def __init__(self, work_item: EditableSource, labels: dict[str, str]) -> None:
+        self.work_item, self.names = work_item, labels
 
     def _key(self, key: str) -> str:
         return key.removeprefix("prep-")
@@ -1291,46 +1291,46 @@ class PrepareSource:
         return self.names.get(f"{risk}_risk", f"risk-{risk}")  # plain `medium` is size M's
 
     def guard(self, key: str) -> str:
-        return "the ticket is closed." if self.ticket.closed(self._key(key)) else ""
+        return "the work item is closed." if self.work_item.closed(self._key(key)) else ""
 
-    def get(self, key: str) -> Ticket:
-        return self.ticket.get(self._key(key))
+    def get(self, key: str) -> WorkItem:
+        return self.work_item.get(self._key(key))
 
     def closed(self, key: str) -> bool:
-        return self.ticket.closed(self._key(key))
+        return self.work_item.closed(self._key(key))
 
-    def vetted(self, key: str) -> Ticket:
-        """The ticket as a rating reads it. On GitHub, only comments by people with a part in the repo are in it."""
-        source, bare = owner(self.ticket, self._key(key))
+    def vetted(self, key: str) -> WorkItem:
+        """The work item as a rating reads it. On GitHub, only comments by people with a part in the repo are in it."""
+        source, bare = owner(self.work_item, self._key(key))
         return source.get(bare, writers_only=True) if isinstance(source, GitHubSource) else source.get(bare)
 
     def from_outside(self, key: str) -> bool:
         """Whether someone with no part in the repo opened it, which only GitHub says."""
-        source, bare = owner(self.ticket, self._key(key))
+        source, bare = owner(self.work_item, self._key(key))
         return isinstance(source, GitHubSource) and not source.opened_by_writer(bare)
 
     def stages(self, key: str) -> list[str]:
-        """How far the ticket has been signed off, in the plain names pipelines use."""
-        found = self.ticket.labels(self._key(key))
+        """How far the work item has been signed off, in the plain names pipelines use."""
+        found = self.work_item.labels(self._key(key))
         return [stage for stage in STAGES if self._label(stage) in found]
 
     def size(self, key: str) -> str:
-        """The size the ticket is labelled, or none where it has no size label or several."""
+        """The size the work item is labelled, or none where it has no size label or several."""
         return self._one(key, "size")
 
     def set_size(self, key: str, size: str) -> None:
         self._set(key, size, SIZES, self._size_label)
 
     def risk(self, key: str) -> str:
-        """The risk the ticket is labelled, or none, as with size."""
+        """The risk the work item is labelled, or none, as with size."""
         return self._one(key, "risk")
 
     def set_risk(self, key: str, risk: str) -> None:
         self._set(key, risk, RISKS, self._risk_label)
 
     def lacks(self, key: str, size: str = "", risk: str = "") -> str:
-        """Why work can't start on the ticket, or nothing. A size or risk you chose counts as its label."""
-        return self.unrated(self.ticket.labels(self._key(key)), size, risk)
+        """Why work can't start on the work item, or nothing. A size or risk you chose counts as its label."""
+        return self.unrated(self.work_item.labels(self._key(key)), size, risk)
 
     def unrated(self, labels: Sequence[str], size: str = "", risk: str = "") -> str:
         chosen = {"size": size, "risk": risk}
@@ -1354,127 +1354,127 @@ class PrepareSource:
 
     def once_labelled(self, key: str) -> set[str] | None:
         """Size, risk or both, where such a label was ever put on or taken off. None with no history of labels."""
-        source, bare = owner(self.ticket, self._key(key))
+        source, bare = owner(self.work_item, self._key(key))
         if not (read := getattr(source, "label_history", None)):
             return None
         return {kind for kind, found in self.held(read(bare)).items() if found}
 
     def _one(self, key: str, kind: str) -> str:
-        held = self.held(self.ticket.labels(self._key(key)))[kind]
+        held = self.held(self.work_item.labels(self._key(key)))[kind]
         return held[0] if len(held) == 1 else ""
 
     def _set(self, key: str, value: str, choices: tuple[str, ...], label: Callable[[str], str]) -> None:
-        ticket = self._key(key)
+        work_item = self._key(key)
         others = {label(other).lower() for other in choices if other != value}
-        for name in self.ticket.labels(ticket):
+        for name in self.work_item.labels(work_item):
             if name.lower() in others:
-                self.ticket.untag(ticket, name)
-        self.ticket.tag(ticket, label(value))
+                self.work_item.untag(work_item, name)
+        self.work_item.tag(work_item, label(value))
 
     def analysis(self, key: str) -> bool:
-        """Whether the ticket carries the analysis label, which runs the analysis pipeline."""
-        return self._label("analysis") in self.ticket.labels(self._key(key))
+        """Whether the work item carries the analysis label, which runs the analysis pipeline."""
+        return self._label("analysis") in self.work_item.labels(self._key(key))
 
     def in_queue(self, key: str) -> bool:
-        """Whether the ticket carries the delivery label."""
-        label = getattr(owner(self.ticket, self._key(key))[0], "label", "")
-        return bool(label) and label in self.ticket.labels(self._key(key))
+        """Whether the work item carries the delivery label."""
+        label = getattr(owner(self.work_item, self._key(key))[0], "label", "")
+        return bool(label) and label in self.work_item.labels(self._key(key))
 
     def sign(self, key: str, stage: str) -> None:
-        """A stage signed off with nothing to write on the ticket."""
-        self.ticket.tag(self._key(key), self._label(stage))
+        """A stage signed off with nothing to write on the work item."""
+        self.work_item.tag(self._key(key), self._label(stage))
 
     def publish(self, key: str, section: str, text: str, stage: str) -> None:
-        source, ticket = owner(self.ticket, self._key(key))
+        source, work_item = owner(self.work_item, self._key(key))
         summary, name = summary_of(text), f"{section.lower()}.md"
         if isinstance(source, JiraSource) and summary:
-            # A person reads the map on the ticket. The agent that builds reads the attachment in full.
-            source.attach(ticket, name, text)
-            source.rewrite(ticket, prepared(source.body(ticket), section, f"{summary}\n\nThe full {section.lower()} is in the attachment {name}.", "h2. ", wiki))
+            # A person reads the map on the work item. The agent that builds reads the attachment in full.
+            source.attach(work_item, name, text)
+            source.rewrite(work_item, prepared(source.body(work_item), section, f"{summary}\n\nThe full {section.lower()} is in the attachment {name}.", "h2. ", wiki))
         elif summary:
-            source.rewrite(ticket, prepared(source.body(ticket), section, f"{summary}\n\n<details>\n<summary>The full {section.lower()}</summary>\n\n{text.strip()}\n\n</details>"))
+            source.rewrite(work_item, prepared(source.body(work_item), section, f"{summary}\n\n<details>\n<summary>The full {section.lower()}</summary>\n\n{text.strip()}\n\n</details>"))
         elif isinstance(source, JiraSource):
-            body = source.body(ticket)
+            body = source.body(work_item)
             written = prepared(body, section, text, "h2. ", wiki)
             if len(written) > JIRA_ROOM:
-                source.attach(ticket, name, text)
+                source.attach(work_item, name, text)
                 written = prepared(body, section, shortened(wiki(text), JIRA_ROOM - len(prepared(body, section, "", "h2. ", wiki)), name), "h2. ")
-            source.rewrite(ticket, written)
+            source.rewrite(work_item, written)
         else:
-            source.rewrite(ticket, prepared(source.body(ticket), section, text))
-        source.tag(ticket, self._label(stage))
+            source.rewrite(work_item, prepared(source.body(work_item), section, text))
+        source.tag(work_item, self._label(stage))
 
     def signed(self, key: str, text: str) -> None:
-        self.ticket.report(self._key(key), text)
+        self.work_item.report(self._key(key), text)
 
     def estimate_choices(self, key: str) -> list[str]:
-        source, ticket = owner(self.ticket, self._key(key))
-        return source.estimate_choices(ticket) if isinstance(source, JiraSource) else []
+        source, work_item = owner(self.work_item, self._key(key))
+        return source.estimate_choices(work_item) if isinstance(source, JiraSource) else []
 
     def set_estimate(self, key: str, value: str) -> None:
-        source, ticket = owner(self.ticket, self._key(key))
+        source, work_item = owner(self.work_item, self._key(key))
         if isinstance(source, JiraSource):
-            source.set_estimate(ticket, value)
+            source.set_estimate(work_item, value)
 
     def fill_small_estimate(self, key: str) -> None:
-        source, ticket = owner(self.ticket, self._key(key))
+        source, work_item = owner(self.work_item, self._key(key))
         if isinstance(source, JiraSource):
-            source.fill_small_estimate(ticket)
+            source.fill_small_estimate(work_item)
 
     def retitle(self, key: str, title: str) -> None:
-        if retitle := getattr(self.ticket, "retitle", None):
+        if retitle := getattr(self.work_item, "retitle", None):
             retitle(self._key(key), title)
 
     def add_part(self, key: str, blocker: str, title: str, body: str) -> str:
-        if not (add := getattr(self.ticket, "add_part", None)):
-            raise ToolError("this source can't file a ticket for each PR")
+        if not (add := getattr(self.work_item, "add_part", None)):
+            raise ToolError("this source can't file a work item for each PR")
         return add(self._key(key), self._key(blocker), title, body)
 
     def link_part(self, key: str, blocker: str, part: str) -> None:
-        if link := getattr(self.ticket, "link_part", None):
+        if link := getattr(self.work_item, "link_part", None):
             link(self._key(key), self._key(blocker), part)
 
     def hand_on(self, key: str, target: str, what: str) -> None:
-        if not (hand_on := getattr(self.ticket, "hand_on", None)):
-            raise ToolError("this source can't hand work to another ticket")
+        if not (hand_on := getattr(self.work_item, "hand_on", None)):
+            raise ToolError("this source can't hand work to another work item")
         hand_on(self._key(key), target, what)
 
     def names_file(self, key: str, target: str) -> bool:
-        """Whether a handover names a file in the ticket's own folder, as a file's key has no number to tell it by."""
-        source, _ = owner(self.ticket, self._key(key))
+        """Whether a handover names a file in the work item's own folder, as a file's key has no number to tell it by."""
+        source, _ = owner(self.work_item, self._key(key))
         return isinstance(source, MarkdownSource) and source.has(target.removeprefix(f"{self._key(key).partition(':')[0]}:"))
 
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
-        if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
-            raise ToolError("this source can't file a ticket for work handed on")
+        if not (hand_on_new := getattr(self.work_item, "hand_on_new", None)):
+            raise ToolError("this source can't file a work item for work handed on")
         drop = [*(self._label(stage) for stage in STAGES), *(name for name in (*map(self._size_label, SIZES), *map(self._risk_label, RISKS)) if name not in fields.get("labels", ())), PRIORITY]  # or it spreads to work nobody put first
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:
-        return getattr(self.ticket, "upstream", lambda key: [])(self._key(key))
+        return getattr(self.work_item, "upstream", lambda key: [])(self._key(key))
 
     def queued(self) -> list[str]:
-        found = _ready_now(self.ticket)
-        # The queue's order is saved from this, so a list with a source missing would lose those tickets their places.
-        if failed := failures(self.ticket):
+        found = _ready_now(self.work_item)
+        # The queue's order is saved from this, so a list with a source missing would lose those work items their places.
+        if failed := failures(self.work_item):
             raise ToolError(together(failed))
         return found
 
     def enqueue(self, key: str) -> None:
-        if isinstance(inbox := owner(self.ticket, self._key(key))[0], MarkdownSource):
-            if inbox.held_beside(name := owner(self.ticket, self._key(key))[1]):
+        if isinstance(inbox := owner(self.work_item, self._key(key))[0], MarkdownSource):
+            if inbox.held_beside(name := owner(self.work_item, self._key(key))[1]):
                 raise ToolError(f"{inbox.folder / 'held' / f'{name}.md'} and {inbox.folder / f'{name}.md'} are both there: close or rename one, and nothing was queued")
             inbox.release(name)  # queueing a held proposal is you triaging it, or nothing would build it
-        if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):  # a folder of intent files has no queue to join
-            self.ticket.tag(self._key(key), label)
-        if take := getattr(self.ticket, "take", None):
+        if label := getattr(owner(self.work_item, self._key(key))[0], "label", ""):  # a folder of intent files has no queue to join
+            self.work_item.tag(self._key(key), label)
+        if take := getattr(self.work_item, "take", None):
             take(self._key(key))
-        if move := getattr(self.ticket, "move", None):  # a skipped status, such as Backlog, hides a ticket from the timer
+        if move := getattr(self.work_item, "move", None):  # a skipped status, such as Backlog, hides a work item from the timer
             move(self._key(key), "queued")
 
     def dequeue(self, key: str) -> None:
-        if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):
-            self.ticket.untag(self._key(key), label)
+        if label := getattr(owner(self.work_item, self._key(key))[0], "label", ""):
+            self.work_item.untag(self._key(key), label)
 
     def ready(self) -> list[str]:
         return []
@@ -1496,53 +1496,53 @@ class PrepareSource:
 
     def move(self, key: str, move: str) -> None:
         # A talk isn't delivery, so the only move is your yes to the design, and only on a board that has the status for it.
-        if move == "designed" and (forward := getattr(self.ticket, "forward", None)):
+        if move == "designed" and (forward := getattr(self.work_item, "forward", None)):
             forward(self._key(key), move)
 
 
 class SweepSource:
-    """A scheduled look at a repo. It has no ticket of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
+    """A scheduled look at a repo. It has no work item of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
 
-    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "", labels: dict[str, str] | None = None) -> None:
-        self.tickets, self.name, self.declined, self.into, self.names = tickets, name, declined, into, labels or {}  # into: the prefix of the source a proposal is filed in
+    def __init__(self, work_items: EditableSource, name: str, declined: list[str], into: str = "", labels: dict[str, str] | None = None) -> None:
+        self.work_items, self.name, self.declined, self.into, self.names = work_items, name, declined, into, labels or {}  # into: the prefix of the source a proposal is filed in
 
     def _all(self, *, stored: bool) -> list[Item]:
-        items = _backlog(self.tickets, stored=stored)
-        # A sweep that can't see every ticket would propose ones you already have.
-        if failed := failures(self.tickets):
+        items = _backlog(self.work_items, stored=stored)
+        # A sweep that can't see every work item would propose ones you already have.
+        if failed := failures(self.work_items):
             raise ToolError(together(failed))
         return items
 
     def out_of_reach(self, key: str) -> str:
-        """Why a ticket can't be touched, or nothing."""
+        """Why a work item can't be touched, or nothing."""
         found = next((item for item in self._all(stored=False) if item.key == key), None)
         if found is None:
             return "it's no longer open, or it's claimed"
         if found.queued:
             return "it's queued"
-        tickets, bare = owner(self.tickets, key)
+        work_items, bare = owner(self.work_items, key)
         # A comment on a held proposal would go to a log you don't triage from, so it's left for you.
-        return "it's held for you to triage" if isinstance(tickets, MarkdownSource) and (tickets.folder / "held" / f"{bare}.md").exists() else ""
+        return "it's held for you to triage" if isinstance(work_items, MarkdownSource) and (work_items.folder / "held" / f"{bare}.md").exists() else ""
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         # Queued work is yours, so a sweep can't reach it, but it's listed so that it isn't proposed again.
-        tickets = [f"- {item.key}: {item.title}{' (queued)' if item.queued else ''}" for item in self._all(stored=True)] or ["None."]
+        work_items = [f"- {item.key}: {item.title}{' (queued)' if item.queued else ''}" for item in self._all(stored=True)] or ["None."]
         declined = [f"- {title}" for title in self.declined] or ["None."]
-        return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
+        return WorkItem(key, f"{self.name} sweep", "\n".join(["Open work items:", *work_items, "", "Declined before:", *declined]))
 
     def create(self, title: str, body: str, size: str = "", risk: str = "") -> str:
-        labels = PrepareSource(self.tickets, self.names).rating(size, risk)  # filed with it, as a retry after a failed tag would file twice
+        labels = PrepareSource(self.work_items, self.names).rating(size, risk)  # filed with it, as a retry after a failed tag would file twice
         text = f"{body}\n\nProposed by workshop's {self.name} sweep."
-        if isinstance(self.tickets, MultiSource):
-            return self.tickets.create(title, text, into=self.into, hold=True, labels=labels)
+        if isinstance(self.work_items, MultiSource):
+            return self.work_items.create(title, text, into=self.into, hold=True, labels=labels)
         # A proposal in a Markdown inbox waits there for you to triage, as you've said yes to filing it, not to building it.
-        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text, labels=labels)
+        return self.work_items.create(title, text, hold=True) if isinstance(self.work_items, MarkdownSource) else self.work_items.create(title, text, labels=labels)
 
-    def close_ticket(self, key: str, why: str) -> None:
-        self.tickets.close(key, why)
+    def close_work_item(self, key: str, why: str) -> None:
+        self.work_items.close(key, why)
 
     def comment(self, key: str, text: str) -> None:
-        self.tickets.report(key, text)
+        self.work_items.report(key, text)
 
     def guard(self, key: str) -> str:
         return ""
@@ -1551,11 +1551,11 @@ class SweepSource:
         return False
 
     def filed_closed(self, key: str) -> bool:
-        """Whether a ticket in the tracker is closed. Markdown's `closed` is always False for the sake of runs, so there the file in closed/ says it."""
-        tickets, key = owner(self.tickets, key)
-        if isinstance(tickets, MarkdownSource):
-            return (tickets.folder / "closed" / f"{key}.md").exists() and not tickets.has(key)  # filed again under the same title, it's open
-        return tickets.closed(key)
+        """Whether a work item in the tracker is closed. Markdown's `closed` is always False for the sake of runs, so there the file in closed/ says it."""
+        work_items, key = owner(self.work_items, key)
+        if isinstance(work_items, MarkdownSource):
+            return (work_items.folder / "closed" / f"{key}.md").exists() and not work_items.has(key)  # filed again under the same title, it's open
+        return work_items.closed(key)
 
     def ready(self) -> list[str]:
         return []
@@ -1581,7 +1581,7 @@ class SweepSource:
 
 # Each kind a repo's `sources` can list, with the prefix its keys get unless the entry names one.
 PREFIXES = {"github": "gh", "jira": "jira", "markdown": "md", "command": "cmd"}
-RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep", "rev"}  # runs that are no ticket start their keys with these
+RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep", "rev"}  # runs that are no work item start their keys with these
 
 
 def _prefix(entry: dict[str, Any]) -> str:
@@ -1640,14 +1640,14 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
 
 
 def for_key(repo: dict[str, Any], key: str) -> dict[str, Any]:
-    """The repo's table as it applies to one ticket, with the pipeline its source names, if it names one."""
+    """The repo's table as it applies to one work item, with the pipeline its source names, if it names one."""
     prefix = key.partition(":")[0]
     found = next((entry for entry in repo.get("sources", []) if _prefix(entry) == prefix), {})
     return repo | {"pipeline": found["pipeline"]} if "pipeline" in found else repo
 
 
 def needs_labels(repo: dict[str, Any], key: str = "") -> bool:
-    """Whether the ticket must have a size and a risk label to start. With no key, it's one not filed yet, which goes to the first source."""
+    """Whether the work item must have a size and a risk label to start. With no key, it's one not filed yet, which goes to the first source."""
     entries = repo.get("sources", [repo])
     entry = next((one for one in entries if "sources" in repo and _prefix(one) == key.partition(":")[0]), entries[0])
     provider = entry.get("provider", entry.get("source"))
@@ -1665,7 +1665,7 @@ class MultiSource:
         # A command and its trusted come from the entry alone, so a repo-level trusted can't opt in every source at once.
         self.tables = {_prefix(entry): shared | entry | {"source": entry["provider"]} | ({"prefix": _prefix(entry), "trusted": entry.get("trusted", False)} if entry["provider"] == "command" else {}) for entry in repo["sources"]}
         self.failed: dict[str, str] = {}  # why each source the last ready, held or backlog couldn't read failed
-        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as its source's guard read them
+        self.guarded: dict[str, list[str]] = {}  # each work item's labels, as its source's guard read them
 
     def child(self, prefix: str) -> EditableSource:
         return make_source(self.name, self.tables[prefix], self.jira)
@@ -1711,7 +1711,7 @@ class MultiSource:
         child = self.child(prefix)
         return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body, **more))
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str) -> WorkItem:
         source, bare = self.owner(key)
         return replace(source.get(bare), key=key)
 
@@ -1736,7 +1736,7 @@ class MultiSource:
         if not below:
             reason = source.guard(bare)
         else:
-            reason = source.guard(bare, below.removeprefix(f"{key.partition(':')[0]}:"))  # type: ignore[call-arg]  # only ticket sources stack
+            reason = source.guard(bare, below.removeprefix(f"{key.partition(':')[0]}:"))  # type: ignore[call-arg]  # only work item sources stack
         if bare in (read := getattr(source, "guarded", {})):
             self.guarded[key] = read[bare]
         return reason
@@ -1823,7 +1823,7 @@ class MultiSource:
     def add_part(self, key: str, blocker: str, title: str, body: str) -> str:
         add, bare = self._optional(key, "add_part")
         if not add:
-            raise ToolError("this source can't file a ticket for each PR")
+            raise ToolError("this source can't file a work item for each PR")
         prefix = key.partition(":")[0]
         told = FILED
         with filing(lambda part: told(self.key(prefix, part))):
@@ -1838,19 +1838,19 @@ class MultiSource:
     def hand_on(self, key: str, target: str, what: str) -> None:
         hand_on, bare = self._optional(key, "hand_on")
         if not hand_on:
-            raise ToolError("this source can't hand work to another ticket")
+            raise ToolError("this source can't hand work to another work item")
         hand_on(bare, target.removeprefix(f"{key.partition(':')[0]}:"), what)
 
     def note(self, key: str, origin: str, text: str) -> None:
         note, bare = self._optional(key, "note")
         if not note:
-            raise ToolError("this source can't add a note to a ticket")
+            raise ToolError("this source can't add a note to a work item")
         note(bare, origin, text)
 
     def hand_on_new(self, key: str, repo: str, title: str, what: str, drop: list[str], **fields: Any) -> str:
         hand_on_new, bare = self._optional(key, "hand_on_new")
         if not hand_on_new:
-            raise ToolError("this source can't file a ticket for work handed on")
+            raise ToolError("this source can't file a work item for work handed on")
         return self.key(key.partition(":")[0], hand_on_new(bare, repo, title, what, drop, **fields))
 
 
@@ -1860,18 +1860,18 @@ def owner(source: Any, key: str) -> tuple[Any, str]:
 
 
 def _ready_now(source: Any) -> list[str]:
-    """The ready tickets with no saved answer. Only GitHub's list can come from one."""
+    """The ready work items with no saved answer. Only GitHub's list can come from one."""
     return source.ready_now() if isinstance(source, GitHubSource | MultiSource) else source.ready()
 
 
 def _backlog(source: Any, *, stored: bool, every: bool = False) -> list[Item]:
-    """The open tickets. Only GitHub's list can come from a saved answer. With `every`, claimed ones and those past the usual cap are in it."""
+    """The open work items. Only GitHub's list can come from a saved answer. With `every`, claimed ones and those past the usual cap are in it."""
     saved = {"stored": stored} if isinstance(source, GitHubSource | MultiSource) else {}
     return source.backlog(**saved, **({"every": True} if every else {}))
 
 
 def left_queue(source: Any, key: str) -> str:
-    """Why a ticket the list called ready may not start or be rated, by what guard read of it, or nothing. features/github_limit.md"""
+    """Why a work item the list called ready may not start or be rated, by what guard read of it, or nothing. features/github_limit.md"""
     held, labels = owner(source, key)[0], source.guarded.get(key) if isinstance(source, GitHubSource | MultiSource) else None
     if labels is None or not isinstance(held, GitHubSource) or held.label.lower() in (label.lower() for label in labels):
         return ""
@@ -1879,7 +1879,7 @@ def left_queue(source: Any, key: str) -> str:
 
 
 def takes_labels(source: Any, key: str) -> bool:
-    """Whether workshop can label the ticket. It can't in a Markdown folder or from a `command` source."""
+    """Whether workshop can label the work item. It can't in a Markdown folder or from a `command` source."""
     return not isinstance(owner(source, key)[0], (MarkdownSource, CommandSource))
 
 

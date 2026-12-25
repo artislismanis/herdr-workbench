@@ -136,18 +136,18 @@ def _since_claim(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
-    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0."""
+    """This run's dollars by step, largest first, the Operator's looks included. An unpriced round counts as 0."""
     found: Counter[str] = Counter()
     for e in _since_claim(events):
         found[e["step"]] += e["usd"] or 0
     return dict(found.most_common())
 
 
-WORKSTREAM_LEAD = "workstream-lead"  # a session of the person's about the whole workstream: it has a cap of its own, so it isn't the run's budget
+WORKSTREAM_LEAD = "lead"  # a session of the person's about the whole workstream: it has a cap of its own, so it isn't the run's budget
 
 
 def total(events: Iterable[dict[str, Any]]) -> float:
-    """What this run has spent against its budget, to the 4 places a round is logged to, so a sum that shows as the budget counts as it. The workstream lead's rounds are shown beside it but not counted."""
+    """What this run has spent against its budget, to the 4 places a round is logged to, so a sum that shows as the budget counts as it. The Lead's rounds are shown beside it but not counted."""
     return round(sum(usd for step, usd in by_step(events).items() if step != WORKSTREAM_LEAD), 4)
 
 

@@ -15,10 +15,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import followups, hidden, stopcards, ticket_copy
+from . import followups, hidden, stopcards, work_item_copy
 from .backlog import SNAPSHOT
 from .boardlog import OWN, Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Landing, Line, Row, Span, Standing, Work, ago, backlog, log_figures, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Landing, Line, Row, Span, Standing, Work, ago, backlog, log_figures, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, work_item_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
@@ -81,12 +81,12 @@ LEAD = ord("L")
 UPDATE_KEY = ord("u")
 SNOOZE = ord("z")
 SHOW = ord("s")  # the list under Done lately, or under Snoozed on Now
-SIZE = "size"  # the command that reads a ticket's size before it's asked
+SIZE = "size"  # the command that reads a work item's size before it's asked
 CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next question
 CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
 SNOOZE_NOW = "snooze"  # kept on the board: it only writes a file
 CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
-DECIDE = "decide"  # answers a question from the Lead, by its number
+DECIDE = "decide"  # answers a question from the Principal, by its number
 CHOOSE_BACK = "choose-back"  # which step the card of steps picked, sent as `send-to`
 RENEWED = ("re-review", "new commits")
 LINK_KEYS = {"report": (18, "^R"), "diff": (4, "^D"), "run": (7, "^G")}  # control codes, as a letter or digit would type into your answer
@@ -121,7 +121,7 @@ def you_typed(words: tuple[str, ...]) -> str:
 
 
 
-# What each size means, and the flag that prepares a ticket that way.
+# What each size means, and the flag that prepares a work item that way.
 SIZE_CHOICES = {"S": ("S  No talk unless the risk is high", "--small"), "M": ("M  One talk, two at high risk", "--medium"), "L": ("L  Two talks", "--large")}
 RISK_CHOICES = {level: (level, f"--{level}-risk") for level in RISKS}
 ANSWER = ord("a")
@@ -171,7 +171,7 @@ class Board:
         self.refused: list[str] = []  # runs whose queued answer was refused, for the screen's thread to draw
         self.checks: dict[tuple[str, ...], tuple[tuple[str, ...], Callable[[], None] | None, tuple[str, ...], tuple[str, Ask | None] | None]] = {}  # a command's stop, log, your words, and what follows it
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
-        self.rating: dict[str, Any] = {}  # what was found for the ticket whose size is being asked
+        self.rating: dict[str, Any] = {}  # what was found for the work item whose size is being asked
         self.moved: tuple[str, str] | None = None  # a PR whose merge was refused, and its head now, to ask about again
         self.reasked: set[str] = set()  # asked about again since you last pressed M on it
         self.series = False  # several decisions, answered one card at a time
@@ -295,7 +295,7 @@ class Board:
 
     def title(self, run: Run) -> str:
         """Read again only where the brief has changed, as a list asks for each row's on every draw."""
-        brief = self.store.folder(run) / "brief.md"
+        brief = self.store.folder(run) / "work-item.md"
         try:
             info = os.stat(brief)
         except FileNotFoundError:
@@ -307,11 +307,11 @@ class Board:
         return kept[1]
 
     def brief(self, run: Run) -> str:
-        path = self.store.files(run) / "brief.md"
+        path = self.store.files(run) / "work-item.md"
         return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
     def reports(self, run: Run) -> tuple[str, ...]:
-        found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-") and p.name not in (WHERE, ticket_copy.FILE)]
+        found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-") and p.name not in (WHERE, work_item_copy.FILE)]
         return tuple(str(p) for p in sorted(found, key=lambda p: p.lstat().st_mtime, reverse=True))
 
     def panelled(self, width: int) -> bool:
@@ -350,7 +350,7 @@ class Board:
                 pass  # a checkout that's gone has no diff to open
         return (*found, ("run", ""))
 
-    def ticket(self, ref: tuple[str, str] | None) -> dict[str, Any] | None:
+    def work_item(self, ref: tuple[str, str] | None) -> dict[str, Any] | None:
         if not ref or ref[0] != "#ticket":
             return None
         repo, _, key = ref[1].partition("/")
@@ -386,8 +386,8 @@ class Board:
         return [*[("a answer", ANSWER), ("t talk", TALK_FIRST)] * bool(one is None or one.cards), *[("v report", REPORT)] * bool(self.step_file(run)), *[(f"{key} diff", code)] * bool(run.worktree and run.pane)]
 
     def story(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
-        if (item := self.ticket(ref)) and ref:
-            return ticket_view(ref[1], item, self.skipped, width)
+        if (item := self.work_item(ref)) and ref:
+            return work_item_view(ref[1], item, self.skipped, width)
         if ref and ref[0] == "#shipped":
             from .features import shipped  # here, as `workshop update` loads no feature file
 
@@ -398,7 +398,7 @@ class Board:
         if run is None:
             return []
         events = list(self.log.by_run.get(ref, ()))
-        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
+        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.stands == "finished" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
 
     def budget(self, run: Run, events: list[dict[str, Any]]) -> str:
         found = self.engine.budget(run, events)
@@ -407,7 +407,7 @@ class Board:
     def alive(self, run: Run, width: int) -> list[Line]:
         """What the running step last did, read from files only, so a redraw costs nothing."""
         step = run.current
-        if run.status != "running" or step is None or not run.phase:
+        if run.stands != "working" or step is None or not run.phase:
             return []
         now, files = time.time(), self.store.files(run)
         try:
@@ -642,8 +642,8 @@ class Board:
         if key == CLAIM and (found := self.claimable(lines)):
             self.send("claim", named(found))
             return True
-        if key == QUEUE_KEY and (ticket := self.queueable(lines)):
-            self.send("queue", ticket)
+        if key == QUEUE_KEY and (work_item := self.queueable(lines)):
+            self.send("queue", work_item)
             self.send("refresh")  # the row moves once the backlog is read again
             return True
         if key == PREPARE and self.tab == BACKLOG:
@@ -703,11 +703,11 @@ class Board:
         elif key == ord("o") and (url := self.link(lines)):
             self.open_link(url)
             ref = self.open or self.selected(lines)
-            self.record.opened(self.owner(ref), "tickets" if self.ticket(ref) else "diffs")
+            self.record.opened(self.owner(ref), "tickets" if self.work_item(ref) else "diffs")
         return True
 
     def owner(self, ref: tuple[str, str] | None) -> Run | None:
-        """The run a row, PR or ticket belongs to."""
+        """The run a row, PR or work item belongs to."""
         return self.run_of(tuple(ref[1].split("/", 1)) if ref and ref[0] == "#ticket" else ref)  # type: ignore[arg-type]
 
     def link(self, lines: list[Line]) -> str:
@@ -716,7 +716,7 @@ class Board:
             from .features import shipped  # here, as `workshop update` loads no feature file
 
             return shipped.link(self, ref)
-        if item := self.ticket(ref):
+        if item := self.work_item(ref):
             return item["url"]
         return ref[1] if ref and ref[0] == "#pr" else run.pr if (run := self.target(lines)) else ""
 
@@ -792,7 +792,7 @@ class Board:
         pr = next((p for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), None)
         if pr is None or not pr["mine"] or pr["checks"] not in FAILING:
             return ""
-        return "" if any(r.fixing and r.pr == url and r.status != "done" for r in self.runs) else url
+        return "" if any(r.fixing and r.pr == url and r.stands != "finished" for r in self.runs) else url
 
     def saved_pr(self, url: str) -> dict[str, Any] | None:
         return next((p for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), None)
@@ -826,7 +826,7 @@ class Board:
             made = [r for r in on_it if not r.on_a_pr]
             if not made:
                 return "", f"No run delivered draft #{number}. {by_hand}"
-            if busy := [r for r in on_it if r.on_a_pr and r.status != "done"] + [r for r in made if not self.engine.delivered(r)]:
+            if busy := [r for r in on_it if r.on_a_pr and r.stands != "finished"] + [r for r in made if not self.engine.delivered(r)]:
                 return "", f"#{number} stays a draft until {named(busy[0])} has finished."
             if held := checks_hold(pr):
                 return "", f"#{number} stays a draft: {held}."
@@ -868,15 +868,15 @@ class Board:
         return run if run and run.reviewing and not run.claimed and not run.landed else None
 
     def queueable(self, lines: list[Line]) -> str:
-        """The selected ticket, if it's designed and on the Backlog."""
+        """The selected work item, if it's designed and on the Backlog."""
         ref = self.open or self.selected(lines)
-        return ref[1] if ref and self.tab == BACKLOG and (item := self.ticket(ref)) and item["column"] == "designed" else ""
+        return ref[1] if ref and self.tab == BACKLOG and (item := self.work_item(ref)) and item["column"] == "designed" else ""
 
     def run_actions(self, run: Run | None) -> dict[int, str]:
         """The same two keys wherever a run stops. The box says what an answer does there."""
         if run is not None and run.your_turn:
             return {DROP: "d drop"}
-        if run is None or run.status not in ("parked", "waiting"):
+        if run is None or run.stands not in ("stop", "wait"):
             return {}
         return {ANSWER: "a answer", DROP: "d drop"}
 
@@ -884,7 +884,7 @@ class Board:
         return self.standing().row_of(ref) if ref and ref[0] == "#ask" else None
 
     def lead_ask(self, row: Row) -> Ask:
-        """A question from the Lead as a stop's card, the recommended option first. `decide` takes the number of a row, or your words."""
+        """A question from the Principal as a stop's card, the recommended option first. `decide` takes the number of a row, or your words."""
         one = row.asked
         options = sorted(one.options, key=lambda option: option[0] != one.picked)
         rows = tuple((f"{text} (recommended)" if n == one.picked else text, DECIDE, str(n)) for n, text, _, _ in options)
@@ -1052,7 +1052,7 @@ class Board:
         return Ask(named(run), "Send it back to which step?", (), options, "", CHOOSE_STEP, flags=(note,))
 
     def ask_size(self, asked: str) -> None:
-        """What the size command found. A ticket past new has nothing to ask, so it's prepared at once."""
+        """What the size command found. A work item past new has nothing to ask, so it's prepared at once."""
         entry = self.store.read(SIZING).get(asked)
         if self.failed or not entry:  # the failure says why, and an older entry mustn't answer for it
             return
@@ -1080,21 +1080,21 @@ class Board:
         self.begin_note(Ask(entry["ticket"], "What's the risk?", context, options, "", "prepare", flags=(size_flag,)))
 
     def ask_to_prepare(self, ref: tuple[str, str] | None) -> None:
-        """The selected card is the likely answer, but an idea or another ticket can still be typed."""
+        """The selected card is the likely answer, but an idea or another work item can still be typed."""
         repos = list(self.cfg["repos"])
-        item = self.ticket(ref)
+        item = self.work_item(ref)
         if item is None or ref is None:
-            if len(repos) > 1:  # a ticket number means nothing without one
-                self.begin_note(Ask("", "Prepare in which repo?", (), tuple((name, CHOOSE_REPO, name) for name in repos), "Or write it as repo/ticket or repo/idea", SIZE))
+            if len(repos) > 1:  # a work item number means nothing without one
+                self.begin_note(Ask("", "Prepare in which repo?", (), tuple((name, CHOOSE_REPO, name) for name in repos), "Or write it as repo/key or repo/idea", SIZE))
             else:
                 self.ask_what_to_prepare()
             return
         within = repos[0] if len(repos) == 1 else ""
-        typed = "Or another ticket number, or an idea to make into a ticket" if within else "Or write it as repo/ticket or repo/idea"
+        typed = "Or another work item number, or an idea to make into a work item" if within else "Or write it as repo/key or repo/idea"
         self.begin_note(Ask("", "What should be prepared?", (), ((f"{ref[1]}  {item['title']}", SIZE, ref[1].partition("/")[2] if within else ref[1]),), typed, SIZE, within))
 
     def ask_what_to_prepare(self, repo: str = "") -> None:
-        self.begin_note(Ask("", f"What should be prepared in {repo}?" if repo else "What should be prepared?", (), (), "A ticket number, or an idea to make into a ticket", SIZE, repo))
+        self.begin_note(Ask("", f"What should be prepared in {repo}?" if repo else "What should be prepared?", (), (), "A work item number, or an idea to make into a work item", SIZE, repo))
 
     def begin_note(self, asking: Ask) -> None:
         self.record.card, self.looking, self.takes_enter_at = self.clock(), False, 0.0
@@ -1436,7 +1436,7 @@ class Board:
         ages = [f"{name} updated {ago(self.clock() - min(times))} ago" for name, found in lists if (times := [one["polled_at"] for one in found if one.get("polled_at")])]
         age = ", ".join(ages) or "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
-        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "") or load_held(self.cfg)
+        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.stands == "working"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "") or load_held(self.cfg)
         from .features.github_limit import Meter, clock_time  # here, as `workshop update` loads no feature file
 
         limited = Meter(self.engine.store.root).read().get("hold", {}).get("latest", 0)

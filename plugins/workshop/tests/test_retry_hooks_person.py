@@ -19,7 +19,7 @@ TERMINAL = {"claude": False, "tty": True}
 
 
 class Stopped(Case):
-    """`main` against a real engine, on a run stopped for changed hooks. With nothing said, the command is the Lead's."""
+    """`main` against a real engine, on a run stopped for changed hooks. With nothing said, the command is the Principal's."""
 
     def setUp(self):
         super().setUp()
@@ -33,11 +33,11 @@ class Stopped(Case):
         if later:
             run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
             self.change_hooks()
-            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "build")
         else:
             self.change_hooks()
             run = self.start()
-        self.assertEqual((run.status, bool(run.hooks_pending)), ("parked", True))
+        self.assertEqual((run.stands, bool(run.hooks_pending)), ("stop", True))
         self.before = (run.reason, list(self.tools.started), len(self.tools.prompts))
         return run
 
@@ -56,7 +56,7 @@ class Stopped(Case):
 
     def assert_nothing_accepted(self):
         run = self.now_at()
-        self.assertEqual((run.status, run.hooks_accepted, self.accepted()), ("parked", [], []))
+        self.assertEqual((run.stands, run.hooks_accepted, self.accepted()), ("stop", [], []))
         self.assertEqual((run.reason, self.tools.started, len(self.tools.prompts)), self.before)
 
     def decision(self):
@@ -65,7 +65,7 @@ class Stopped(Case):
         [one] = json.loads(out)["decisions"]
         return str(one["number"])
 
-    WAYS = ((False, ("retry", "repo/DE-1")), (False, ("retry", "repo/DE-1", "They're", "fine")), (True, ("send-to", "repo/DE-1", "implement")))
+    WAYS = ((False, ("retry", "repo/DE-1")), (False, ("retry", "repo/DE-1", "They're", "fine")), (True, ("send-to", "repo/DE-1", "build")))
 
     def test_the_leads_retry_accepts_nothing(self):
         for later, argv in self.WAYS:
@@ -84,11 +84,11 @@ class Stopped(Case):
                     self.stopped(later)
                     code, _, err = self.run_main(*argv, **who)
                     self.assertEqual(code, 0, err)
-                    self.assertEqual((self.now_at().status, len(self.accepted())), ("running", 1))
+                    self.assertEqual((self.now_at().stands, len(self.accepted())), ("working", 1))
 
     def assert_stopped_over_swapped_hooks(self):
         run = self.now_at()
-        self.assertEqual((run.status, run.hooks_accepted, self.accepted()), ("parked", [], []))
+        self.assertEqual((run.stands, run.hooks_accepted, self.accepted()), ("stop", [], []))
         self.assertEqual((self.tools.started, len(self.tools.prompts)), self.before[1:])
         mark = hashlib.sha256(hooks_of(SWAPPED).encode()).hexdigest()[:32]
         self.assertIn(f"The hooks changed since the last stop. Short hash: {mark} for .claude/settings.json.", run.reason)
@@ -123,9 +123,9 @@ class Stopped(Case):
 
     def test_the_leads_pass_accepts_nothing(self):
         self.stopped()
-        code, _, err = self.run_main("pass", "repo/DE-1")
+        code, _, err = self.run_main("override", "repo/DE-1")
         self.assertEqual(code, 0, err)
-        self.assertEqual((self.now_at().status, self.accepted(), self.tools.started), ("parked", [], []))
+        self.assertEqual((self.now_at().stands, self.accepted(), self.tools.started), ("stop", [], []))
 
     def test_the_leads_rethink_accepts_nothing(self):
         self.stopped()
@@ -145,14 +145,14 @@ class Stopped(Case):
         self.stopped()
         code, _, err = self.run_main("decide", self.decision(), "1", **BOARD)
         self.assertEqual(code, 0, err)
-        self.assertEqual((self.now_at().status, len(self.accepted())), ("running", 1))
+        self.assertEqual((self.now_at().stands, len(self.accepted())), ("working", 1))
 
 
 class Brief(unittest.TestCase):
     def test_it_tells_the_lead_that_you_have_to_retry(self):
-        for tickets in ("", "[ai]"):
-            with self.subTest(tickets=tickets):
-                self.assertIn("A `workshop retry` from this chat never accepts changed hooks, even after the person says yes. Ask them to retry on the board or in their own terminal.", lead_brief(tickets))
+        for work_items in ("", "[ai]"):
+            with self.subTest(work_items=work_items):
+                self.assertIn("A `workshop retry` from this chat never accepts changed hooks, even after the person says yes. Ask them to retry on the board or in their own terminal.", lead_brief(work_items))
 
 
 if __name__ == "__main__":

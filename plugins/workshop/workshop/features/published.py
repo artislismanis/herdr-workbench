@@ -1,4 +1,4 @@
-"""The link to a page that the Lead published, for a run that waits on it: published.md."""
+"""The link to a page that the Principal published, for a run that waits on it: published.md."""
 
 from collections.abc import Callable
 from typing import Any
@@ -18,9 +18,9 @@ def published(engine: Engine, argv: list[str]) -> str:
     link = link.strip()
     if not ADDRESS.fullmatch(link):
         raise ToolError(f"Give the publisher, then one http or https address. {link!r} isn't one. Say `workshop {USAGE}`.")
-    waiting = for_lead(unposted(files), engine.publishers) if run.analysing and run.status == "waiting" and run.current is None else []
+    waiting = for_lead(unposted(files), engine.publishers) if run.analysing and run.stands == "wait" and run.current is None else []
     if not waiting:
-        raise ToolError(f"{ref} isn't waiting for the Lead to publish anything.")
+        raise ToolError(f"{ref} isn't waiting for the Principal to publish anything.")
     if not (mine := [place for place in waiting if name_of(place) == name]):
         raise ToolError(f"{ref} has no place waiting for {name}. It waits for: {'; '.join(waiting)}.")
     if used := next((found["place"] for found in links_of(files) if found["link"] == link), ""):
@@ -28,7 +28,7 @@ def published(engine: Engine, argv: list[str]) -> str:
     add_link(files, mine[0], link)
     engine.store.event(run, "published", place=mine[0], publisher=name, link=link)
     engine._intervened(run, "answer")
-    run.status, run.reason = "running", ""
+    run.stands, run.reason = "working", ""
     engine.save(run)
     return engine.explain(engine.advance(run))
 

@@ -1,13 +1,13 @@
 ## The second check
 
-Workshop can start the second check of a risky PR itself. A fresh agent reads the ticket and the diff at one commit. Turn it on for each repo, with the risks you want:
+Workshop can start the second check of a risky PR itself. A fresh agent reads the work item and the diff at one commit. Turn it on for each repo, with the risks you want:
 
 ```toml
 [repos.my-app]
 second_check = ["medium", "high"]
 ```
 
-The list takes `medium` and `high`, and anything else is a config error. Left out, it is off. Workshop takes the highest risk the ticket has had.
+The list takes `medium` and `high`, and anything else is a config error. Left out, it is off. Workshop takes the highest risk the work item has had.
 
 A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run [on hold](hold.md) gets no check until the hold ends. A run gets one verdict for each commit and PR.
 
@@ -24,7 +24,7 @@ A checker gets [the deny list of every agent](../../../../docs/reference/safety.
 - Each `gh` write. Plain reads still run, such as `gh pr view`, `gh pr diff` and `gh api` on a path.
 - All of `gh` behind `env`, `sh -c`, `bash -c`, `bash -lc`, `zsh -c`, `workshop suite` or a full path, reads too.
 - Every `git push`, with one of those in front, a full path or neither.
-- Writes to the folder of another check or independent review, as [Who can write the report](#who-can-write-the-report) says.
+- Writes to the folder of another check or second AI review, as [Who can write the report](#who-can-write-the-report) says.
 
 In auto mode, Claude Code sends the deny rules of a session to a server. Too long a list stops the checker at its first command. Claude Code does not say what the limit is.
 
@@ -51,13 +51,13 @@ A finding blocks only where it says [why it blocks](blocking_lines.md). It needs
 
 A `NOT_SAFE` with nothing but notes counts as `safe`. One with no finding at all stays `not safe`.
 
-Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes a record once the PR waits for its first check. The next write comes as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and ticket.
+Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes a record once the PR waits for its first check. The next write comes as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and work item.
 
-A restarted run has no PR link. Its next check looks one up. The record of the old PR still stops the Lead.
+A restarted run has no PR link. Its next check looks one up. The record of the old PR still stops the Principal.
 
 Workshop drops a record once its PR merges and its text has every note. A closed PR keeps its record, in case you open it again.
 
-Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Lead. The `not safe` stays until a later check of that commit says `safe`.
+Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Principal. The `not safe` stays until a later check of that commit says `safe`.
 
 The record also holds each finding workshop turned into a note. Workshop adds them to the PR text under `## Known gaps`, once each. It only counts the security ones there. It leaves the rest of the text alone.
 
@@ -72,7 +72,7 @@ A new commit gets a new check, unless a waiting merge made it by bringing in the
 
 ### Who can write the report
 
-Deny rules let only the checker write in the run folder of its check. That folder holds its checkout and report. The run folder of an [independent review](../../../../docs/reference/workflow.md) is guarded the same way. All agents can still read a report with `Read`.
+Deny rules let only the checker write in the run folder of its check. That folder holds its checkout and report. The run folder of an [second AI review](../../../../docs/reference/workflow.md) is guarded the same way. All agents can still read a report with `Read`.
 
 Most agents get two patterns that match all such folders. For a checker or reviewer, those would match its own folder too. Its rules name each other folder instead.
 
@@ -94,11 +94,11 @@ The clock can step back between the report and the last reply. That stops a chec
 
 A link could hand workshop an older file, so it refuses a report or run folder that is one. It also refuses a folder swapped in since an agent was last given a step. A note to a live agent is not a step. A folder swapped in before that note is refused.
 
-A stopped check records no verdict. All of this goes for an independent review too. A change after its verdict was taken starts no reply run.
+A stopped check records no verdict. All of this goes for a second AI review too. A change after its verdict was taken starts no reply run.
 
 Workshop can give a reviewer or checker a new turn in the same step. It sets the report aside first, so an older one never counts.
 
-A merge does not skip this guard for an independent review. [The path of a ticket](../../../../docs/reference/workflow.md) says when you get a card.
+A merge does not skip this guard for a second AI review. [The path of a work item](../../../../docs/reference/workflow.md) says when you get a card.
 
 ### What gets past
 
@@ -108,7 +108,7 @@ The rules match the text of a command. A change made during the turn passes the 
 - A relative path from inside the folder.
 - `git` run in the checkout.
 - A checker writing a check folder made or used again after it started. So can a builder with `--check-` or `--rev-` in its folder name, bar its own check.
-- A builder that herdr resumes during an independent review. The two share one local settings file.
+- A builder that herdr resumes during a second AI review. The two share one local settings file.
 
 The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`. A checker is also refused `env A=1 pytest high x`, as `high` ends in `gh`.
 
@@ -126,23 +126,23 @@ A planted report can also pass where setting it aside does not help:
 ### What it does to the merge
 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
-- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check waits to start or runs. A check that stopped or failed to start holds the PR too. The same goes for a record with no valid verdict. It goes for a `safe` of an older commit too, unless a waiting merge only brought in the base. A PR stacked above one of these is held too. Each refusal says why.
-- Nor can the Lead merge a PR that is due its first check, or one stacked above it. The risk label, prepare or the run can give it a listed risk. Workshop finds a restarted run by the branch of the PR. That holds where the ticket restarts as an analysis too. The analysis keeps the risk of the run before it. An analysis gets no check, so merge that PR yourself.
+- The record can stop the Principal. The Principal can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check waits to start or runs. A check that stopped or failed to start holds the PR too. The same goes for a record with no valid verdict. It goes for a `safe` of an older commit too, unless a waiting merge only brought in the base. A PR stacked above one of these is held too. Each refusal says why.
+- Nor can the Principal merge a PR that is due its first check, or one stacked above it. The risk label, prepare or the run can give it a listed risk. Workshop finds a restarted run by the branch of the PR. That holds where the work item restarts as an analysis too. The analysis keeps the risk of the run before it. An analysis gets no check, so merge that PR yourself.
 - A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge a held PR yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice. The board also lists the PR [under Needs you](land.md#where-the-board-lists-it).
 - Where only a label gives the risk, the refusal marks the run for a check. The tick then starts one once the last review passes. A dropped run gets none, so merge that PR yourself.
-- The list of decisions reads no label and no branch. It can call a PR ready that the Lead can't merge.
+- The list of decisions reads no label and no branch. It can call a PR ready that the Principal can't merge.
 - The card of `M` says what `second-checks.json` holds against that PR alone.
-- A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
-- The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.
+- A `safe` counts as the AI review of that commit, as a second AI review does. Every other rule of [landing](land.md) holds.
+- The PR gets no second AI review, and so no merge offer. `workshop focus` and the trial figures count the check as a second AI review.
 
 ### Not safe
 
-The run goes back to `implement` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. A [rework built with no yes](own_rework.md) uses up one of that count too. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. It also waits while the run is [on hold](hold.md). A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
+The run goes back to `build` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. A [rework built with no yes](own_rework.md) uses up one of that count too. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy your-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. It also waits while the run is [on hold](hold.md). A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
 
 The builder can leave the code as it is. No new check then starts, and the PR waits for you. A check you drop leaves its PR waiting too.
 
 ### A stopped check
 
-A check never carries on once it stops. Run `workshop retry check-<key>` for a new one. `pass`, `resume` and an answer in its pane do the same. The next tick then starts a new check in a fresh checkout. The new check does not see what you typed. Of the [retry rules](../../../../docs/reference/lead-agent.md), only pane busy applies to a check.
+A check never carries on once it stops. Run `workshop retry check-<key>` for a new one. `override`, `resume` and an answer in its pane do the same. The next tick then starts a new check in a fresh checkout. The new check does not see what you typed. Of the [retry rules](../../../../docs/reference/lead-agent.md), only pane busy applies to a check.
 
 You can [stop a running check with a note](note.md#--stop-ends-a-check-or-a-review), then drop it.

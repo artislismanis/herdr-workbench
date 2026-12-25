@@ -93,7 +93,7 @@ class Configured(Case):
     def delivered_with_go(self):
         """A delivered run whose PR has your go at `a1`, waiting while GitHub brings it up to date, as `workshop merge` leaves it."""
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.stands, "finished")
         run.pr, self.tools.pr = URL, {"isDraft": False}
         self.engine.save(run)
         self.engine.store.write(MERGING, {URL: {"approved": "a1", "from": "a1", "base": "b1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": ""}})
@@ -128,11 +128,11 @@ class Configured(Case):
         pushed = self.tools.pushes
         for _ in range(times):
             fix = self.fix()
-            if fix.status == "running" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
+            if fix.stands == "working" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
                 self.fixed(fix)
             self.tick(act)
             fix = self.fix()
-            if approve and fix.status == "waiting":
+            if approve and fix.stands == "wait":
                 code, out, err = self.run_main(["approve", "conflict-9"], act)
                 self.assertEqual(code, 0, out + err)
             if self.tools.pushes > pushed:
@@ -164,7 +164,7 @@ class LeadActConfig(unittest.TestCase):
                 self.assertEqual("lead.act" in err, not ok, err)
 
     def test_no_act_at_all_still_starts(self):
-        for text in ("[repos]\n", '[lead]\nname = "Lead"\n[repos]\n'):
+        for text in ("[repos]\n", '[lead]\nname = "Principal"\n[repos]\n'):
             with self.subTest(text=text):
                 self.assertEqual(self.status(text), (0, ""))
 
@@ -182,7 +182,7 @@ class FixPushesAlone(Configured):
     def test_with_fix_it_pushes_without_your_go_and_logs_it(self):
         run = self.fixed_on_open_pr(["fix"])
         self.assertEqual(self.tools.pushes, 1)
-        self.assertNotIn(run.status, ("waiting", "parked"), run.reason)
+        self.assertNotIn(run.stands, ("wait", "stop"), run.reason)
         self.assertEqual(len([e for e in acted(self.engine) if "fix" in e and URL in e]), 1, acted(self.engine))
 
     def test_without_fix_it_still_waits_for_push_it(self):
@@ -190,12 +190,12 @@ class FixPushesAlone(Configured):
             with self.subTest(act=act):
                 self.setUp()
                 run = self.fixed_on_open_pr(act)
-                self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+                self.assertEqual((run.stands, self.tools.pushes), ("wait", 0))
                 self.assertEqual(acted(self.engine), [])
 
     def test_a_fix_that_changes_check_config_still_waits(self):
         run = self.fixed_on_open_pr(["fix"], config=True)
-        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+        self.assertEqual((run.stands, self.tools.pushes), ("wait", 0))
         self.assertIn("tox.ini", run.reason)
         self.assertEqual(acted(self.engine), [])
 
@@ -259,7 +259,7 @@ class MergeOnAConflictStartsTheFix(Configured):
                     code, out, err = self.merge_on_a_conflict(["fix", "merge"], how)
                     self.assertEqual(code, 0, out + err)
                     self.assertTrue(self.engine.store.exists("repo", "conflict-9"), out + err)
-                    self.assertNotIn(self.fix().status, ("waiting", "parked", "done"))
+                    self.assertNotIn(self.fix().stands, ("wait", "stop", "finished"))
                     self.assertIn(URL, self.engine.store.read(MERGING))
                     self.assertEqual(self.needs_you(["fix", "merge"])["dropped_merges"], [])
 
@@ -273,7 +273,7 @@ class MergeOnAConflictStartsTheFix(Configured):
                 self.assertFalse(self.engine.store.exists("repo", "conflict-9"))
 
 
-class TheTicketCase(Configured):
+class TheWorkItemCase(Configured):
     """Done line 5: a go on a PR behind its base and conflicting is fixed, pushed, green and merged through ticks, and nothing waits on you."""
 
     def test_a_go_on_a_pr_behind_and_conflicting_merges_without_asking(self):
@@ -287,11 +287,11 @@ class TheTicketCase(Configured):
         self.assertTrue(self.engine.store.exists("repo", "conflict-9"))
         for _ in range(4):
             fix = self.fix()
-            if fix.status == "running" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
+            if fix.stands == "working" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
                 self.fixed(fix)
             self.tick(act)
             fix = self.fix()
-            self.assertNotIn(fix.status, ("waiting", "parked"), fix.reason)
+            self.assertNotIn(fix.stands, ("wait", "stop"), fix.reason)
             if self.tools.pushes > pushed:
                 self.on_github()
             self.now += 3600
@@ -346,17 +346,17 @@ class Limited(Case):
     def idle(self, run):
         self.tools.statuses[run.step_agent or run.agent] = "idle"
 
-    def parked_on_notice(self):
-        """The agent stopped on the limit notice, which gives no reset, and the step parked."""
+    def held_on_notice(self):
+        """The agent stopped on the limit notice, which gives no reset, and the step held."""
         run = self.start()
         self.transcript()
         self.idle(run)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.stands, "stop", run.reason)
         return run
 
-    def parked_on_second_weekly(self, reset, second):
-        """The weekly limit cut the step off, it carried on after the reset, and the second weekly cut-off parked it."""
+    def held_on_second_weekly(self, reset, second):
+        """The weekly limit cut the step off, it carried on after the reset, and the second weekly cut-off held it."""
         run = self.start()
         self.transcript(weekly=reset)
         self.idle(run)
@@ -366,7 +366,7 @@ class Limited(Case):
         self.transcript(weekly=second)
         self.idle(run)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.stands, "stop", run.reason)
         return run
 
     def resumes(self):
@@ -377,53 +377,53 @@ class Limited(Case):
 
 
 class SecondWeeklyCutOffResumes(Limited):
-    """Done line 6: with resume, the tick runs a step the second weekly cut-off parked again after the reset plus `RETRY_AFTER`, with no call to the model."""
+    """Done line 6: with resume, the tick runs a step the second weekly cut-off held again after the reset plus `RETRY_AFTER`, with no call to the model."""
 
     def test_it_runs_again_after_the_reset_and_not_before(self):
         reset, second = 3 * 86400.0, 4 * 86400.0
-        run = self.parked_on_second_weekly(reset, second)
+        run = self.held_on_second_weekly(reset, second)
         self.usage(100, second)
-        self.assertEqual(self.tick(["resume"]).status, "parked")
+        self.assertEqual(self.tick(["resume"]).stands, "stop")
         self.now = second + RETRY_AFTER - 30
-        self.assertEqual(self.tick(["resume"]).status, "parked")
+        self.assertEqual(self.tick(["resume"]).stands, "stop")
         self.assertEqual(self.resumes(), [])
         self.now = second + RETRY_AFTER
         run = self.tick(["resume"])
-        self.assertEqual(run.status, "running", run.reason)
+        self.assertEqual(run.stands, "working", run.reason)
         self.assertEqual(run.current["id"], "tasks")
         self.assertEqual(len(self.resumes()), 1)
         self.assertIn("tasks", self.resumes()[0])
         self.assertEqual(self.model_calls(run), [])
 
-    def test_without_resume_it_stays_parked(self):
+    def test_without_resume_it_stays_held(self):
         for act in (None, [], ["fix", "merge"]):
             with self.subTest(act=act):
                 self.setUp()
                 reset, second = 3 * 86400.0, 4 * 86400.0
-                self.parked_on_second_weekly(reset, second)
+                self.held_on_second_weekly(reset, second)
                 self.usage(100, second)
                 self.tick(act)
                 self.now = second + RETRY_AFTER + 60
-                self.assertEqual(self.tick(act).status, "parked")
+                self.assertEqual(self.tick(act).stands, "stop")
                 self.assertEqual(self.resumes(), [])
 
 
 class NoticeResumesAtTheWeeklyReset(Limited):
-    """Done line 7: a park on the limit notice with no refusal resumes at the weekly `resets_at` in `claude-usage.json`, only where the week reads 100%."""
+    """Done line 7: a stop on the limit notice with no refusal resumes at the weekly `resets_at` in `claude-usage.json`, only where the week reads 100%."""
 
     def test_it_resumes_at_the_weekly_reset_only_at_100(self):
         week_resets = 2 * 86400.0
         for week, resumes in ((100, True), (99, False), (80, False)):
             with self.subTest(week=week):
                 self.setUp()
-                self.parked_on_notice()
+                self.held_on_notice()
                 self.usage(week, week_resets)
-                self.assertEqual(self.tick(["resume"]).status, "parked")
+                self.assertEqual(self.tick(["resume"]).stands, "stop")
                 self.now = week_resets - 60
-                self.assertEqual(self.tick(["resume"]).status, "parked")
+                self.assertEqual(self.tick(["resume"]).stands, "stop")
                 self.now = week_resets + RETRY_AFTER
                 run = self.tick(["resume"])
-                self.assertEqual(run.status, "running" if resumes else "parked", run.reason)
+                self.assertEqual(run.stands, "working" if resumes else "stop", run.reason)
                 self.assertEqual(len(self.resumes()), 1 if resumes else 0)
 
 
@@ -432,56 +432,56 @@ class ResumeWaitsAndRunsOnce(Limited):
 
     def test_it_waits_for_the_throttle_then_runs_once(self):
         week_resets = 2 * 86400.0
-        run = self.parked_on_notice()
+        run = self.held_on_notice()
         self.usage(100, week_resets)
         self.tick(["resume"])
         self.now = week_resets + RETRY_AFTER
         self.usage(0, week_resets + 7 * 86400, five=99)
         self.assertTrue(self.throttle.hold_steps())
-        self.assertEqual(self.tick(["resume"]).status, "parked")
+        self.assertEqual(self.tick(["resume"]).stands, "stop")
         self.assertEqual(self.resumes(), [])
         self.usage(0, week_resets + 7 * 86400, five=10)
         run = self.tick(["resume"])
-        self.assertEqual(run.status, "running", run.reason)
+        self.assertEqual(run.stands, "working", run.reason)
         self.assertEqual(len(self.resumes()), 1)
         self.transcript()
         self.idle(run)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.stands, "stop", run.reason)
         for _ in range(4):
             self.now += 6 * 3600
-            self.assertEqual(self.tick(["resume"]).status, "parked")
+            self.assertEqual(self.tick(["resume"]).stands, "stop")
         self.assertEqual(len(self.resumes()), 1)
 
     def test_a_refusal_that_outlasts_its_reset_runs_the_step_once(self):
-        """The limit still refuses just after the reset, with the same reset, so the step parks again. Later ticks leave it parked."""
+        """The limit still refuses just after the reset, with the same reset, so the step stops again. Later ticks leave it held."""
         reset, second = 3 * 86400.0, 4 * 86400.0
-        self.parked_on_second_weekly(reset, second)
+        self.held_on_second_weekly(reset, second)
         self.usage(100, second)
         self.tick(["resume"])
         self.now = second + RETRY_AFTER
         run = self.tick(["resume"])
         self.assertEqual(len(self.resumes()), 1)
         for _ in range(5):
-            if run.status == "running":
+            if run.stands == "working":
                 self.transcript(weekly=second)
                 self.idle(run)
                 run = self.engine.advance(run)
             self.now += 3600
             run = self.tick(["resume"])
         self.assertEqual(len(self.resumes()), 1)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.stands, "stop", run.reason)
 
 
 class LeadAgentSkipsAResume(Limited):
-    """Done line 9: with resume, the lead agent leaves a stop that resume takes, and makes no call to the model for it."""
+    """Done line 9: with resume, the Operator leaves a stop that resume takes, and makes no call to the model for it."""
 
     def test_with_resume_the_stop_costs_no_call(self):
         for act, called in ((["resume"], False), ([], True)):
             with self.subTest(act=act):
                 self.setUp()
                 week_resets = 2 * 86400.0
-                run = self.parked_on_notice()
+                run = self.held_on_notice()
                 self.usage(100, week_resets)
                 self.tick(act)
                 self.now = week_resets - 3600
@@ -504,7 +504,7 @@ class LeadActedEvents(Configured):
         limited = NoticeResumesAtTheWeeklyReset("test_it_resumes_at_the_weekly_reset_only_at_100")
         limited.setUp()
         self.addCleanup(limited.doCleanups)
-        limited.parked_on_notice()
+        limited.held_on_notice()
         limited.usage(100, 2 * 86400.0)
         limited.tick(["resume"])
         limited.now = 2 * 86400.0 + RETRY_AFTER

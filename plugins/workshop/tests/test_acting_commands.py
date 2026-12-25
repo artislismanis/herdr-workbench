@@ -1,4 +1,4 @@
-"""A run agent is refused the workshop commands that act for the person. The Lead tab and a talk keep them."""
+"""A run agent is refused the workshop commands that act for the person. The Principal and a talk keep them."""
 
 import isolation  # noqa: F401
 import json
@@ -164,7 +164,7 @@ class Grant(unittest.TestCase):
 
     def test_a_name_that_does_not_act_fails_the_pipeline(self):
         def pipeline(commands, fresh=True):
-            return validate(expand({"steps": ["tasks", "implement"], "step": {"implement": {"workshop_commands": commands, "fresh": fresh}}}, "x"))
+            return validate(expand({"steps": ["tasks", "build"], "step": {"build": {"workshop_commands": commands, "fresh": fresh}}}, "x"))
 
         self.assertTrue(pipeline(["start", "retry"]))
         for bad in (["status"], ["follow-up"], ["reset-auto"], [], "start"):
@@ -173,7 +173,7 @@ class Grant(unittest.TestCase):
 
     def test_a_step_on_the_runs_own_agent_cannot_hold_one(self):
         with self.assertRaisesRegex(PipelineError, "fresh = true"):
-            validate(expand({"steps": ["tasks", "implement"], "step": {"tasks": {"workshop_commands": ["start"]}}}, "x"))
+            validate(expand({"steps": ["tasks", "build"], "step": {"tasks": {"workshop_commands": ["start"]}}}, "x"))
 
 
 if __name__ == "__main__":

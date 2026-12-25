@@ -1,4 +1,4 @@
-"""Open tickets by how far they've been prepared. Polling costs no tokens, and the board only reads what this saves."""
+"""Open work items by how far they've been prepared. Polling costs no tokens, and the board only reads what this saves."""
 
 import re
 import time

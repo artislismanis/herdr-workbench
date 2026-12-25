@@ -17,7 +17,7 @@ JIRA = {"base_url": "https://x.test/", "email": "a@b", "token": "t"}
 
 
 class QueueOrder(unittest.TestCase):
-    """Tickets labelled by hand have no saved place, so work starts them in the order the source calls them ready."""
+    """Work items labelled by hand have no saved place, so work starts them in the order the source calls them ready."""
 
     def shown_and_started(self, repo):
         cfg = {"repos": {"app": repo}, "jira": JIRA}

@@ -48,15 +48,15 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
             loaded = pipeline if isinstance(pipeline, dict) else load(pipeline or PIPELINES.get(name, "ticket"))
             # security is in the profile table's cells and no pipeline, so it's taken as steps.toml has it.
             step = next((step for step in loaded["steps"] if step["id"] == name), None) or expand({"steps": [name]}, name)["steps"][0]
-            ticket = Run(repo="", key="", repo_path="", base="main", pipeline=loaded, branch=branch, fixing=fixing)
-            fills = {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{rubric}": str(run / "rubric.md"),
+            work_item = Run(repo="", key="", repo_path="", base="main", pipeline=loaded, branch=branch, fixing=fixing)
+            fills = {"{commits}": commit_rules(work_item, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{rubric}": str(run / "rubric.md"),
                      "{out}": str(run / step.get("output", f"{name}.md")), "{queued}": NOTHING_QUEUED if step.get("queues") else "",
                      "{named-test}": "", "{own-tests}": own_tests({}), **(values or {}), **marks}
             # As for an empty queue, and a source with no sizes to agree.
             sizes = estimating([]) if step.get("queues") and "section" in step else ""
             if packed and step[prompt] in PACKED:
                 records += pack_note(str(run / packed))
-            text = step_prompt(ticket, step, prompt_text(step[prompt], parts=step.get("parts")), fills, notes=sizes + notes, tests="", told=told, after=records)
+            text = step_prompt(work_item, step, prompt_text(step[prompt], parts=step.get("parts")), fills, notes=sizes + notes, tests="", told=told, after=records)
         finally:
             os.environ.clear()
             os.environ.update(kept)

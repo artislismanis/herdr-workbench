@@ -1,4 +1,4 @@
-"""The retry rules, the lead agent and the card read the reason code of a stop, then its text: docs/reference/run-files.md, "What reads the reason code"."""
+"""The retry rules, the Operator and the card read the reason code of a stop, then its text: docs/reference/run-files.md, "What reads the reason code"."""
 
 import isolation  # noqa: F401
 import random
@@ -10,7 +10,7 @@ import test_engine_reviews
 import test_lead
 import test_note
 from fakes import Case, stacked_on_a_conflict
-from test_stop_figures import WAITS, filled, parked
+from test_stop_figures import WAITS, filled, held
 from workshop import lead, learn, rules, tick
 from workshop.engine_base import _at_cap, _sorts_findings
 from workshop.features import hold
@@ -51,18 +51,18 @@ class Reviewed(unittest.TestCase):
 
     setUp, finish, stop = (getattr(test_engine_reviews.RoundCap, name) for name in ("setUp", "finish", "stop"))
 
-    def at(self, step, reason, code, status="parked", kept="", **fields):
+    def at(self, step, reason, code, stands="stop", kept="", **fields):
         steps = [*self.run.pipeline["steps"], {"id": "ci", "kind": "ci"}]
         place = next(n for n, one in enumerate(steps) if one["id"] == step)
-        return Run("r", "1", "/x", "main", {"name": "x", "steps": steps}, step=place, status=status, reason=reason, reason_code=code, code_before_hold=kept, phase="pushed", **fields)
+        return Run("r", "1", "/x", "main", {"name": "x", "steps": steps}, step=place, stands=stands, reason=reason, reason_code=code, code_before_hold=kept, phase="pushed", **fields)
 
     def first(self, run):
         return self.engine.choices(run)[0][0][0]
 
     def test_each_stop_in_the_source_with_its_code_is_read_as_before(self):
-        pick, ruled, found = random.Random(1226), set(), [*(one for one in parked() if one[1] != "failed" or not one[0].startswith("CI hasn't finished")), *RAW]
+        pick, ruled, found = random.Random(1226), set(), [*(one for one in held() if one[1] != "failed" or not one[0].startswith("CI hasn't finished")), *RAW]
         for text, code in found * 3:
-            for step in ("implement", "ai-review", "security", "ci"):
+            for step in ("build", "ai-review", "security", "ci"):
                 said = re.sub(r"^1\b", step, text).replace("still says 1 after 1 rounds", "still says CHANGES_NEEDED after 1 rounds")
                 run = self.at(step, filled(said, pick), code)
                 with self.subTest(code=code, step=step, said=run.reason):
@@ -75,11 +75,11 @@ class Reviewed(unittest.TestCase):
                     self.assertEqual((_at_cap(run), self.first(run)), (old_cap(run), old_choices(run)))
         self.assertEqual(ruled, {None, *OLD_RULES, *NEW_RULES})
         for text, code in WAITS:
-            run = self.at("implement", text, code, "waiting")
+            run = self.at("build", text, code, "wait")
             self.assertEqual(lead.question(run), "" if "The settings refused the agent" in text else text)
 
     def test_a_rule_needs_its_code_and_its_text(self):
-        texts = {name: next(text for text, _ in [*parked(), *RAW] if re.match(words, text)) for name, words in (OLD_RULES | NEW_RULES).items()}
+        texts = {name: next(text for text, _ in [*held(), *RAW] if re.match(words, text)) for name, words in (OLD_RULES | NEW_RULES).items()}
         for name, text in texts.items():
             for code in CODES:
                 with self.subTest(name, code=code):
@@ -88,10 +88,10 @@ class Reviewed(unittest.TestCase):
                     self.assertIsNone(rules.match("Said another way.", code))
 
     def test_no_text_or_step_lets_the_lead_agent_retry_a_cap_or_a_gate(self):
-        pick, texts = random.Random(1226), [text for text, _ in [*parked(), *RAW]] + ["Said another way.", "", "é\n"]
+        pick, texts = random.Random(1226), [text for text, _ in [*held(), *RAW]] + ["Said another way.", "", "é\n"]
         for turn in range(500):
-            code, held = pick.choice(["rounds", "gate"]), pick.random() < 0.3
-            run = self.at(pick.choice(["implement", "ai-review", "security", "ci"]), filled(pick.choice(texts), pick), ON_HOLD if held else code, kept=code if held else "")
+            code, on_hold = pick.choice(["rounds", "gate"]), pick.random() < 0.3
+            run = self.at(pick.choice(["build", "ai-review", "security", "ci"]), filled(pick.choice(texts), pick), ON_HOLD if on_hold else code, kept=code if on_hold else "")
             with self.subTest(turn=turn, code=code, said=run.reason):
                 self.assertEqual(lead.stopped(run), "")
 
@@ -99,12 +99,12 @@ class Reviewed(unittest.TestCase):
         said = "Said another way."
         for code in CODES:
             with self.subTest(code):
-                self.assertEqual(lead.stopped(self.at("implement", said, code)), "" if code in ("rounds", "gate") else said)
-                self.assertEqual(lead.question(self.at("implement", said, code, "waiting")), "" if code == "denied" else said)
-                self.assertEqual([self.first(self.at(step, said, code)) for step in ("implement", "ai-review", "security")], [AGAIN[0], *[(RETHINK if code == "rounds" else AGAIN)[0]] * 2])
+                self.assertEqual(lead.stopped(self.at("build", said, code)), "" if code in ("rounds", "gate") else said)
+                self.assertEqual(lead.question(self.at("build", said, code, "wait")), "" if code == "denied" else said)
+                self.assertEqual([self.first(self.at(step, said, code)) for step in ("build", "ai-review", "security")], [AGAIN[0], *[(RETHINK if code == "rounds" else AGAIN)[0]] * 2])
                 self.assertEqual(lead.at_cap(self.at("ai-review", said, code)), code == "rounds")
         quoted = "qa failed. It still says CHANGES_NEEDED after 2 rounds."
-        self.assertEqual((_at_cap(self.at("ai-review", quoted, "failed")), lead.stopped(self.at("implement", quoted, "failed"))), (False, ""))
+        self.assertEqual((_at_cap(self.at("ai-review", quoted, "failed")), lead.stopped(self.at("build", quoted, "failed"))), (False, ""))
 
     def test_a_stop_with_no_code_of_its_own_offers_what_its_text_gives(self):
         cap, moved, call = "security still says CHANGES_NEEDED after 2 rounds. See r.", "The PR's head is a, so someone else has pushed. Look.", "The AI review needs your call. See r."
@@ -130,16 +130,16 @@ class Reviewed(unittest.TestCase):
                         hold.hold(self.engine, ["hold", "off", "r/1"])
                     run = self.engine.store.load("r", "1")
                     self.assertEqual((run.reason_code, self.engine.choices(run)[0]), ("rounds", [RETHINK, AGAIN]))
-                    self.assertEqual(self.engine.rethink(run).current["id"], "implement")
+                    self.assertEqual(self.engine.rethink(run).current["id"], "build")
 
     def test_bad_diffs_at_a_review_stay_yours_even_with_fix_on(self):
         self.engine.acts = frozenset({"fix"})
-        self.finish("implement", "Done\n")
+        self.finish("build", "Done\n")
         for _ in range(self.run.edit_rounds + 1):
             (self.files / "protected-edit.md").write_text("no")
             self.tools.statuses[self.run.step_agent] = "idle"
             self.run = self.engine.advance(self.run)
-        self.assertEqual((self.run.status, self.run.current["id"], self.run.reason_code), ("parked", "ai-review", "rounds"))
+        self.assertEqual((self.run.stands, self.run.current["id"], self.run.reason_code), ("stop", "ai-review", "rounds"))
         self.assertEqual((lead.capped(self.engine, self.run), lead.stopped(self.run), self.engine.choices(self.run)[0]), ("", "", [AGAIN]))
 
 
@@ -156,24 +156,24 @@ class OneRetry(Case):
                     self.engine._park(run, reason, stops)
                     self.engine.save(run)
                     run = lead.look_stopped(self.engine, run, {})
-                    self.assertEqual((run.status, len(self.calls)), ("parked" if reason != "It broke." and stops == code else "running", looks))
+                    self.assertEqual((run.stands, len(self.calls)), ("stop" if reason != "It broke." and stops == code else "working", looks))
                 self.assertEqual(lead.seen_of(self.engine.store.files(run))["retried"], [f"tasks:{learn._kind('', code)}", "tasks:other"])
 
 
 class Noted(test_note.Noted):
     def test_a_note_at_the_cap_leaves_the_rethink_and_a_high_risk_run_to_the_text(self):
-        for risk, ends in (("high", ("parked", "ai-review")), ("low", ("running", "restack"))):
+        for risk, ends in (("high", ("stop", "ai-review")), ("low", ("working", "restack"))):
             with self.subTest(risk):
                 self.setUp()
-                self.build(self.to_implement(["tasks", "acceptance-tests", "implement", "ai-review"]))
+                self.build(self.to_build(["tasks", "acceptance-tests", "build", "ai-review"]))
                 run = self.load()
                 self.engine._park(run, "ai-review still says CHANGES_NEEDED after 2 rounds. See r.", "rounds")
                 self.engine.save(run)
-                with mock.patch("workshop.ticket_copy.live", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
+                with mock.patch("workshop.work_item_copy.live", side_effect=ToolError("no work item")), self.assertRaises(ToolError):
                     self.leave("--done-line", "1", test_note.NEW)
                 hold.hold(self.engine, ["hold", "off", "repo/DE-1"])
                 run = self.load()
-                self.assertEqual((self.at(), run.reason_code, run.code_before_hold, self.engine.choices(run)[0]), (("parked", "ai-review"), ON_HOLD, "", [RETHINK, AGAIN]))
+                self.assertEqual((self.at(), run.reason_code, run.code_before_hold, self.engine.choices(run)[0]), (("stop", "ai-review"), ON_HOLD, "", [RETHINK, AGAIN]))
                 self.engine.risk_for = mock.Mock(return_value=risk)
                 stacked_on_a_conflict(self, run)
                 tick.restack_all(self.engine)

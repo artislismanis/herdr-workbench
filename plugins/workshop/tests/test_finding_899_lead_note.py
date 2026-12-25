@@ -1,4 +1,4 @@
-"""The pick of the Lead reaches the other run as the Lead's word, never as a person's."""
+"""The pick of the Principal reaches the other run as the Principal's word, never as a person's."""
 import isolation  # noqa: F401
 import sys
 import unittest
@@ -21,7 +21,7 @@ class LeadNote(Clashes):
         answers = (self.engine.store.files(other) / "answers.md").read_text(encoding="utf-8")
         self.assertIn(OURS, answers)
         self.assertNotIn("A person", answers)
-        for step in ("implement", "ai-review"):
+        for step in ("build", "ai-review"):
             with self.subTest(step=step):
                 self.assertNotIn("A person", note.prompt_added(self.engine, other, {"id": step, "kind": "agent"}))
 

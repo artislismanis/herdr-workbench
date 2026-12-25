@@ -9,9 +9,9 @@ from .usage import spent_at
 from .store import stamp
 
 DAY = 86400
-WINDOW = 14 * DAY  # how long after its merge a revert, a fix or a reopened ticket counts against a PR
+WINDOW = 14 * DAY  # how long after its merge a revert, a fix or a reopened work item counts against a PR
 EVERY = 6 * 3600  # seconds between looks
-STATE = "outcomes.json"  # when it last looked, and the PRs whose ticket it has seen closed
+STATE = "outcomes.json"  # when it last looked, and the PRs whose work item it has seen closed
 FIX = re.compile(r"\b(fix|fixes|fixed|hotfix|bug|bugfix|regression|revert)\b", re.IGNORECASE)
 
 
@@ -29,7 +29,7 @@ class Merged:
 
 
 def merged_prs(events: list[dict[str, Any]]) -> list[Merged]:
-    """Oldest first. From the log, as a ticket restarted under the same key replaces its run file."""
+    """Oldest first. From the log, as a work item restarted under the same key replaces its run file."""
     found = []
     for (repo, key), attempts in claims(events).items():
         for attempt in attempts:
@@ -63,7 +63,7 @@ def reverts(commits: list[tuple[str, float, str]], owner_repo: str, number: str,
 
 
 def fixes(timeline: list[dict[str, Any]], owner_repo: str, number: str, merge_commit: str, merged_at: float, reverted: list[tuple[str, str]]) -> list[str]:
-    """PRs in the same repo, merged inside the window, that mention this one or its ticket and are titled as a fix. A revert counts only as a revert."""
+    """PRs in the same repo, merged inside the window, that mention this one or its work item and are titled as a fix. A revert counts only as a revert."""
     # The PR a reverting commit came in by, as a squash or a merge commit names it.
     reverting = {n for _, message in reverted for found in re.findall(r"\A[^\n]*\(#(\d+)\)(?=\n|\Z)|\AMerge pull request #(\d+) ", message) for n in found if n}
     found = []

@@ -15,7 +15,7 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "parked",
+            "stands": "stop",
             "step": "tasks",
             "reason": "tasks gave no valid verdict.",
             "steps": []
@@ -37,9 +37,9 @@
       "expect": {
         "runs": {
           "DE-2": {
-            "status": "parked",
+            "stands": "stop",
             "step": "tasks",
-            "reason": "The ticket needs clarifying before it can be built.",
+            "reason": "The work item needs clarifying before it can be built.",
             "steps": [
               "tasks BLOCKED"
             ]

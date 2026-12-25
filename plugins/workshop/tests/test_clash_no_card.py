@@ -7,10 +7,10 @@ from workshop import board
 
 
 class ClashNoCard(keeping.Case):
-    BATS, GREEN, RED = keeping.TicketCi.BATS, keeping.TicketCi.GREEN, keeping.TicketCi.RED
-    PARTLY = keeping.TicketCi.PARTLY
-    start, at_ci, at_partly, later = keeping.TicketCi.start, keeping.TicketCi.at_ci, keeping.TicketCi.at_partly, keeping.TicketCi.later
-    clashing, resolved, qa_passes = keeping.TicketCi.clashing, keeping.TicketCi.resolved, keeping.TicketCi.qa_passes
+    BATS, GREEN, RED = keeping.WorkItemCi.BATS, keeping.WorkItemCi.GREEN, keeping.WorkItemCi.RED
+    PARTLY = keeping.WorkItemCi.PARTLY
+    start, at_ci, at_partly, later = keeping.WorkItemCi.start, keeping.WorkItemCi.at_ci, keeping.WorkItemCi.at_partly, keeping.WorkItemCi.later
+    clashing, resolved, qa_passes = keeping.WorkItemCi.clashing, keeping.WorkItemCi.resolved, keeping.WorkItemCi.qa_passes
 
     def test_the_card_names_the_step_a_no_really_goes_to(self):
         run = self.resolved(self.later(self.clashing()))
@@ -18,7 +18,7 @@ class ClashNoCard(keeping.Case):
         run = self.qa_passes(run)
         card = board.Board.step_ask(SimpleNamespace(engine=self.engine), run, "keep both")
         self.assertEqual(card.options[0][0], "fix-conflict, as usual")
-        self.assertIn("implement", [option[0] for option in card.options])
+        self.assertIn("build", [option[0] for option in card.options])
 
 
 if __name__ == "__main__":

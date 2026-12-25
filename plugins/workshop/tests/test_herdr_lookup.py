@@ -208,7 +208,7 @@ class Alive(Case):
 
     def test_no_answer_leaves_the_run_exactly_as_it_was(self):
         run = self.start()
-        self.assertEqual((run.status, run.phase), ("running", "prompted"))
+        self.assertEqual((run.stands, run.phase), ("working", "prompted"))
         before, started = self.snapshot(run), list(self.tools.started)
         self.tools.unanswered = {run.agent}
         run = self.engine.advance(run)
@@ -224,7 +224,7 @@ class Alive(Case):
         run = self.engine.advance(run)
         self.tools.unanswered = set()
         self.tools.statuses[run.agent] = "working"
-        self.assertEqual(self.engine.advance(run).status, "running")
+        self.assertEqual(self.engine.advance(run).stands, "working")
 
     def test_a_real_gone_still_applies_the_rule(self):
         run = self.start()
@@ -239,7 +239,7 @@ class Alive(Case):
         self.tools.statuses[run.agent] = "gone"
         self.tools.at_work = {run.pane}
         run = self.engine.advance(run)
-        self.assertEqual((run.status, self.tools.started, self.tools.closed), ("running", started, []))
+        self.assertEqual((run.stands, self.tools.started, self.tools.closed), ("working", started, []))
         self.assertIn("unanswered", [e["type"] for e in self.engine.store.events(run)])
 
     def test_a_fresh_step_held_for_a_busy_pane_keeps_what_the_agent_wrote(self):
@@ -254,13 +254,13 @@ class Alive(Case):
         self.assertIn("unanswered", [e["type"] for e in self.engine.store.events(run)])
         self.assertEqual((self.tools.started, report.exists(), (self.kept() / "ai-review-1.md").exists()), (started, True, False))
 
-    def test_answering_while_herdr_is_silent_does_not_park(self):
+    def test_answering_while_herdr_is_silent_does_not_stop(self):
         run = self.start()
         (self.kept() / "tasks.md").write_text("## Decision\n\nAsk: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
-        run.status, run.reason = "waiting", "tasks asks: Ask: Which API?"
+        run.stands, run.reason = "wait", "tasks asks: Ask: Which API?"
         self.tools.unanswered = {run.agent}
         run = self.engine.answer(run, "v2")
-        self.assertNotEqual(run.status, "parked")
+        self.assertNotEqual(run.stands, "stop")
         self.assertEqual(run.phase, "")
 
     def test_a_free_pane_still_starts_one(self):
@@ -269,17 +269,17 @@ class Alive(Case):
         self.engine.advance(run)
         self.assertEqual(self.tools.started, [run.agent, run.agent])
 
-    def test_a_parked_prompt_waits_while_herdr_is_silent(self):
+    def test_a_held_prompt_waits_while_herdr_is_silent(self):
         run = self.start()
         self.tools.unanswered = {run.agent}
         self.assertIs(self.engine.answered_prompt(run), run)
 
     def test_resume_takes_a_silent_agent_for_alive(self):
         run = self.start()
-        run.status, run.reason = "parked", "stopped"
+        run.stands, run.reason = "stop", "stopped"
         self.tools.unanswered = {run.agent}
         run = self.engine.resume(run)
-        self.assertEqual((run.status, run.phase), ("running", "prompted"))
+        self.assertEqual((run.stands, run.phase), ("working", "prompted"))
 
 
 
@@ -289,7 +289,7 @@ class Ticks(unittest.TestCase):
 
     def test_a_tick_over_several_runs_with_herdr_silent_is_told_and_the_next_one_asks_again(self):
         store, tool = Store(Path(tempfile.mkdtemp())), Tools()
-        runs = [mock.Mock(status="running", repo="r", key=key) for key in "abc"]
+        runs = [mock.Mock(stands="working", repo="r", key=key) for key in "abc"]
         engine = mock.Mock(store=mock.Mock(all=lambda: runs), tools=tool)
         engine.end_if_merged.side_effect = engine.rework.side_effect = engine.answered_in_pane.side_effect = engine.answered_prompt.side_effect = lambda run: run
 

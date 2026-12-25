@@ -195,7 +195,7 @@ class Decide(unittest.TestCase):
             self.assertEqual(decide(Policy(), SMALL, bar, source, LOW)[0], "passes", source)
             self.assertEqual(decide(Policy(), SMALL, bar + 1, source, LOW)[0], "asks", source)
 
-    def test_only_a_small_or_unsized_ticket_can_pass(self):
+    def test_only_a_small_or_unsized_work_item_can_pass(self):
         for size in ("S", ""):
             self.assertEqual(decide(Policy(), SMALL, 5, "ticket", LOW, size), ("passes", []))
         for size in ("M", "L"):

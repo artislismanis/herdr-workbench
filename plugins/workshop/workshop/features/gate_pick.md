@@ -16,7 +16,7 @@ With no line, each option sends the plan back as a change. The card of a rework 
 
 ## The build starts, or the plan goes back
 
-A pick does the same on the board and through `workshop decide`. So does a click in the [question box of the Lead chat](without_me.md#settling-a-gate-on-your-click). Each option says what its pick does, such as `(starts the build)`. Workshop never sends that text to an agent.
+A pick does the same on the board and through `workshop decide`. So does a click in the [question box of the Principal chat](without_me.md#settling-a-gate-on-your-click). Each option says what its pick does, such as `(starts the build)`. Workshop never sends that text to an agent.
 
 A report can hold more than one card. The build starts only where each pick is the option its card names. If any pick differs, the plan goes back with all your picks. `Agree` picks the option the plan is built on. Where one card lacks the line, the whole set works as if none had it.
 
@@ -30,26 +30,26 @@ Workshop saves each question and the words of your pick in `answers.md`. It does
 
 `workshop approve <key> <words>` takes only the words of the built-on option on the card as it stands. A pick from an old card starts no build.
 
-## A ticket that is being planned
+## A work item that is being planned
 
-A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/tickets.md#backlog). There the pick settles the plan and never queues the ticket. A yes to a design is no yes to a build.
+A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/tickets.md#backlog). There the pick settles the plan and never queues the work item. A yes to a design is no yes to a build.
 
-Where the gate has the label `designed`, workshop then asks whether to queue the ticket. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. Both give the size and the risk. They also say what the ticket waits on and which runs share its files.
+Where the gate has the label `designed`, workshop then asks whether to queue the work item. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. Both give the size and the risk. They also say what the work item waits on and which runs share its files.
 
-- `yes` queues the ticket, under the rules of `workshop queue`.
+- `yes` queues the work item, under the rules of `workshop queue`.
 - `no` leaves it at `designed`.
-- The question goes once someone queues, starts or closes the ticket some other way.
+- The question goes once someone queues, starts or closes the work item some other way.
 - A pipeline that goes on to a `queue` step asks there instead.
 
-## A ticket the saved backlog lacks
+## A work item the saved backlog lacks
 
-Workshop reads the newest 200 open issues from GitHub at most. From Jira it reads the 100 open tickets of the repo that changed last. A list that long can lack an open ticket.
+Workshop reads the newest 200 open issues from GitHub at most. From Jira it reads the 100 open work items of the repo that changed last. A list that long can lack an open work item.
 
-If the saved list has fewer than 100 tickets, workshop takes a missing ticket as closed. If the list is longer or had a read error, the question stays. Each timed tick then looks the ticket up at its source, such as GitHub. If it is closed or queued there, workshop drops the question.
+If the saved list has fewer than 100 work items, workshop takes a missing work item as closed. If the list is longer or had a read error, the question stays. Each timed tick then looks the work item up at its source, such as GitHub. If it is closed or queued there, workshop drops the question.
 
 ## The facts in the question on the queue
 
-Workshop reads the facts once, when you settle the gate. The question keeps them as they were, even if the ticket or another run changes later.
+Workshop reads the facts once, when you settle the gate. The question keeps them as they were, even if the work item or another run changes later.
 
 To find the runs that share files, workshop takes the list from the design talk. With no such list, it reads the `FILES:` line in the report you approved at the gate. It compares that list with each build in the repo that hasn't merged or been dropped.
 

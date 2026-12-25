@@ -33,8 +33,8 @@ WEIGHED = {
     "Go on from the PR's head": "keeps the new commits, they get read again",
     "Push it": "the fix reaches the PR, with no more edits",
     "Skip it": "moves on, without this one",
-    "Create it": "files the ticket, adds to the pile",
-    "Close it": "tidies the list, drops that ticket",
+    "Create it": "files the work item, adds to the pile",
+    "Close it": "tidies the list, drops that work item",
     "Post the comment": "tells them, under your name",
     "Write it": "agents follow the line from now",
     "Remove it": "drops a stale line, agents lose it",
@@ -59,7 +59,7 @@ def weighed(options: list[tuple[str, str, str]], risk: str = "") -> list[tuple[s
     found = []
     for label, command, words in options:
         name = label.removesuffix(" (recommended)")
-        gain = risk if risk and command in ("retry", "pass") else WEIGHED.get(name) or (CARRY_ON if name.startswith("Carry on") else MERGE_ROW if command == "merge-listed" else GO_ON if command == "approve" else "")
+        gain = risk if risk and command in ("retry", "override") else WEIGHED.get(name) or (CARRY_ON if name.startswith("Carry on") else MERGE_ROW if command == "merge-listed" else GO_ON if command == "approve" else "")
         found.append((f"{label}: {gain}" if gain else label, command, words))
     return found
 
@@ -104,12 +104,12 @@ def accepted(run: Run) -> str:
 
 def guarded(run: Run) -> bool:
     """Whether a guard made this stop, so no agent may word its card and nothing is recommended: features/question_first.md."""
-    return run.status == "parked" and bool(accepted(run))
+    return run.stands == "stop" and bool(accepted(run))
 
 
 def stop_report(engine: Engine, run: Run) -> tuple[str, str]:
     """What the stopped step wrote, so the reason for stopping needs no second look."""
-    if (run.status not in ("parked", "waiting") and run.landed != "dropped") or run.over_budget or run.current is None:  # a budget stop's reason is the spend, which the finished report would hide
+    if (run.stands not in ("stop", "wait") and run.landed != "dropped") or run.over_budget or run.current is None:  # a budget stop's reason is the spend, which the finished report would hide
         return "", ""
     if run.current.get("proposals"):
         return "proposals.json", engine.proposal(run)
@@ -177,7 +177,7 @@ def stop_card(engine: Engine, run: Run, fits: list[str], options: list[tuple[str
     why = [f"Why now: {line}" for line in reasons[1:3]] or [f"Why now: It waits for you at {step}."]
     guard = guarded(run)
     if reading := (repeated if guard else suggestion)(engine, run):
-        why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The lead agent: {reading}"]
+        why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The Operator: {reading}"]
     if options == [("Run it again", "retry", "")]:
         options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if stops.fits(run, "send-to") and engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
     mine = [(f"{label} (recommended)" if n == 0 and not guard else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
@@ -193,7 +193,7 @@ def again_lines(engine: Engine, run: Run) -> list[str]:
 
 
 def lead_cards(engine: Engine, run: Run, found: list[Card]) -> list[Card]:
-    """The lead agent's sharper card for the question, or none where it breaks a limit, or gives other cards, option numbers or recommendation than the agent did."""
+    """The Operator's sharper card for the question, or none where it breaks a limit, or gives other cards, option numbers or recommendation than the agent did."""
     seen = seen_of(engine.store.files(run))
     if seen.get("question") != run.reason or seen.get("answer") or not seen.get("card"):
         return []

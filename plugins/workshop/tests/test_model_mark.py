@@ -19,7 +19,7 @@ class ModelMark(fakes.Case):
         self.addCleanup(clock.stop)
         self.run_ = self.start()
 
-    def rounds(self, *models, step="implement", day=0.0):
+    def rounds(self, *models, step="build", day=0.0):
         self.day = day
         for model in models:
             self.tools.spent = lambda work, since, until, model=model: {"turns": 1, "model": model, "minutes": 1.0, "tokens_in": 1, "tokens_out": 1, "usd": 0.1}
@@ -30,13 +30,13 @@ class ModelMark(fakes.Case):
 
     def test_the_first_round_on_a_model_is_marked_before_its_spend(self):
         self.rounds("opus", "opus")
-        self.assertEqual(self.marks(), [("implement", "opus")])
+        self.assertEqual(self.marks(), [("build", "opus")])
         logged = [e["type"] for e in self.engine.store.history() if e["type"] in ("new_model", "spent")]
         self.assertEqual(logged, ["new_model", "spent", "spent"])
 
     def test_two_models_in_turn_are_marked_once_each(self):
         self.rounds("opus", "sonnet", "opus", "sonnet")
-        self.assertEqual(self.marks(), [("implement", "opus"), ("implement", "sonnet")])
+        self.assertEqual(self.marks(), [("build", "opus"), ("build", "sonnet")])
 
     def test_a_model_is_new_again_after_seven_days_unused(self):
         self.rounds("opus")
@@ -49,7 +49,7 @@ class ModelMark(fakes.Case):
     def test_each_step_has_its_own_models(self):
         self.rounds("opus")
         self.rounds("opus", step="ai-review")
-        self.assertEqual(self.marks(), [("implement", "opus"), ("ai-review", "opus")])
+        self.assertEqual(self.marks(), [("build", "opus"), ("ai-review", "opus")])
 
     def test_a_check_is_no_use_of_a_model(self):
         self.engine.store.event(self.run_, "spent", step="ai-review", check=True, turns=1, model="haiku", tokens_in=1, tokens_out=1, minutes=1.0, usd=0.1)
@@ -64,7 +64,7 @@ class ModelMark(fakes.Case):
         self.rounds("opus")
         line = next(e for e in self.engine.store.history() if e["type"] == "new_model")
         sent = {a["key"]: a["value"]["stringValue"] for a in otel.record(line, events.table(), 0)["attributes"]}
-        self.assertEqual(sent, {"type": "new_model", "repo": "repo", "ticket": "DE-1", "step": "implement", "model": "opus"})
+        self.assertEqual(sent, {"type": "new_model", "repo": "repo", "ticket": "DE-1", "step": "build", "model": "opus"})
 
 
 if __name__ == "__main__":
