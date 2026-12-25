@@ -312,9 +312,16 @@ class LeftDraft(Case):
         self.refused("conflicts with main")
         self.assertEqual(self.tools.drafted, URL)
 
+    def waited(self):
+        """A go, and the first look at it once the checks have had time to start."""
+        merge(self.engine, self.cfg, URL)
+        self.now += CI_SETTLE + 1
+        finish_merges(self.engine, self.cfg)
+
     def test_a_refusal_of_github_at_the_merge_puts_it_back(self):
         self.tools.merge = mock.Mock(side_effect=ToolError("Pull request is not mergeable"))
-        self.refused("not mergeable")
+        self.waited()
+        self.assertIn("not mergeable", self.engine.store.read(DROPPED)[URL]["why"])
         self.assertEqual(self.tools.drafted, URL)
 
     def test_a_refused_pr_that_was_ready_stays_ready(self):
@@ -324,7 +331,7 @@ class LeftDraft(Case):
         self.assertEqual(self.tools.drafted, "")
 
     def test_a_merged_draft_is_not_put_back(self):
-        merge(self.engine, self.cfg, URL)
+        self.waited()
         self.assertEqual((self.merged, self.tools.drafted), (["a1"], ""))
 
     def test_a_failure_to_put_it_back_is_said_with_the_refusal(self):

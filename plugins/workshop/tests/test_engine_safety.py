@@ -513,7 +513,7 @@ class RealCommit(unittest.TestCase):
         self.git("push", "-q", "origin", "work")
         self.git("commit", "-q", "--amend", "-m", "mine, reworded")
         run = Run(repo="r", key="1", repo_path=str(self.work), base="main", pipeline={}, branch="work")
-        Engine(Tools(), mock.Mock(**{"stacked_on.return_value": []}), None, None)._push(run, self.work)
+        Engine(Tools(), mock.Mock(**{"stacked_on.return_value": [], "events.return_value": [], "all.return_value": []}), None, None)._push(run, self.work)
         self.assertEqual((Tools().remote_tip(self.work, "work"), run.pushed), (self.head(), self.head()))
 
     def hooked(self, command):

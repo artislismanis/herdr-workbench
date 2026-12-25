@@ -60,4 +60,4 @@ class Record:
         opens = [kind for at, kind in self.opens.pop((run.repo, run.key), []) if stop is None or at >= stop]
         waited = None if stop is None else round(now - stop, 1)
         took = round(now - self.card, 1)
-        return lambda: self.store.note(run.repo, run.key, "board_ask", what="answered", took=took, waited=waited, chose=chose, options=options, reports=opens.count("reports"), diffs=opens.count("diffs"), work_items=opens.count("tickets"))
+        return lambda: self.store.note(run.repo, run.key, "board_ask", what="answered", took=took, waited=waited, chose=chose, options=options, reports=opens.count("reports"), diffs=opens.count("diffs"), work_items=opens.count("work_items"))

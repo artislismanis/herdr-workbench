@@ -72,6 +72,6 @@ A retry with no words settles nothing. The same goes for a pass at a budget stop
 
 ## The log
 
-`plan_clash_found` has the other work item and the rating of the planner. `plan_clash_settled` has who picked, the pick and the reason. `by` is `none` where the Principal saw no clash. It is `ended` where the other run had no plan any more. Where you overrule the Principal, workshop logs `plan_clash_settled` again. That line has the same `clash`, with `by` as `person`.
+`plan_clash_found` has the other work item and the rating of the planner. `plan_clash_settled` has who picked, the pick and the reason. `by` is `none` where the Principal saw no clash. It is `ended` where the other run had no plan any more. Where you overrule the Principal, workshop logs `plan_clash_settled` again. That line has the same `clash`, with `by` as `person`. An answer the Principal sends has `by` as `person` too. There `who` is `principal`. It is `person` for your own answer and empty where no sender is saved.
 
 The `clashes` in `workshop stats` are something else: [conflicts the file hold missed](plan_check.md#clashes-the-hold-let-through).

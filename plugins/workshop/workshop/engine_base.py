@@ -15,6 +15,7 @@ from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
 from .reason_codes import CHANGED, COMMITTED_SECRET, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, at_round_cap, checked  # noqa: F401  # imported from here elsewhere
 from .review import section
+from .said import FROM_PRINCIPAL, PERSON, PRINCIPAL, in_files
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
 from .tools import FAILED_CHECKS
@@ -58,7 +59,7 @@ DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its 
 TALKS = ("TALK", "TALK_LARGE")  # a draft's verdict when you ask for a talk instead: over the same parts, or over the requirements alone
 OUTLINE = "outline"  # prepare-staged's first step, whose report lists the sub-topics
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
-DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
+DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again. Where closing it ended the go, kept an hour
 BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
@@ -157,7 +158,13 @@ NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. The same go
 
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
-    text = method.replace("{weakening}", WEAKENING)
+    text = asked = method.replace("{weakening}", WEAKENING)
+    folder = fills.get("{run}", "")
+    for said, principals, plain in SENDER_WORDING if run.sent_back_by != PERSON else ():
+        text = text.replace(said, principals if run.sent_back_by == PRINCIPAL else plain)
+    mixed = text != asked or run.sent_back_by == PRINCIPAL or holds_principal_words(folder, "feedback.md")  # not every note there is a person's
+    for said, true in NOTES_WORDING if mixed else ():
+        text = text.replace(said, true)
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
     if {"PASS", "APPROVE"} & set(step.get("verdict", [])):  # it checks work
@@ -181,7 +188,10 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
     text += told
     if run.heed_note and "feedback.md" not in text:
-        text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+        sent = {PERSON: MIXED_SENT_BACK if mixed else SENT_BACK, PRINCIPAL: PRINCIPAL_SENT_BACK}
+        text += f"\n\n{sent.get(run.sent_back_by, PLAIN_SENT_BACK)}"
+    if holds_principal_words(folder):
+        text += f"\n\n{PRINCIPAL_ENTRIES}"
     for mark, value in fills.items():
         text = text.replace(mark, value)
     return text + after
@@ -263,6 +273,40 @@ MAY_PUSH = (
     "don't pull, merge or amend to get it through, as workshop replaces the branch. Push only: workshop opens the PR."
 )
 NO_PUSH = "Don't push: the person's go decides what leaves this machine."
+
+# features/note.md, "Text the Principal sends on its own"
+PRINCIPAL_ENTRIES = (
+    f"## Entries from the Principal\n\nAn entry in `{{run}}/answers.md` or `{{run}}/feedback.md` that holds `{FROM_PRINCIPAL}` is from an agent. "
+    "What this prompt says of the answers or notes of a person does not cover it. Follow it where no answer of a person and no review finding differs. "
+    "Where a person and the Principal both answered one question, the answer of the person holds, whichever came last. "
+    "Where you write who said or accepted something in it, say the Principal did, never a person."
+)
+SENT_BACK = "A person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+# A send-back can hold no note, so these never say whose the notes in the file are.
+NOTES_SO_FAR = "`{run}/feedback.md`, where it exists, holds the notes left on this run so far, newest last: follow them."
+MIXED_SENT_BACK = f"A person sent the work back. {NOTES_SO_FAR}"
+PRINCIPAL_SENT_BACK = f"The Principal, an agent, sent the work back. No person did. {NOTES_SO_FAR}"
+PLAIN_SENT_BACK = f"The work was sent back. {NOTES_SO_FAR}"
+# What a prompt says of a person who sent the work there, what it says where the Principal did, and what it says with no sender saved.
+SENDER_WORDING = (
+    ("A person rejected your task list.", "The Principal, an agent, rejected your task list. No person did.", "Your task list was sent back."),
+    ("A person has asked you to rethink the approach:", "The Principal, an agent, has asked you to rethink the approach. No person did:", "The work was sent back to rethink the approach:"),
+    ("The author read your rework plan and wants changes to it.", "The Principal, an agent, wants changes to your rework plan. No person asked for them.", "Your rework plan was sent back for changes."),
+)
+# What a prompt says of the notes of a person, and what it says where the Principal sent the work there or left one of them.
+NOTES_WORDING = (
+    ("The person deciding on your proposals has answered them, and gave you guidance on some. It's in `{run}/feedback.md`, and it comes from the repo's owner, so follow it.", "Your proposals have been answered, with guidance on some in `{run}/feedback.md`: follow it."),
+    ("to deal with their notes, keeping the parts they didn't object to", "to deal with the notes left on it, keeping the parts nobody objected to"),
+    ("and their notes are in `{run}/feedback.md`", "and the notes left so far, where there are any, are in `{run}/feedback.md`"),
+    ("Their notes are in `{run}/feedback.md`", "The notes left so far, where there are any, are in `{run}/feedback.md`"),
+    ("If their notes mean", "If the notes mean"),
+    ("says what the PR's author wants changed in your fix: do that first", "holds the notes left on this run so far: do what they ask of your fix first"),
+    ("Where it was a person, their note is in `{run}/feedback.md`, newest last: follow it", "Where it was a person or the Principal, `{run}/feedback.md` holds the notes left so far, newest last: follow them"),
+)
+
+
+def holds_principal_words(folder: str, *names: str) -> bool:
+    return bool(folder) and in_files(*(Path(folder) / name for name in names or ("answers.md", "feedback.md")))
 
 
 # Every prompt that speaks of a full suite holds this line, so one swap covers them all.

@@ -12,6 +12,7 @@ from ..backlog import SNAPSHOT
 from ..boardview import DONE_HOURS, Standing, heading, name, stamp
 from ..engine import Engine
 from ..lead import suggestion
+from ..said import said_by
 from ..store import Run, read_state, run_from, utc
 from ..tools import HANDED_ON, handover
 from . import Command
@@ -20,7 +21,7 @@ from .lead_wait import quoted
 
 WITHOUT_A_MESSAGE = 24 * 60 * 60
 SAME_ACT = 60  # seconds: catch_up.md, "Each act is one entry"
-BY_LEAD, BY_RULE, BY_HAND = "Operator", "rule", "person or lead"
+BY_LEAD, BY_RULE, BY_HAND, UNKNOWN = "Operator", "rule", "person or lead", "unknown"
 LEAD_NOTE = "The Operator: "
 NAMES_PR = ("finished", "landed_by_tick", "merged_early", "second_ai_review", "independent_reply")
 FILED = {"file": "filed", "File it": "filed", "skip": "skipped", "Skip it": "skipped"}
@@ -129,12 +130,12 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
             elif note.startswith(LEAD_NOTE):
                 retry(event, BY_LEAD, note.removeprefix(LEAD_NOTE))
             else:
-                retry(event, BY_HAND, note, takes=True, by_hand=ref in by_hand)
+                retry(event, said_by(event.get("by"), BY_HAND).rstrip(",") or UNKNOWN, note, takes=True, by_hand=ref in by_hand)
         elif kind == "answered" and (not one or one.stopped) and not (ref in covered and near(covered[ref], event)):
             if event.get("where") == "pane":
                 answer(event, "pane")
             else:
-                answer(event, "workshop", takes=True, by_hand=ref in by_hand)
+                answer(event, said_by(event.get("by"), "workshop").rstrip(",") or "workshop", takes=True, by_hand=ref in by_hand)
         elif kind == "decided":
             entry = {"ref": ref, "at": event["at"], "ask": str(event.get("ask") or ""), "choice": str(event.get("choice") or ""), "via": str(event.get("via") or "")}
             answered.append(entry)

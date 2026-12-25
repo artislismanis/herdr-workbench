@@ -532,6 +532,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
     one = next((found for found in listing(engine, cfg) if str(found.number) == number), None)
     if one is None or engine.expected not in (None, one.ident):  # its number can go to another question
         raise gone(number)
+    engine.deciding = True  # what this sends is what the person said
     try:
         return decide_one(engine, cfg, number, one, choice.strip())
     except ToolError as failed:
@@ -575,9 +576,10 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
         return send_series(engine, cfg, one, choice)
     found = option(one, choice)
     if found is None:
-        if not one.cards:
-            ways = " or ".join([*([stops.ways(one.run)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"])  # a gate can't be settled unread
-            unread = f"Decision {number}'s card can't be read. Run {ways}."
+        if not one.cards or not one.cards[0].command:
+            told, but = stops.lead(engine, one.run, "run") if one.run else ("Run", ())
+            ways = " or ".join(dict.fromkeys([*([stops.ways(engine, one.run, but=but)] if one.run and one.kind != "gate" else []), f"`workshop drop {one.ref}`"]))  # a gate can't be settled unread
+            unread = f"Decision {number} takes no answer. {told} {ways}." if one.cards else f"Decision {number}'s card can't be read. {told} {ways}."
             raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)
     _, text, command, words = found

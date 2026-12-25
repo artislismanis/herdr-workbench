@@ -26,7 +26,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import can_prepare, preparing, stand_in, table
-from .pipeline import RISKS, SIZES, EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
+from .pipeline import RENAMED, RISKS, SIZES, EFFORT, PipelineError, blocks, folders, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, renamed, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -537,6 +537,28 @@ def left_out(name: str, path: Path, named: list[str]) -> Result:
     return Result(f"{name} pipeline steps", True, note=note)
 
 
+def old_settings(table: Any, where: str) -> Iterator[str]:
+    """Each setting under `where` that names a pipeline by an old name, with the new one."""
+    if isinstance(table, list):
+        for at, entry in enumerate(table):
+            yield from old_settings(entry, f"{where}[{at}]")
+    elif isinstance(table, dict):
+        for key, value in table.items():
+            if (key == "prepare" or key.endswith("pipeline")) and isinstance(value, str) and value in RENAMED:
+                yield f"`{where}.{key}` from `{value}` to `{RENAMED[value]}`"
+            else:
+                yield from old_settings(value, f"{where}.{key}")
+
+
+def old_pipelines(name: str, repo: dict[str, Any], path: Path) -> list[Result]:
+    """A warning for the settings and files of yours that use an old pipeline name, or nothing."""
+    found = list(old_settings(repo, f"repos.{name}"))
+    for old, new in RENAMED.items():
+        if (where := pipeline_source(old, path, name)) != "workshop":
+            found.append(f"`{dict(folders('pipelines', path, name))[where] / f'{old}.toml'}` to `{new}.toml`")
+    return [Result(f"{name} old pipeline names", True, note=f"warning: old names still work, so change {', '.join(found)}")] if found else []
+
+
 def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str = "") -> subprocess.CompletedProcess[str]:
     """gh or git, with the agent token where one is given and your login otherwise. Never one that stops to ask."""
     env = (clean_env(token_env(token)) | gh_login.git_asks("!gh auth git-credential") if token else os.environ) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -837,10 +859,10 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     prepares = [stand_in(repo, "large", path, name)]  # past new, whatever the size
     if shown.ok:
         prepares += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk, path, name)) != "none"]
-    named += prepares
+    named = [renamed(pipeline, path, name) for pipeline in named + prepares]  # an old name checks the file it loads
     found, loaded = pipelines(name, path, named, prepares)
     used += [pipeline | {"repo": name} for pipeline in loaded + cells]
-    results.extend([found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
+    results.extend([found, *old_pipelines(name, repo, path), left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
     results.extend(source_checks(name, repo, jira, missing))
     results.extend(rating_labels_made(name, repo, names or {}, missing))
     if command := repo.get("commands", {}).get("preflight"):
