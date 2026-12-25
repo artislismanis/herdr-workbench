@@ -532,7 +532,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if lost := self.tools.lost_work(work, run.branch, tip, known):
             named = ", ".join(f"{one.commit} by `{safe_name(one.author)[:40]}`" for one in lost)
             back = " && ".join(one.back for one in lost)
-            raise Park(f"{PUSHED_OVER} {run.branch}, and a push from here would lose their work: {named}. Nothing was pushed. Run {back} in {work}, then retry. A run that hasn't stopped tries again by itself. To leave their work out, push the branch by hand.", "changed")
+            raise Park(f"{PUSHED_OVER} {run.branch}, and a push from here would drop work that isn't clearly this run's: {named}. Nothing was pushed. Run {back} in {work}, then retry. A run that hasn't stopped tries again by itself. To leave that work out, push the branch by hand.", "changed")
 
     def _overwrites(self, run: Run, work: Path, tip: str) -> bool:
         """Whether a push from here drops `tip`, the commit on origin. It stops where someone else pushed that."""

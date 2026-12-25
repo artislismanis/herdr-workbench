@@ -11,12 +11,15 @@ from workshop.engine_base import Park
 class EditInACopySkipped(drops.RestackDropsTheirWork):
     """They amend a commit of the run, which keeps its author line, and a restack copies it here."""
 
-    def amend_and_merge(self):
+    def amend(self):
         (self.other / "their-edit").write_text("theirs", encoding="utf-8")
         git(self.other, "add", "their-edit")
         git(self.other, "commit", "-q", "--amend", "--no-edit")
         git(self.other, "push", "-qf", "origin", "workshop/de-1")
         git(self.work, "fetch", "-q")
+
+    def amend_and_merge(self):
+        self.amend()
         git(self.work, "merge", "-q", "--no-edit", "origin/workshop/de-1")
 
     def restack_again(self, run, name, step):
@@ -92,14 +95,87 @@ class EditInACopySkipped(drops.RestackDropsTheirWork):
             self.engine._push(run, self.work)
         self.assertEqual(self.tip(), was)
 
-    def test_the_runs_own_commit_skipped_beside_their_amend_goes_through(self):
-        """The copy of the run's own commit shares its author line with their amend, and is still the run's."""
+    def test_the_runs_own_commit_skipped_beside_their_amend_stops_until_you_put_it_back(self):
+        """On a branch that has held a commit of theirs, git can't tell whose work a dropped one has."""
         self.amend_and_merge()
         run = self.move("working")
         self.assert_pushed(run)
+        was = self.tip()
         self.restack_again(run, "ours", lambda: git(self.work, "rebase", "--skip"))  # their amend then applies
+        self.assert_stopped(run, was)
+        self.assertEqual(self.follow(run.reason), 1)
+        self.resolve("ours", "cherry-pick")
+        run.stands = "working"
+        self.engine.restack(run)
         self.assert_pushed(run)
         self.assertIn("their-edit", self.on_origin())
+
+    def amend_and_back_up(self):
+        """Their amend is on origin and `workshop/de-1` sits on it, with the old commit of the run on `backup`."""
+        self.amend()
+        git(self.work, "branch", "backup")
+        git(self.work, "reset", "-q", "--hard", "origin/workshop/de-1")
+
+    def test_their_edit_in_a_copy_from_a_rebase_started_on_another_branch_stays_on_origin(self):
+        self.amend_and_back_up()
+        self.below_moves()
+        run = self.run_on_top("working")
+        git(self.work, "fetch", "-q")
+        git(self.work, "checkout", "-q", "backup")
+        git(self.work, "rebase", "-q", "--onto", "origin/workshop/de-0", self.below_head, "workshop/de-1")
+        self.engine.restack(run)
+        self.assert_pushed(run)
+        was = self.tip()
+        self.assertIn("their-edit", self.on_origin())
+        self.restack_again(run, "their-edit", lambda: git(self.work, "rebase", "--skip"))
+        self.assert_stopped(run, was)
+
+    def test_a_rebase_of_another_branch_makes_no_copy_of_their_amend(self):
+        """It starts on their amend and rebases the old commit of the run, which has the same author line and title."""
+        self.amend_and_back_up()
+        was, run = self.tip(), self.run_on_top("working")
+        git(self.work, "rebase", "-q", "--onto", "main", self.below_head, "backup")
+        git(self.work, "checkout", "-q", "-B", "workshop/de-1", "backup")
+        with self.assertRaisesRegex(Park, was[:7]):
+            self.engine._push(run, self.work)
+        self.assertEqual(self.tip(), was)
+
+    def test_their_copy_dropped_after_a_rebase_that_swapped_the_two_stays_on_origin(self):
+        """Two commits with one author line and title, put in the other order, pair up wrong."""
+        (self.other / "their-edit").write_text("theirs", encoding="utf-8")
+        git(self.other, "add", "their-edit")
+        git(self.other, "commit", "-q", "-C", "HEAD")
+        self.take_theirs()
+        was, run = self.tip(), self.run_on_top("working")
+        git(self.work, "-c", "sequence.editor=sed -i '1{h;d};2{G}'", "rebase", "-q", "-i", self.below_head)
+        self.assertEqual(git(self.work, "show", "--name-only", "--format=", "HEAD"), "ours")
+        ours = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "reset", "-q", "--hard", self.below_head)
+        git(self.work, "cherry-pick", "-x", ours)
+        with self.assertRaisesRegex(Park, was[:7]):
+            self.engine._push(run, self.work)
+        self.assertEqual(self.tip(), was)
+
+    def test_their_commit_folded_into_one_of_the_run_stays_on_origin(self):
+        def fold(how):
+            git(self.work, "-c", f"sequence.editor=sed -i '2s/^pick/{how}/'", "rebase", "-q", "-i", self.below_head)
+
+        def commit_again():
+            git(self.work, "reset", "-q", "--soft", self.below_head)
+            git(self.work, "commit", "-q", "-m", "all of it")
+
+        for how, step in (("squash", lambda: fold("squash")), ("fixup", lambda: fold("fixup")), ("committed again", commit_again)):
+            with self.subTest(how):
+                self.setUp()
+                self.commit(self.other, "their-edit")
+                self.take_theirs()
+                run = self.run_on_top("working")
+                step()
+                self.engine._push(run, self.work)
+                self.assertEqual(git(self.origin, "rev-list", "--count", f"{self.below_head}..workshop/de-1"), "1")
+                was = self.tip()
+                self.restack_again(run, "their-edit", lambda: git(self.work, "rebase", "--skip"))
+                self.assert_stopped(run, was)
 
 
 for name in dir(drops.RestackDropsTheirWork):

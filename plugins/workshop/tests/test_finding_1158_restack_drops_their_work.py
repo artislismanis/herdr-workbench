@@ -406,10 +406,11 @@ class RestackDropsTheirWork(Case):
         for seed in range(16):
             with self.subTest(seed=seed):
                 self.setUp()
-                pick, theirs = random.Random(seed), []
+                pick, theirs, ours = random.Random(seed), [], []
                 for n in range(pick.randint(1, 4)):
                     if pick.random() < 0.5:
-                        self.commit(self.work, f"ours-{n}")
+                        ours.append(f"ours-{n}")
+                        self.commit(self.work, ours[-1])
                         git(self.work, "push", "-q", "origin", "workshop/de-1")
                         continue
                     git(self.other, "pull", "-q", "--ff-only", "origin", "workshop/de-1")
@@ -434,7 +435,7 @@ class RestackDropsTheirWork(Case):
                 held = git(self.work, "ls-tree", "--name-only", "HEAD").split()
                 self.engine.restack(run)
                 self.assertLessEqual(set(theirs), set(self.on_origin()))
-                outcomes.add(kept := set(theirs) <= set(held))
+                outcomes.add(kept := not theirs or {*theirs, *ours} <= set(held))  # beside theirs, a dropped commit of the run stops it too
                 self.assertEqual(self.tip(), git(self.work, "rev-parse", "HEAD") if kept else was, run.reason)
                 self.assertEqual(run.stands, "working" if kept else "stop")
                 said, after = list(self.tools.bodies), self.tip()

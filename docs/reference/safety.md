@@ -25,29 +25,27 @@ status: draft
 
 ### Work of others on a branch
 
-Right before each force push, workshop compares its local branch with the branch on GitHub. It stops where the push would lose a change that someone else made. Workshop reads the reflog to tell who made a commit. The run made it only if its worktree wrote both the commit and its author line. A cherry-pick of their commit stays theirs. Without a reflog entry, workshop takes the commit as someone else's.
+Right before each force push, workshop compares its local branch with the branch on GitHub. It stops where the push would drop a change that someone else made. It also stops for a change it can't place.
 
-An amend keeps the author line of a commit. If they amend one of the run, its copies count as theirs. The stop then lists the first author, as git does.
+Workshop reads the reflog to tell who made a commit. A commit that the worktree wrote is the run's own, but only while the branch has held nobody else's. After that, a squash or an amend can put their work in any commit. So workshop then stops for each dropped commit whose change isn't kept, also one of the run. Without a reflog entry, workshop takes the commit as someone else's.
 
-A copy of the original counts as work of the run. That holds only where a rebase or amend in the worktree made it. A cherry-pick can't prove that, as its message can name any commit.
-
-An agent can squash their commit into one of the run. The change then counts as work of the run. A later push can lose it.
-
-A change of theirs counts as kept in one of these cases:
+A change counts as kept in one of these cases:
 
 - The files on the local branch already hold the change, down to the indentation.
-- The local branch has a copy of their commit. A copy made in a conflict can have other content.
-- Their merge commit adds nothing to a clean merge of its parents.
+- The local branch has a copy of the commit. A copy made in a conflict can have other content.
+- The commit is a merge that adds nothing to a clean merge of its parents.
 
-Workshop reads the reflog to learn which commit each copy was made from. Only a new commit counts as a copy. Where a rebase leaves an earlier copy unchanged, workshop keeps the source it has for it.
+Workshop reads the reflog to learn which commit each copy was made from. Only a new commit counts as a copy. Where a rebase leaves an earlier copy unchanged, workshop keeps the source it has for it. Where a rebase started from another branch, workshop can't tell the source.
 
 A cherry-pick of a commit titled exactly `fast-forward` can stop the push for no reason. Git logs it like a cherry-pick that makes no commit. To clear it, run the command in the stop. Where that hits a conflict, keep your version and finish with `git commit --allow-empty`.
 
-After a rebase, a copy has the author, date and title of its source. Two commits of theirs can share all three. If the rebase skipped one of those two, workshop can't tell which. It then takes both as lost, unless the files already hold the change.
+After a rebase, a copy has the author, date and title of its source. Two commits can share all three. If one of their two copies is gone, workshop can't tell which. It then takes both commits as lost, unless the files already hold the change.
 
 The stop lists each lost commit, its author and the command that puts it back. It cuts an author name at 40 characters. Run the command in the worktree, then retry. The `-x` in the command writes the id of their commit into the message of the copy. Without it, workshop can't tell where the copy came from.
 
-To leave their work out, push the branch by hand. Where git fails, workshop pushes nothing. A restack logs `check_failed`. Any other push stops the run.
+To leave the listed commits out, push the branch by hand. Where git fails, workshop pushes nothing. A restack logs `check_failed`. Any other push stops the run.
+
+Known limit: workshop checks its own force pushes. A force push by hand can lose their work, or hide it from a later check.
 
 ## What an agent is kept from
 
