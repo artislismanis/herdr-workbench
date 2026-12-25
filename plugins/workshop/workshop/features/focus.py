@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
@@ -15,7 +16,7 @@ from ..backlog import github_repo, slug_of
 from ..basewatch import BASE_RED
 from ..boardview import change_of, moved_at
 from ..engine import Engine
-from ..engine_base import STOPS, VERDICTS, _sorts_findings, ci_state, delivers
+from ..engine_base import STOPS, VERDICTS, _sorts_findings, ci_state, delivers, pr_key
 from ..events import came_back
 from ..launch import being_prepared, prepare_source, running
 from ..merging import MERGING, saved_landing
@@ -30,6 +31,7 @@ from ..tools import owner_repo
 from ..without_me import UNREVIEWED
 from . import Command
 from .asks import held_up
+from .plan_clash import merged
 
 TOP = "top.json"  # {"item": "repo/key"}. focus.json is the board's
 # Minutes, but for the counts `send_backs`, `rework` and `growing`
@@ -157,15 +159,27 @@ class Look:
                 raise ToolError(f"{path} can't be read: its origin")
         return found
 
-    @cached_property
-    def prs(self) -> dict[str, str]:
-        """Your open PRs and those of unlanded runs, by URL, each with its repo's name in the config."""
+    def polled_prs(self) -> list[dict[str, Any]]:
         polled = self.snapshot["prs"]
         if polled["error"]:
             raise ToolError(f"the last poll of pull requests failed: {polled['error']}")
+        return polled["items"]
+
+    @cached_property
+    def merged_prs(self) -> set[str]:
+        return {run.pr for run in self.runs if run.pr and merged(run)}
+
+    def has_merged(self, run: Run) -> bool:
+        """A helper has no `merged_by` of its own, so its PR counts too."""
+        return merged(run) or run.pr in self.merged_prs
+
+    @cached_property
+    def prs(self) -> dict[str, str]:
+        """Your open PRs and those of unlanded runs, by URL, each with its repo's name in the config."""
+        items = self.polled_prs()
         found = {run.pr: run.repo for run in self.runs if run.pr and delivers(run) and not (run.landed or run.merged_by)}
         names = {slug: name for name, slug in self.slugs.items()}
-        for item in polled["items"]:
+        for item in items:
             if item.get("mine") and item.get("move") != "done" and (name := names.get(owner_repo(item["url"]))):  # [prs] search can reach past your config
                 found.setdefault(item["url"], name)
         return found
@@ -245,6 +259,18 @@ def person_may_merge(look: Look, run: Run) -> bool:
     return run.with_you or any(pr["url"] == run.pr and pr["state"] in ("approved", "ready to merge") for pr in look.snapshot["prs"]["items"])
 
 
+def built_outside(look: Look, name: str, key: str) -> bool:
+    """Whether an open PR that no building run holds names the work item in its title."""
+    if not (slug := look.slugs.get(name)):
+        return False
+    held = {pr_key(run.pr) for run in look.runs if delivers(run) and run.pr}
+    word = rf"(?<![\w-])(?<!\d\.){re.escape(key.partition(':')[2] or key)}(?![\w-])(?!\.\d)"
+    return any(
+        pr.get("move") != "done" and owner_repo(pr["url"]) == slug and pr_key(pr["url"]) not in held and re.search(word, str(pr.get("title", "")))
+        for pr in look.polled_prs()
+    )
+
+
 def top(look: Look) -> Iterator[str]:
     item, own, run, minutes = top_of(look)
     if not item:
@@ -263,6 +289,8 @@ def top(look: Look) -> Iterator[str]:
             return
         if run is own and own.stands == "finished" and person_may_merge(look, own):
             return
+    if built_outside(look, *item.partition("/")[::2]):
+        return
     yield f"Top item {item} has no live run: {' at '.join(filter(None, (own.label, step_of(own)['id']))) if own else 'none started'}"
 
 
@@ -353,13 +381,13 @@ def not_asked(look: Look) -> Iterator[str]:
 
 def send_backs(look: Look) -> Iterator[str]:
     for run in look.runs:
-        if run.stands == "working" and (count := len(look.backs(run))) >= max(look.limits["send_backs"], 1):
+        if run.stands == "working" and not look.has_merged(run) and (count := len(look.backs(run))) >= max(look.limits["send_backs"], 1):
             yield f"{ref(run)} was sent back {count} times: ship it, change the design or drop it"
 
 
 def growing(look: Look) -> Iterator[str | ToolError]:
     for run in look.runs:
-        if run.landed or not (sent := look.backs(run)):
+        if run.landed or look.has_merged(run) or not (sent := look.backs(run)):
             continue
         by, at = sent[-1]["by"], sent[-1]["at"]
         if sent[-1].get("verdict") == "REJECTED":  # a steer sent it back: focus.md
