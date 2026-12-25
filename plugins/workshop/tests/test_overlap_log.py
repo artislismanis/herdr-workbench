@@ -136,6 +136,20 @@ class Look(Builds):
         self.look()
         self.assertEqual(self.logged(), [])
 
+    def test_a_lagging_stack_layer_s_own_change_is_logged(self):
+        self.build("DE-0", {"low.py": "x = 1\n"})
+        git(self.main, "update-ref", "refs/remotes/origin/DE-0", "DE-0")
+        layer = self.build("DE-1", below="DE-0")
+        layer.base, layer.below_head = "DE-0", git(self.main, "rev-parse", "DE-0").strip()
+        self.engine.store.save(layer)
+        git(self.root / "DE-1", "reset", "-q", "--hard", "DE-0")
+        self.edit(self.root / "DE-1", {"a.py": ONE}, commit=True)
+        self.edit(self.root / "DE-0", {"low.py": "x = 2\n"}, commit=True)
+        git(self.main, "update-ref", "refs/remotes/origin/DE-0", "DE-0")
+        self.build("DE-9", {"a.py": ONE.replace("10", "11")})
+        self.look()
+        self.assertEqual(self.parts(), [["a.py#one"]])
+
     def test_a_path_on_never_holds_is_left_out(self):
         self.never = ["a.py"]
         self.build("DE-1", {"a.py": ONE})
