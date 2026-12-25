@@ -624,7 +624,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md", "odd-cases.md", "built-on.md", "panel-review.md", "panel-check.md", "plan-clash.md", "weigh-clash.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md", "odd-cases.md", "built-on.md", "panel-review.md", "panel-check.md", "plan-clash.md", "weigh-clash.md", "check-hidden-test.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
