@@ -178,9 +178,10 @@ class DeliveryRounds(unittest.TestCase):
 
     def test_a_review_that_stopped_hasnt_reviewed_anything(self):
         self.built()
-        self.tools.statuses[self.run.step_agent] = "idle"
-        self.run = self.engine.advance(self.run)
-        self.assertEqual((self.run.status, self.run.reviewed), ("parked", ""))
+        for status in ("running", "parked"):
+            self.tools.statuses[self.run.step_agent] = "idle"
+            self.run = self.engine.advance(self.run)
+            self.assertEqual((self.run.status, self.run.reviewed), (status, ""))
         self.engine.resume(self.run)
         self.assertIn("Check every requirement", self.tools.prompts[-1][1])
 
@@ -439,10 +440,13 @@ class Parking(Case):
         self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-fd420d-de-1 is waiting for an answer in its pane. It had said blocked for 10 minutes. Look in its pane for what it asks.")
         self.assertNotIn("existing test", "".join([*self.source.sent, *self.tools.bodies, (self.engine.store.root / "events.jsonl").read_text()]))
 
-    def test_going_quiet_without_a_report_parks(self):
+    def test_going_quiet_without_a_report_parks_the_second_time(self):
         run = self.start()
-        self.tools.statuses["ws-fd420d-de-1"] = "idle"
-        self.assertIn("without writing", self.engine.advance(run).reason)
+        for status in ("running", "parked"):
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
+            run = self.engine.advance(run)
+            self.assertEqual(run.status, status)
+        self.assertIn("without writing", run.reason)
 
     def test_a_blocked_plan_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Too vague\nVERDICT: BLOCKED\n")

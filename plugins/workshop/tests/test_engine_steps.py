@@ -204,14 +204,15 @@ class Commands(unittest.TestCase):
         self.assertTrue(run.reason.startswith("login: preflight didn't finish in 2 minutes"))
         self.assertEqual((self.tools.stopped, self.tools.commands, run.phase, run.preflighting), ([4242], ["login"], "", False))
 
-    def test_a_qa_whose_process_died_parks_at_the_next_tick(self):
+    def test_a_qa_whose_process_died_twice_parks_at_the_next_tick(self):
         run = self.at_qa({"qa": "x"})
+        run.ruled["qa:process died"] = 1  # the rule has had its go
         self.tools.dead = {4242}
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.phase, run.command_pid, run.preflighting, self.tools.stopped), ("parked", "", 0, False, [4242]))
         self.assertTrue(run.reason.startswith("qa process died without an exit code. See "))
         self.assertNotIn("time limit", run.reason)
-        self.assertEqual(rules.match(run.reason, run.reason_code), None)
+        self.assertEqual(rules.match(run.reason, run.reason_code), rules.DIED)
         self.assertTrue(lead.stopped(run))
         self.assertFalse([e for e in self.engine.store.events(run) if e.get("verdict") == "FAILED"])
         self.tools.dead = set()
@@ -222,7 +223,7 @@ class Commands(unittest.TestCase):
         run = self.at_qa({"qa": "x"})
         self.tools.dead = {4242}
         self.now += 301
-        self.assertIn("process died", self.engine.advance(run).reason)
+        self.assertEqual(self.engine.advance(run).ruled, {"qa:process died": 1})
 
     def test_a_qa_that_ends_with_its_exit_file_between_the_checks_still_finished(self):
         run = self.at_qa({"qa": "x"})
@@ -978,12 +979,12 @@ class CutOff(Case):
             self.addCleanup(time.tzset)
             self.assertTrue(self.cut().held.endswith("from 01:24."))
 
-    def test_the_same_end_without_the_notice_parks_at_once(self):
+    def test_the_same_end_without_the_notice_is_no_cut_off(self):
         with self.transcript(False):
             run = self.start()
             self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
-            self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
+            self.assertEqual((run.status, run.cut_step, run.resumes_at, run.ruled), ("running", "", 0.0, {"tasks:no report": 1}))
 
     def test_a_fresh_steps_agent_is_kept(self):
         run = self.to_verify()
@@ -1029,10 +1030,10 @@ class CutOff(Case):
         self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(windows, [(1000.0, 2000.0), (2000.0, 3000.0)])
 
-    def test_an_ordinary_missing_report_still_parks(self):
+    def test_an_ordinary_missing_report_is_no_cut_off(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
-        self.assertEqual(self.engine.advance(run).status, "parked")
+        self.assertEqual(self.engine.advance(run).ruled, {"tasks:no report": 1})
 
     def test_a_report_without_its_verdict_waits_too(self):
         run = self.start()

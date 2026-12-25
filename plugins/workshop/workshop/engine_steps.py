@@ -853,8 +853,8 @@ class Steps:
 
     def _replaces(self, run: Run, step: dict[str, Any], status: str) -> bool:
         """Whether the run's own agent, though not gone, gives way to a new one."""
-        # A token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
-        return bool(run.rungs.get(step["id"], {}).get("stale")) or run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
+        # The old agent of a step with no report, a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
+        return run.restarted[:2] == [step["id"], rules.MISSING.name] or bool(run.rungs.get(step["id"], {}).get("stale")) or run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         from .features import diff_rules, ladder, note as guidance  # here, as `workshop update` loads no feature file
@@ -1018,6 +1018,7 @@ class Steps:
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
         text += f"\n\n{run.edit_told}" if run.edit_told else ""
+        text += self._restart_told(run, step)
         run.prompted_with = ["" if waits else run.next_prompt, "" if waits else run.sent_back, str(last or "")]
         if not waits:
             run.next_prompt, run.sent_back = "", ""
@@ -1079,9 +1080,9 @@ class Steps:
         return lines + left_out(held)
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
-        signed = run.phase == "signed"
+        signed, denied = run.phase == "signed", False
         if not signed and run.phase != "finished":
-            self._agent_done(run, step)
+            denied = self._agent_done(run, step)
             if run.phase:  # it asked something, or was sent back for its brief
                 return
         report = self._report(run, step)
@@ -1097,7 +1098,7 @@ class Steps:
         if not report.exists():
             said, passing = self.tools.api_error(Path(run.worktree), run.started_at)
             why = f", as its last turn ended on {'a passing' if passing else 'an'} API error: {said}" if said else "."
-            raise Park(f"{step['id']} finished without writing {report.name}{why}", "report")
+            raise Park(f"{step['id']} finished without writing {report.name}{why}", "report", denied=denied)
         verdict = ""
         if allowed := step.get("verdict"):
             found = verdicts(report.read_text(encoding="utf-8"))
@@ -1181,7 +1182,8 @@ class Steps:
         self.store.event(run, "discarded", step=step["id"], paths=stray)
         return self.tools.changes(work) != run.baseline
 
-    def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
+    def _agent_done(self, run: Run, step: dict[str, Any]) -> bool | None:
+        """Whether a call was denied in the round, once it has ended. Where `run.phase` is still set, it goes on."""
         from .features import note as guidance, plan_clash  # here, as `workshop update` loads no feature file
 
         if not plan_clash.released(run):  # its last turn is logged already
@@ -1249,11 +1251,12 @@ class Steps:
         run.phase = ""
         if step["id"] != "restack":  # it goes in front of the step that still has to hear this
             run.edit_told = ""
-        run.denied_step.pop(step["id"], None)
+        denied = bool(run.denied_step.pop(step["id"], None))
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
+        return denied
 
     def _verdict_missing(self, run: Run, step: dict[str, Any]) -> bool:
         """A report whose last verdict line is absent or not one the step allows. A step with rows that decide has no line to ask for."""

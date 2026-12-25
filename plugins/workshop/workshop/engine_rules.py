@@ -6,7 +6,8 @@ from typing import Any
 
 from .engine_base import STOPS
 from .engine_base import NUDGE
-from .rules import CI, GITHUB, GONE, QUIET, TIME, WATCH_MORE, Rule, match
+from .reason_codes import RETRIES
+from .rules import CI, DIED, GITHUB, GONE, MISSING, QUIET, TIME, WATCH_MORE, Rule, match
 from .shell import limited_by
 from .store import Run
 from .tools import KILL_GRACE
@@ -20,7 +21,12 @@ class Rules:
         if limit := limited_by(sys.exception()):
             self._wait_for_github(run, limit)
             return
-        if rule := self._rule_for(run, step, reason, code):
+        if run.restarted[:1] == [step["id"]] and isinstance(sys.exception(), STOPS):  # the restart itself failed, so the rule hasn't had its go
+            _, name, first = run.restarted
+            self.store.event(run, "check_failed", reason=f"{name} rule: {reason}")
+            run.restarted, reason, code = [], first, RETRIES[name][0]
+            run.ruled.pop(f"{step['id']}:{name}", None)
+        elif rule := self._rule_for(run, step, reason, code):
             try:
                 self._apply_rule(run, step, rule, reason)
                 return
@@ -40,12 +46,19 @@ class Rules:
         # A command may leave work half done when it's stopped, and only qa is checked for what it changed.
         if rule == TIME and step["kind"] == "command" and step["id"] != "qa":
             return None
-        # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it.
-        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists()):
+        # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it, but for a builder, whose next agent starts from it.
+        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists() and (step["id"] != "implement" or self._was_denied(run, step))):
+            return None
+        # A new agent would meet the same refusal, or the same usage limit.
+        if rule == MISSING and (run.cut_step == step["id"] or self.tools.limited(Path(run.worktree), run.started_at) or self._was_denied(run, step)):
             return None
         if rule == GITHUB and not self._repeats_nothing(run, step):
             return None
         return rule
+
+    def _was_denied(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether a call was denied in this round. One still under way is asked afresh, as its denials are logged only as it ends."""
+        return bool(getattr(sys.exception(), "denied", False) or run.denied_step.get(step["id"]) or run.phase == "prompted" and self.tools.denied_calls(Path(run.worktree), run.started_at, self.clock()))
 
     def _repeats_nothing(self, run: Run, step: dict[str, Any]) -> bool:
         # Copilot's replies are set aside before they post, so a second go would drop the rest.
@@ -59,8 +72,10 @@ class Rules:
             self._log_spent(run, step)  # or the restarted step's cost would never count towards the budget
         if rule == GONE:
             self._pane_kept(run)
-        if rule == TIME and step.get("fresh"):
+        if rule in (TIME, MISSING) and step.get("fresh"):
             self._let_go_of_step(run)
+        elif rule == MISSING and self._pane_kept(run):
+            self._retire_agent(run, always=True)  # now, so a late report of its own is there to be set aside
         if step["kind"] == "agent" and run.prompted_with:
             self._as_before(run, step)  # after what can fail, or a stop would leave the earlier report to pass for this go's
         if rule == CI:
@@ -72,7 +87,18 @@ class Rules:
         run.wake_at = max(self.clock() + wait if wait else 0.0, run.resumes_at)
         self._end_wait(run)
         self._count_rule(run, step, rule.name)
+        if rule in (TIME, DIED, MISSING):
+            run.restarted = [step["id"], rule.name, reason]
         self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=run.watch_until if rule == CI else run.wake_at)
+
+    def _restart_told(self, run: Run, step: dict[str, Any]) -> str:
+        """What a new agent hears of the one a rule replaced."""
+        rule = run.restarted[1] if run.restarted[:1] == [step["id"]] else ""
+        if rule == MISSING.name:
+            return f"\n\nThe last agent on this step ended without writing its report. The missing file is `{self._report(run, step)}`. Write it before you end your turn."
+        if rule == TIME.name and step["id"] == "implement":
+            return "\n\nThe last agent on this step ran out of time. Its commits and edits are in the worktree. Keep them, commit what is there and finish in small steps."
+        return ""
 
     def _as_before(self, run: Run, step: dict[str, Any]) -> None:
         """Has the step prompted as it was before, or one sent back would lose the findings it was sent back with."""

@@ -67,6 +67,8 @@ RETRIES = {
     "GitHub": ("broken", r"(?si)\S+ failed: gh \S+ failed: .*(HTTP 50[234]\b|connection (timed out|reset)|i/o timeout|TLS handshake timeout)"),
     "quiet": ("broken", r"Agent \S+ showed nothing new for "),
     "API error": ("report", r"\S+ finished without writing \S+, as its last turn ended on a passing API error: "),
+    "process died": ("broken", r"qa process died without an exit code\. "),  # the full stop keeps it off a qa that changed files
+    "no report": ("report", r"\S+ finished without writing \S+\.\Z"),  # nothing after it, as an API error that won't pass needs you
 }
 # The group of a stop, read from the words it starts with, as the rest can quote an agent, a person, a screen or a tool.
 # The first that matches wins.

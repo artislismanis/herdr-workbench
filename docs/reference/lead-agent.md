@@ -29,7 +29,9 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 |---|---|---|
 | pane busy | herdr refuses to start an agent, as its pane isn't a free shell yet | It's tried twice more, after 5 and then 10 seconds, before the run stops with herdr's words |
 | agent gone | herdr says it knows no such agent, mid-step, or you closed its pane. A lookup that fails some other way (a timeout, no server, an answer that can't be read) is asked again a few times, then left for the next tick with an `unanswered` event, and never counts as gone. Once herdr gives no answer at all in a tick, the tick's other lookups aren't tried, so it waits no longer than one lookup does (about 33 s if herdr hangs, 3 s if it isn't running), and the next tick asks again in full. The board's status line says herdr isn't answering until a tick where it isn't missed. One answer that can't be read doesn't stop the others being asked | The step starts again, at once, or after the reset if it was waiting on a usage limit |
-| time limit | A `qa` that changed no files, or a `fresh` step's agent with no report yet. Other commands aren't taken, as one stopped partway may have left work half done | The step runs again, `qa` after a minute, so the stopped one's cleanup is over |
+| time limit | A `qa` that changed no files, or a `fresh` step's agent with no report yet. A fresh `implement` counts even with its report begun. A denied call in that round then rules it out. Other commands aren't taken, as one stopped partway may have left work half done | The step runs again, `qa` after a minute, so the stopped one's cleanup is over. The commits and edits of `implement` stay in the worktree. Its new agent is told to keep them and start from any report begun |
+| process died | A `qa` that ended with no exit code and changed no files | It runs again after 10 minutes, once whatever killed it is likely over |
+| no report | An agent ended its turn with no report. Not taken after an API error that won't pass. Nor after a denied call in that round. Nor where the usage limit cut the step off a second time, or gave no reset time | The old agent is closed. A new one starts at once and is told which file is missing |
 | Copilot | No review in time | It's asked again after 10 minutes |
 | CI pending | CI hasn't finished in time | The checks are watched for 30 more minutes. Nothing is pushed or started again |
 | GitHub | A `gh` call in `open-pr`, `ci` or `copilot` met a 502, 503, 504 or a dropped or timed-out connection. In `copilot`, only while waiting for the review | The same thing is tried after 5 minutes |
@@ -37,6 +39,15 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 | quiet | herdr says an agent is working, but its pane and branch have shown nothing new for `quiet_minutes`, 20 by default | Workshop presses Escape in its pane and tells the same agent to carry on |
 
 The quiet rule catches a turn that froze, as after a dropped connection. herdr reads the agent's state off its screen, so the frozen spinner still reads as working. A working Claude counts the seconds on screen, so a pane that holds still has stopped. Each tick compares all the pane shows and the branch head with the last tick. Output or a new commit resets the clock. An agent that waits on its own background work and a pane that can't be read are left alone. It covers talks too. A second freeze in the step stops the run. Set `quiet_minutes` at the top of the config.
+
+Some stops get no rule, as a second try is unsafe or would fail:
+
+- A `qa` that changed files, or whose files can't be checked. The next `qa` would let those files into the PR.
+- A preflight that died. It checks your login, which only you can renew.
+- A report with no valid verdict. Its agent was already asked once for a verdict line.
+- The run's own agent out of time, as in `tasks`. It may still be working, so a new prompt would queue behind that.
+
+The restart after `time limit`, `process died` or `no report` can fail, as when herdr can't open a pane. The run then stops with the words of the first stop. The rule keeps its go.
 
 Workshop talks to one herdr server, `~/.config/herdr/herdr.sock` unless the top-level `herdr_socket` names another: the path `herdr session list` prints for a named session. It is never taken from the `HERDR_SOCKET_PATH` of whoever runs the command, as herdr runs `workshop advance` for every server on the machine, and a throwaway one made live agents look gone. Every herdr call uses it, including doctor's `herdr server` check, which warns when your shell is in another server. Change it only with no run in progress: the new server doesn't know their agents, so they read as gone.
 
@@ -49,7 +60,7 @@ Four more stops clear themselves, with no rule count and an event in the log:
 - A run parked on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`.
 - A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule. A tick that finds `api.github.com` or the Jira host doesn't resolve does nothing at all, and logs `unresolved` once per outage, with the nameservers. It logs it again, with no reason, once names resolve.
 
-Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
+Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. Changed hooks still stop the run before a new agent starts. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 
 A stop with the code `unknown` gets no rule and no look. It waits for you, or for your answer in the pane. [The list of codes](run-files.md#the-reason-code-of-a-stop) says what each one means.
 
