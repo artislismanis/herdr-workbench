@@ -406,8 +406,9 @@ class Saved(Reply):
         run = self.engine.advance(self.engine.store.load("r", KEY))
         self.assertEqual((run.status, run.reason, run.own_rework), ("waiting", "Is this the right rework?", ""))
         self.assertIn("Is this the right rework?", self.engine.explain(run))
-        self.assertEqual(self.rows(run)["Build it"][0], "send-to reply")  # the old prompt asked for no `Fixes:` line
-        self.assertEqual(self.rows(run)["Start the rework"], ("approve", ""))
+        rows = self.rows(run)
+        self.assertEqual((rows["Build it"][0], rows["Leave it"][0]), ("send-to reply", "send-to reply"))  # the old prompt asked for no `Fixes:` line
+        self.assertEqual(rows["Start the rework"], ("approve", ""))
         self.assert_built(self.engine.approve(run))
 
 
