@@ -127,6 +127,7 @@ class SecondEnter(unittest.TestCase):
         self.enter()
         self.tick(2)
         self.enter()
+        self.drain()
         self.assertEqual([found["took"] for found in self.answered()], [7.0])
 
     def test_a_second_enter_at_a_moved_gate_is_held_for_a_second(self):

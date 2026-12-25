@@ -1,6 +1,7 @@
 """The card for a stopped run, which the board and the list of decisions both show: docs/reference/board.md."""
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -85,6 +86,7 @@ class Ask(NamedTuple):
     numbers: tuple[int, ...] = ()  # the agent's own numbers for its rows, which its report cites
     stop: tuple[str, ...] = ()  # the stop it was drawn from, which its run must still be at to send. Empty sends anyway
     wrote: tuple[str, ...] = ()  # your typed words on the cards before this one
+    logs: tuple[Callable[[], None], ...] = ()  # what logs the answers of those cards, run once the set is sent
 
 def numbered(asking: Ask) -> list[int]:
     """The number each row of a card shows and is picked by."""
