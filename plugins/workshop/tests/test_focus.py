@@ -21,6 +21,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_lead_never_builds import section  # noqa: E402
+from workshop.events import logged_as
 from workshop import features, tools  # noqa: E402
 from github_fakes import CODEQL, DEPENDABOT, OWN, github, job  # noqa: E402
 from test_own_folders import refused  # noqa: E402
@@ -91,7 +92,7 @@ class World(unittest.TestCase):
 
     def event(self, kind, minutes, key="1", **fields):
         with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps({"at": at(minutes), "type": kind, "repo": "r", "key": key, **fields}) + "\n")
+            log.write(json.dumps({"at": at(minutes), **logged_as(kind), "repo": "r", "key": key, **fields}) + "\n")
 
     def poll(self, *work_items, prs=()):
         items = [{"key": key, "column": column} for key, column in work_items]
@@ -139,7 +140,7 @@ def retried_to(w):
     """A retry to an earlier step logs the steer a second before the send-back, then renames the report."""
     w.store.files(w.run_()).joinpath("stale-1.security.md").write_text(report(6))
     w.event("intervened", 5 + 1 / 60, what="retry", step="security")
-    w.event("sent_to", 5, by="security", step="build", verdict="REJECTED")
+    w.event("sent_to", 5, sender="security", step="build", verdict="REJECTED")
 
 
 def snoozed(w, entry):

@@ -117,7 +117,7 @@ class Ends(Wait):
         self.assertIn("r/1 waits for the person", self.wait())
 
     def test_a_merge_a_finish_and_a_send_back_do_not_end_it(self):
-        cases = {"merged": {"pr": PR}, "finished": {"pr": PR}, "sent_back": {"by": "ai-review", "step": "build", "verdict": "CHANGES_NEEDED"}, "decided": {"via": "chat", "ask": "Merge it?", "choice": "yes"}}
+        cases = {"merged": {"pr": PR}, "finished": {"pr": PR}, "sent_to": {"sender": "ai-review", "step": "build", "verdict": "CHANGES_NEEDED"}, "decided": {"via": "chat", "ask": "Merge it?", "choice": "yes"}}
         for kind, fields in cases.items():
             with self.subTest(kind):
                 self.fake = []

@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop import __main__ as cli  # noqa: E402
 from workshop import transcripts  # noqa: E402
 from workshop.features import catch_up  # noqa: E402
@@ -60,7 +61,7 @@ class Caught(unittest.TestCase):
 
     def log(self, kind, key="1", when=at(1), **fields):
         with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as file:
-            file.write(json.dumps({"at": when, "type": kind, "repo": "r", "key": key, **fields}) + "\n")
+            file.write(json.dumps({"at": when, **logged_as(kind), "repo": "r", "key": key, **fields}) + "\n")
 
     def save(self, key="1", stands="stop", **fields):
         fields.setdefault("reason", "The plan step failed.")

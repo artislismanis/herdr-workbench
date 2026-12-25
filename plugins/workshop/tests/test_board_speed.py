@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+from workshop.events import logged_as
 from workshop import board as board_module, throttle  # noqa: E402
 from workshop.board import DELIVERY, NOW, REVIEW, SHIPPED, TABS, USAGE, Board  # noqa: E402
 from workshop.boardview import Line, Span, clean, columns, live, pr_rows  # noqa: E402
@@ -51,7 +52,7 @@ class World(unittest.TestCase):
     def log(self, kind, key="1", days=0, repo="r", **fields):
         at = stamped(datetime.fromtimestamp(self.now, UTC) - timedelta(days=days))
         with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as out:
-            out.write(json.dumps({"at": at, "type": kind, "repo": repo, "key": key, **fields}) + "\n")
+            out.write(json.dumps({"at": at, **logged_as(kind), "repo": repo, "key": key, **fields}) + "\n")
         self.touched(self.store.root / "events.jsonl")
 
     def keep(self, key, stands="finished", title="A title", **fields):

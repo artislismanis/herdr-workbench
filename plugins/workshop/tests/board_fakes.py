@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop.store import Run  # noqa: E402
 
 
@@ -17,7 +18,7 @@ def run(key="1", stands="working", **fields):
     return Run(repo="r", key=key, repo_path="/", base="main", pipeline=PIPELINE, stands=stands, **fields)
 
 def event(kind, key="1", **fields):
-    return {"at": "2026-10-31T12:30:00Z", "type": kind, "repo": "r", "key": key, **fields}
+    return {"at": "2026-10-31T12:30:00Z", **logged_as(kind), "repo": "r", "key": key, **fields}
 
 class Pasted:
     """Keys waiting to be read, as curses hands them over."""

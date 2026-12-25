@@ -457,7 +457,7 @@ class Planning:
         if not self.store.exists(repo, key):
             return ""
         found = self.store.load(repo, key)
-        return "" if found.stands == "finished" else f"it has a run, {found.stands}"
+        return "" if found.stands == "finished" else f"it has a run, {found.state}"
 
     def _settle(self, run: Run, step: dict[str, Any]) -> None:
         """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""

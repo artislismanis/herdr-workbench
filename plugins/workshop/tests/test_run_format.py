@@ -67,19 +67,13 @@ class Case(unittest.TestCase):
 
 
 class Files(Case):
-    def test_a_file_with_no_number_loads_and_gains_one_on_its_next_save(self):
+    def test_a_file_from_before_the_move_is_refused_and_names_the_script(self):
         path = self.rewrite()
         old = json.loads(path.read_text(encoding="utf-8"))
-        del old["format"]
-        write_json(path, old)
-        self.store.save(self.store.load("r", "1"))
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), old | {"format": FORMAT})
-
-    def test_a_run_read_in_an_older_format_is_saved_in_this_one(self):
-        path = self.rewrite()
-        with mock.patch.object(store_module, "FORMAT", FORMAT + 1):
-            self.store.save(self.store.load("r", "1"))
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["format"], FORMAT + 1)
+        for saved in ({key: value for key, value in old.items() if key != "format"}, old | {"format": FORMAT - 1}):
+            write_json(path, saved)
+            with self.subTest(format=saved.get("format")), self.assertRaisesRegex(UnknownFormat, "move_state.py"):
+                self.store.load("r", "1")
 
     def test_a_field_that_is_gone_is_skipped_where_the_number_is_known(self):
         self.rewrite(gone="x")

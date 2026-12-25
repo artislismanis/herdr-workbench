@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.events import logged_as
 from workshop.quarantine import latest, outcomes, standing, streak  # noqa: E402
 
 
@@ -14,7 +15,7 @@ def events(*kinds, key="7"):
     for kind in kinds:
         name, _, detail = kind.partition(":")
         fields = {"what": detail} if name == "intervened" else {"reason": detail or "broke"} if name in ("stop", "dropped") else {}
-        found.append({"type": name, "repo": "r", "key": key, **fields})
+        found.append({**logged_as(name), "repo": "r", "key": key, **fields})
     return found
 
 

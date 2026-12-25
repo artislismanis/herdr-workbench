@@ -14,6 +14,7 @@ from unittest import mock
 from fakes import Case
 from test_stop_kinds import PLACE, PLUGIN, reasons
 from test_events import sources
+from workshop.events import logged_as
 from workshop import learn, stats
 from workshop.engine_base import ON_BOARD, refused_note, route_code
 from workshop.features import design_note, ladder, trial
@@ -163,7 +164,7 @@ def a_log(cap: str, coded: bool) -> list[dict]:
     def stop(kind, reason, code):
         return event(kind, reason, code if coded else None, step="ai-review")
 
-    back = [step("ai-review"), event("sent_to", by="ai-review", step="build")]
+    back = [step("ai-review"), event("sent_to", sender="ai-review", verdict="CHANGES_NEEDED", step="build")]
     return [
         event("claimed"), *back, *back,
         event("design_note", by="ai-review", round=2, step="build"),

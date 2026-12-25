@@ -84,7 +84,7 @@ def ask(engine: Engine, cfg: dict[str, Any], run: Run, found: dict[str, dict[str
     settings, reply, failed = cfg.get("lead", {}), {"result": ""}, ""
     try:
         prompt = DRAFT.format(found=listed, reports=reports or "None.", tickets=shown or "None.")
-        reply = engine.tools.claude(prompt, settings.get("model", lead.MODEL), [], tags={"repo": run.repo, "ticket": run.key, "step": "follow-ups"})
+        reply = engine.tools.claude(prompt, settings.get("model", lead.MODEL), [], tags={"repo": run.repo, "ticket": run.key, "role": "operator", "step": "follow-ups"})
         engine.store.event(run, "spent", step="operator", **{k: v for k, v in reply.items() if k != "result"})  # under the Operator's own cap
     except UsageLimit as limited:
         engine.store.event(run, "check_failed", reason=f"follow-ups: {limited}")

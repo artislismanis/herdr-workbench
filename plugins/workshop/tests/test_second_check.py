@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import tools  # noqa: E402
 from workshop.engine_base import LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.launch import begin  # noqa: E402
@@ -428,7 +429,7 @@ class Verdicts(Checks):
 
     def test_the_trial_figures_count_what_a_check_found_before_the_pr_opened(self):
         def ev(kind, key="1", **fields):
-            return {"at": "2026-12-10T00:00:00Z", "type": kind, "repo": "alpha", "key": key, **fields}
+            return {"at": "2026-12-10T00:00:00Z", **logged_as(kind), "repo": "alpha", "key": key, **fields}
 
         drawn = {"step": "ai-review", "arm": "main", "model": "opus", "share": 50}
         log = [ev("claimed"), ev("step", state="running", **drawn), ev("step", state="done", verdict="PASS", **drawn)]

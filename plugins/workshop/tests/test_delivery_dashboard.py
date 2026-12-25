@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from test_dashboard import balanced, run_sql
+from workshop.events import logged_as
 
 ROOT = Path(__file__).resolve().parents[3]
 DASHBOARD = ROOT / "telemetry" / "delivery-dashboard.json"
@@ -63,7 +64,7 @@ def work_items(*rows):
 
 
 def event(type, work_item, ts, **more):
-    return {"type": type, "repo": "r", "ticket": str(work_item), "ts": ts, **more}
+    return {**logged_as(type), "repo": "r", "ticket": str(work_item), "ts": ts, **more}
 
 
 class Shape(unittest.TestCase):

@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.events import logged_as
 from workshop import causes  # noqa: E402
 from workshop.__main__ import suggest_cause  # noqa: E402
 from workshop.engine_base import STOPS  # noqa: E402
@@ -16,7 +17,7 @@ import test_engine_send_back as base  # noqa: E402
 
 
 def ev(kind, key="1", **fields):
-    return {"at": "2026-12-06T00:00:00Z", "type": kind, "repo": "a", "key": key, **fields}
+    return {"at": "2026-12-06T00:00:00Z", **logged_as(kind), "repo": "a", "key": key, **fields}
 
 
 def spent(key="1"):

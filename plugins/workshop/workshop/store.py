@@ -5,18 +5,18 @@ import json
 import os
 import sys
 import tempfile
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import InitVar, asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .events import check
+from .events import STOPS, check, logged_as
 from .pipeline import moves_branch, read_together
 from .reason_codes import ON_HOLD, UNKNOWN, checked, listed
 from .review import read_agent_file
 from .shell import ToolError
 
-FORMAT = 1  # when to raise it: docs/reference/run-files.md
+FORMAT = 2  # when to raise it: docs/reference/run-files.md
 ACTIVE = ("working", "stop")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each work item you asked to prepare, until it's used
@@ -30,7 +30,6 @@ ENDINGS = {  # by `landed`, the outcome and what it says in plain words
     "swept": ("swept", "The sweep ended."),
     "done": ("analysed", "Its report is on the work item."),
 }
-NAMES = {"running": "working", "waiting": "decide", "stop": "fix"}  # what you do about it, which is what the screen says
 
 
 @dataclass
@@ -43,7 +42,9 @@ class Run:
     commands: dict[str, Any] = field(default_factory=dict)  # the repo's, by step id, and preflight and touched
     step: int = 0
     phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it
-    status: str = "running"  # running, waiting (for a person, as planned), held (stopped), done
+    state: str = "working"  # working, held or finished
+    stands: InitVar[str] = ""  # `state` and `held_as` in one word, as the property of this name has them
+    held_as: str = ""  # what stopped it: `wait` for a person, as planned, or `stop`
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
     hold_reason: str = ""  # why `workshop hold` keeps the tick off this run
@@ -258,7 +259,9 @@ class Run:
     hidden_rewriting: list[str] = field(default_factory=list)  # those the writer has yet to hand back
     hidden_owed: bool = False  # the proof that sent them back had other faults too, which still go to the builder
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, stands: str) -> None:
+        if stands:
+            self._stand(stands)
         self.fill_outcome()
         self.settle_code()
 
@@ -302,6 +305,21 @@ class Run:
         self.reason_code = code
         if code != ON_HOLD:
             self.code_before_hold = ""
+        if self.state != "finished":
+            self.state = "held" if self.is_held else "working"
+
+    def _stands(self) -> str:
+        """`stop` or `wait` where the run is stopped, `finished`, or else `working`. A run held by a limit or a talk is `working` here, and `is_held` tells it apart."""
+        return self.held_as or ("finished" if self.state == "finished" else "working")
+
+    def _stand(self, word: str) -> None:
+        self.held_as = word if word in STOPS else ""
+        self.state = "held" if self.held_as else word
+
+    @property
+    def is_held(self) -> bool:
+        """Whether anything keeps it from moving: a stop, a limit, a wait on shared files or your turn in a talk."""
+        return self.state != "finished" and bool(self.held_as or self.reason_code or self.your_turn)
 
     def stopped_by(self, code: str) -> None:
         """The code of a new stop. Under `workshop hold` it's kept for when the hold ends."""
@@ -333,7 +351,7 @@ class Run:
         if self.deployed == "prod" and self.landed == "merged":
             return "in prod"
         finished = "replied" if self.replied else "drafted" if self.with_you else "done" if self.replying else "posted" if self.on_a_pr else "in review"
-        return self.landed or self.deployed or (finished if self.stands == "finished" else "your turn" if self.your_turn else NAMES[self.stands])
+        return self.landed or self.deployed or (finished if self.stands == "finished" else "held" if self.is_held else "working")
 
     @property
     def on_a_pr(self) -> bool:
@@ -481,6 +499,8 @@ class Run:
             self.reworking = []
 
 
+Run.stands = property(Run._stands, Run._stand)  # here, or the dataclass takes the property for the default
+
 RUN_FIELDS = ("repo", "key", "label", "state", "held_as", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "outcome", "outcome_text", "your_turn")
 
 
@@ -494,8 +514,10 @@ class UnknownFormat(ToolError):
 
 
 def check_format(saved: Any, path: Path) -> None:
-    found = saved.get("format", 1) if isinstance(saved, dict) else 1
-    if type(found) is not int or not 1 <= found <= FORMAT:
+    found = saved.get("format", 1 if "key" in saved else FORMAT) if isinstance(saved, dict) else FORMAT  # any other file is of the wrong shape, not old
+    if type(found) is int and 0 < found < FORMAT:
+        raise UnknownFormat(f"{path} has the old run format {found}. `scripts/move_state.py --apply` in the workshop checkout moves it. First read docs/reference/run-files.md.")
+    if type(found) is not int or found != FORMAT:
         raise UnknownFormat(f"{path} has run format {found!r}, which this workshop doesn't know. Run `workshop update`.")
 
 
@@ -693,7 +715,7 @@ class Store:
         """A yes, no or pass, for the decision log alone. It goes in before the answer acts, and raises where it can't: features/audit.md."""
         from .features import audit  # here, as it imports this file
 
-        audit.append(self.root, {"at": now(), "type": kind, "repo": repo, "key": key, **self._hidden(worktree, fields)})
+        audit.append(self.root, {"at": now(), **logged_as(kind), "repo": repo, "key": key, **self._hidden(worktree, fields)})
 
     def _hidden(self, worktree: str, fields: dict[str, Any]) -> dict[str, Any]:
         from .features.hide_tokens import clean  # here, as in `scrubbed`
@@ -704,8 +726,8 @@ class Store:
         from .features import audit  # here, as it imports this file
 
         fields = self._hidden(worktree, fields)
-        check(kind, fields)  # before the file is opened, so a refused event writes nothing
-        line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
+        check((made := logged_as(kind))["type"], made | fields)  # before the file is opened, so a refused event writes nothing
+        line = {"at": now(), **made, "repo": repo, "key": key, **fields}
         if entry := audit.entry_of(line):
             audit.append(self.root, entry)
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
