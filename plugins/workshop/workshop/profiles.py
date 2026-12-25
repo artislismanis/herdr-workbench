@@ -5,12 +5,12 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import EFFORTS, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, pipeline_source, raw, validate
+from .pipeline import EFFORTS, RENAMED, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, pipeline_source, raw, renamed, validate
 
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
-OLDER = {"medium": ("prepare-medium", "medium_pipeline"), "large": ("prepare", "prepare_pipeline")}  # the older name of each, and the repo's key that replaces it
+REPO_KEYS = {"medium": "medium_pipeline", "large": "prepare_pipeline"}  # the repo's key that replaces each
 CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "second_ai_review", "ladder", "reviewers", "reviewer_models"}
 UNSIZED = "M"  # a work item with no size, which gets today's pipeline
 RISK = "low"  # a work item never rated
@@ -191,13 +191,12 @@ def analysis(size: str, path: Path | None = None, repo_name: str = "") -> tuple[
 
 
 def stand_in(repo: dict[str, Any], name: str, path: Path | None = None, repo_name: str = "") -> str:
-    """The pipeline that runs for medium or large, under either name: the one the repo's key names, or else your own file under the older name, where you have none under the new one. Any other name is itself."""
-    for new, (old, key) in OLDER.items():
-        if name in (new, old) and key in repo:
-            return repo[key]
-        if name == new and pipeline_source(new, path, repo_name) == "workshop" and pipeline_source(old, path, repo_name) != "workshop":
-            return old
-    return name
+    """The pipeline that runs for medium or large: the one the repo's key names, or else your own file under the old name, where you have none under the new one. Any other name is itself. An old name with no file of yours comes back as the new one."""
+    if (key := REPO_KEYS.get(RENAMED.get(name, name))) in repo:
+        name = repo[key]
+    elif pipeline_source(name, path, repo_name) == "workshop":
+        name = next((old for old, new in RENAMED.items() if new == name and pipeline_source(old, path, repo_name) != "workshop"), name)
+    return renamed(name, path, repo_name)
 
 
 def preparing(repo: dict[str, Any], size: str, risk: str, path: Path | None = None, repo_name: str = "") -> str:
@@ -212,5 +211,5 @@ def preparing(repo: dict[str, Any], size: str, risk: str, path: Path | None = No
 
 def can_prepare(name: str, pipeline: dict[str, Any], path: Path | None = None, repo_name: str = "") -> None:
     """Refuses your own small, medium or large that doesn't end in `queue`. It's a delivery pipeline that happens to have the name, and its build agent would start on a work item you only meant to prepare."""
-    if name in ("small", *OLDER) and pipeline["steps"][-1]["id"] != "queue":
+    if name in ("small", *REPO_KEYS) and pipeline["steps"][-1]["id"] != "queue":
         raise PipelineError(f"{name}.toml from {pipeline_source(name, path, repo_name)} can't prepare a work item, as its last step isn't queue. Workshop prepares work items with the pipelines small, medium and large. Rename your file and each setting that names it, or make queue its last step.")

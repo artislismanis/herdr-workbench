@@ -94,17 +94,17 @@ class Validate(unittest.TestCase):
         self.assertEqual(steps[ids.index("evidence")]["output"], "app-evidence.md")
 
     def test_every_shipped_gate_asks_a_plain_question(self):
-        for name in ("gated", "prepare", "sweep-deps", "sweep-docs", "sweep-backlog", "sweep-logs", "sweep-learn"):
+        for name in ("gated", "large", "sweep-deps", "sweep-docs", "sweep-backlog", "sweep-logs", "sweep-learn"):
             self.assertTrue(all(s.get("proposals") or (s.get("ask") and s.get("go")) for s in load(name)["steps"] if s["kind"] == "gate"), name)
 
-    def test_prepare_is_two_talks_and_your_yes_is_the_go(self):
-        steps = load("prepare")["steps"]
+    def test_large_is_two_talks_and_your_yes_is_the_go(self):
+        steps = load("large")["steps"]
         self.assertEqual([s["id"] for s in steps], ["interview-work-item-requirements", "interview-work-item-design", "queue"])
         self.assertEqual([(s["section"], s["label"]) for s in steps if "section" in s], [("Requirements", "planned"), ("Design", "designed")])
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps if s["kind"] == "agent"))
 
-    def test_a_medium_prepare_is_one_talk_on_sonnet_that_signs_off_the_design(self):
-        steps = load("prepare-medium")["steps"]
+    def test_medium_is_one_talk_on_sonnet_that_signs_off_the_design(self):
+        steps = load("medium")["steps"]
         self.assertEqual([s["id"] for s in steps], ["interview-work-item", "queue"])
         self.assertEqual((steps[0]["model"], steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("sonnet", "Design", "designed", True))
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps))
@@ -163,13 +163,13 @@ class Validate(unittest.TestCase):
 
     def test_no_shipped_pipeline_lists_an_old_step(self):
         files = sorted(SHIPPED.glob("*.toml"))
-        self.assertIn("prepare.toml", [file.name for file in files])
+        self.assertIn("large.toml", [file.name for file in files])
         for file in files:
             with self.subTest(file.name):
                 self.assertFalse({"requirements", "design", "grill-plan", "draft-plan"} & set(tomllib.loads(file.read_text(encoding="utf-8"))["steps"]))
 
     def test_each_shipped_pipeline_keeps_the_model_and_effort_it_had(self):
-        for name, model in (("prepare", "opus"), ("prepare-medium", "sonnet"), ("prepare-draft", "sonnet")):
+        for name, model in (("large", "opus"), ("medium", "sonnet"), ("prepare-draft", "sonnet")):
             with self.subTest(name):
                 self.assertEqual({(s["model"], s["effort"]) for s in load(name)["steps"] if "parts" in s}, {(model, "medium")})
 

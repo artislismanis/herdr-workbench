@@ -40,7 +40,7 @@ CASES = EVALS / "ai-review"
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
         # security is in no pipeline, so the engine runs it from a profile cell.
-        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("build", "ticket"), ("tasks", "ticket-solo"), ("build", "ticket-solo"), ("interview-work-item-requirements", "prepare"), ("interview-work-item", "prepare-medium")):
+        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("build", "ticket"), ("tasks", "ticket-solo"), ("build", "ticket-solo"), ("interview-work-item-requirements", "large"), ("interview-work-item", "medium")):
             with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 source = FakeSource()
@@ -53,7 +53,7 @@ class Rendered(unittest.TestCase):
                 written = (files / f"prompt-{name}-1.md").read_text(encoding="utf-8")
                 ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped, packed="pack.txt")
                 written = re.sub(r"pack-[\w-]+\.txt", "pack.txt", written)
-                if shipped.startswith("prepare"):  # render.py knows these steps' pipeline
+                if name.startswith("interview-"):  # render.py knows these steps' pipeline
                     self.assertEqual(render.render(name, Path("/case/run"), "base123", run.branch, packed="pack.txt"), ours)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
