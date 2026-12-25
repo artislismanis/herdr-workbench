@@ -59,6 +59,11 @@ class Backlog(unittest.TestCase):
                     self.assertLess(columns(row), width)
                     self.assertEqual("  skipped" in row, bool(skipped))
 
+    def test_a_long_repo_name_is_cut_before_the_number_of_its_ticket(self):
+        items = [{"key": "DE-1234", "title": "A title", "url": "", "column": "new", "size": "M", "risk": "low"}]
+        (row,) = [line for line in texts(backlog({"repos": {"data-platform-pipelines": {"error": "", "items": items}}}, {}, lambda repo, key: False, 80)) if "A title" in line]
+        self.assertRegex(row, r"^  data-platform-.*…/DE-1234  A title .*M  low *$")
+
     def test_a_wide_letter_leaves_the_size_and_risk_in_line(self):
         rows = self.listed([{"key": "1", "title": "漢字" * 60, "size": "S", "risk": "low"}, {"key": "2", "title": "short", "size": "L", "risk": "high"}], 80)
         found = [row for row in rows if "r/" in row]
@@ -69,13 +74,13 @@ class Backlog(unittest.TestCase):
         self.assertEqual([row.split() for row in rows if "r/" in row], [["r/1", "one"], ["r/2", "two", "low"]])
 
     def test_the_queue_is_in_the_order_work_starts(self):
-        """Every repo's priority tickets first, then repo by repo, each by its queue. Those with no place yet go last, lowest number first."""
+        """Every repo's priority tickets first, then repo by repo, each by its queue. Those with no place yet go last, in the order the source lists them."""
         queue = {"a": ["3", "1", "2"], "b": ["7"]}
         item = lambda key, **more: {"key": key, "title": f"t{key}", "url": "", "column": "queued"} | more  # noqa: E731
         snapshot = {"repos": {"a": {"error": "", "items": [item("10"), item("9"), item("2", priority=True), item("1"), item("3")]}, "b": {"error": "", "items": [item("8", priority=True), item("7")]}}}
         place = lambda repo, key: queue[repo].index(key) if key in queue[repo] else len(queue[repo])  # noqa: E731
         rows = [line.split()[:2] for line in texts(backlog(snapshot, {}, lambda repo, key: False, WIDE, place)) if "/" in line]
-        self.assertEqual(rows, [[str(n), ticket] for n, ticket in enumerate(("a/2", "b/8", "a/3", "a/1", "a/9", "a/10", "b/7"), 1)])
+        self.assertEqual(rows, [[str(n), ticket] for n, ticket in enumerate(("a/2", "b/8", "a/3", "a/1", "a/10", "a/9", "b/7"), 1)])
 
     def test_a_filter_keeps_a_queued_tickets_number(self):
         items = [{"key": key, "title": f"title {key}", "column": "queued"} for key in ("1", "2", "3")]

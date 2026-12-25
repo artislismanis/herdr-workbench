@@ -66,6 +66,7 @@ FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "p
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
+KEY_WIDTH = 24  # of a ticket on the Backlog, as a Markdown ticket's key can be as long as its title
 NOTE_WIDTH = 18  # a long title leaves a skip or a talk this much of its Backlog row
 WHY_WIDTH = 40  # what a merge waits for or a hold says, cut here so the title keeps its room
 WHO_WIDTH = 100  # narrower than this, the who column goes, as the title says more. By width, so every tab drops it together
@@ -539,12 +540,12 @@ def backlog(snapshot: dict[str, Any], skipped: dict[str, str], started: Callable
     found: dict[str, list[tuple[str, dict[str, Any]]]] = {column: [] for column in reversed(COLUMNS)}
     for repo, r in repos.items():
         items = [i for i in r["items"] if not started(repo, i["key"])]
-        for item in sorted(items, key=lambda i: queue_order(repo, i, place)):
+        for item in sorted(items, key=lambda i: place(repo, i["key"]) if i["column"] == "queued" else 0):
             found[item["column"]].append((f"{repo}/{item['key']}", item))
     found["queued"].sort(key=lambda pair: not pair[1].get("priority"))  # a priority ticket in any repo starts before the rest
     numbered = {column: [(n if column == "queued" else 0, ticket, item) for n, (ticket, item) in enumerate(pairs, 1) if keep.lower() in f"{ticket} {item['title']}".lower()] for column, pairs in found.items()}
     shown = [row for rows in numbered.values() for row in rows]
-    sizes = max((len(str(n)) for n, _, _ in shown if n), default=0), max((columns(ticket) for _, ticket, _ in shown), default=0)
+    sizes = max((len(str(n)) for n, _, _ in shown if n), default=0), min(max((columns(ticket) for _, ticket, _ in shown), default=0), KEY_WIDTH)
     for column, rows in numbered.items():
         lines.append(rule(f"{'Next, in order' if column == 'queued' else column.title()} {len(rows)}", width))
         for n, ticket, item in rows:
@@ -553,9 +554,11 @@ def backlog(snapshot: dict[str, Any], skipped: dict[str, str], started: Callable
     return lines
 
 
-def queue_order(repo: str, item: dict[str, Any], place: Callable[[str, str], int]) -> tuple[int, int]:
-    """Only the queue has an order of its own. Issues on GitHub with no place yet start lowest number first."""
-    return (place(repo, item["key"]), int(item["key"]) if item["key"].isdecimal() else 0) if item["column"] == "queued" else (0, 0)
+def ticket_cell(ticket: str, width: int) -> str:
+    """A long repo name gives way before the ticket's number. A key as long as a title is cut at its end."""
+    repo, _, key = ticket.partition("/")
+    room = width - 1 - columns(key)
+    return cell(f"{cell(repo, room)}/{key}" if 1 < room < columns(repo) else ticket, width)
 
 
 def ticket_row(number: int, ticket: str, item: dict[str, Any], skip: str, talk: Run | None, asking: Callable[[Run], bool], sizes: tuple[int, int], width: int) -> Line:
@@ -568,7 +571,7 @@ def ticket_row(number: int, ticket: str, item: dict[str, Any], skip: str, talk: 
     room = max(width - 2 - len(lead) - sizes[1] - 2 - len(rated), 1)
     title = cell(title, min(columns(title), room - min(columns(note), NOTE_WIDTH, room // 2)))
     tone = "yellow" if skip or talk and asking(talk) else "dim"
-    return Line([Span(lead, "dim", ref), Span(cell(ticket, sizes[1]) + "  ", "dim", ref), Span(title, "", ref), Span(cell(note, room - columns(title)), tone, ref), Span(rated, "", ref)])
+    return Line([Span(lead, "dim", ref), Span(ticket_cell(ticket, sizes[1]) + "  ", "dim", ref), Span(title, "", ref), Span(cell(note, room - columns(title)), tone, ref), Span(rated, "", ref)])
 
 
 def ticket_view(ticket: str, item: dict[str, Any], skipped: dict[str, str], width: int) -> list[Line]:

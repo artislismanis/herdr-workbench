@@ -136,6 +136,16 @@ class Jira(unittest.TestCase):
         self.assertNotIn("assignee", call.call_args.args[1])
         self.assertEqual((found[0].key, found[0].queued, found[0].url), ("DE-1", True, "https://x.test/browse/DE-1"))
 
+    def test_queued_tickets_go_by_priority_then_oldest_update_and_the_rest_stay_newest_first(self):
+        source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
+        newest_first = [("DE-1", "3", ["ai"]), ("DE-2", "", []), ("DE-3", "10001", ["ai"]), ("DE-4", "", ["ai"]), ("DE-5", "3", ["ai"]), ("DE-6", "1", []), ("DE-7", "2", ["ai"])]
+        issues = [{"key": key, "fields": {"summary": key, "labels": labels, "priority": {"id": rank} if rank else None}} for key, rank, labels in newest_first]
+        with mock.patch.object(source, "_call", return_value={"issues": issues}) as call:
+            found = source.backlog()
+        self.assertEqual([i.key for i in found], ["DE-7", "DE-5", "DE-1", "DE-3", "DE-4", "DE-2", "DE-6"])
+        self.assertIn("priority", call.call_args.args[1])
+        call.assert_called_once()
+
 
 class Tick(unittest.TestCase):
     def test_a_full_workshop_still_polls_and_only_after_the_lock(self):

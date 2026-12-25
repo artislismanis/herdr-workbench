@@ -60,7 +60,7 @@ The Backlog is one list the width of the window. Its sections are `Next, in orde
 
 Tickets [labelled `priority`](tickets.md#putting-a-ticket-first) come first, from any repo. Then the rest go repo by repo, each in the order of its queue. A row in the queue starts with its place there, which a filter doesn't change.
 
-Each row ends with the size and risk from the labels of the ticket. With no size label, or two, the size is blank. Risk works the same way. On a narrow window the board cuts the title and keeps the size and risk.
+Each row ends with the size and risk from the labels of the ticket. With no size label, or two, the size is blank. Risk works the same way. On a narrow window the board cuts the title and keeps the size and risk. A `repo/key` over 24 characters is cut at any width, the repo name first.
 
 A skipped ticket says why after its title. A ticket in a talk has the state of the talk there. Open a skipped ticket to read a long reason in full.
 
