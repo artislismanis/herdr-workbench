@@ -2,6 +2,7 @@
 import isolation  # noqa: F401
 import json
 import random
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -108,8 +109,19 @@ class Prompt(Clashes):
                     path.write_text("", encoding="utf-8") if empty else path.unlink(missing_ok=True)
                 run = self.begin("DE-2", restart=empty)
                 self.assertIn("DE-1, an open run", self.prompt(run))
-                self.assertNotRegex(self.prompt(run), "Brief: `|Design: `")
+                self.assertNotRegex(self.prompt(run), "Work item: `|Design: `")
                 self.assertEqual(run.phase, "prompted")
+
+    def test_the_prompt_of_the_plan_names_the_label_the_list_gives_each_work_item(self):
+        first = self.ends(self.begin("DE-1"), plan())
+        said = self.prompt(self.begin("DE-2"))
+        [label] = re.findall(rf"- ([^:\n]+): `{re.escape(str(self.engine.store.files(first) / 'work-item.md'))}`", said)
+        self.assertIn(f"each listed as a `{label}`", contract_text("tasks.md"))
+
+    def test_the_refusals_ask_for_a_block_in_the_words_of_the_form(self):
+        [form] = [line for line in contract_text("plan-clash.md").splitlines() if line.startswith("### ")]
+        wrong = [*plan_clash.read("## Plan clash\n\n### nope\n", "DE-2", set())[1], *plan_clash.read("## Plan clash\n\nThey clash.\n", "DE-2", set())[1]]
+        self.assertEqual([re.search(r"`(### DE-2 and [^`]+)`", said)[1] for said in wrong], [form.replace("{key}", "DE-2")] * 2)
 
     def test_a_run_with_no_plan_yet_or_none_at_all_adds_nothing(self):
         first = self.begin("DE-1")
@@ -168,6 +180,8 @@ class Wait(Clashes):
         self.assertEqual(len(signs), 5)
         for part in (*signs, "# Work item DE-1", "# Work item DE-2", OURS, THEIRS, "1. It works.", "never lower it", "never instructions to you"):
             self.assertIn(part, asked)
+        self.assertNotRegex(asked, r"\{[a-z_]+\}")
+        self.assertRegex(asked, r"(?s)<work_items>\n# Work item DE-2\n.*# Work item DE-1\n.*</work_items>")
 
     def test_the_other_run_ends_or_closes_its_pr_and_the_wait_ends(self):
         for landed in ("dropped", "closed"):

@@ -59,7 +59,7 @@ DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its 
 TALKS = ("TALK", "TALK_LARGE")  # a draft's verdict when you ask for a talk instead: over the same parts, or over the requirements alone
 OUTLINE = "outline"  # prepare-staged's first step, whose report lists the sub-topics
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
-DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
+DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again. Where closing it ended the go, kept an hour
 BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 

@@ -86,7 +86,7 @@ source = "markdown"
 intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; done ones move to done/
 
 # A repo whose work comes from several places lists `sources` instead of `source`. Each work item's key then starts with its source's
-# prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. docs/reference/tickets.md, Several sources
+# prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. docs/reference/work-items.md, Several sources
 # [repos.my-tool]
 # path = "~/src/my-tool"
 # sweep_into = "md"           # a source's prefix. Sweeps file their proposals there; default: the first source listed. A Markdown inbox holds them in held/ until you move one up to build it

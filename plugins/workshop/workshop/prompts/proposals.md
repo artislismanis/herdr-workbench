@@ -5,8 +5,8 @@ The list of open work items is in `{run}/work-item.md`, with what's been decline
 Write `{run}/proposals.json`, a JSON array, `[]` if there's nothing worth a person's time. Each item is one of:
 
 - `{"action": "create", "title": "...", "body": "...", "why": "...", "size": "S", "risk": "low", "background": "...", "bottom_line": "..."}`: a new work item. Write the body to stand alone. `size` is `S`, `M` or `L`, and `risk` is `low`, `medium` or `high`.
-- `{"action": "close", "key": "...", "why": "...", "background": "...", "bottom_line": "..."}`: close a work item listed in the brief.
-- `{"action": "comment", "key": "...", "text": "...", "why": "...", "background": "...", "bottom_line": "..."}`: comment on a work item listed in the brief.
+- `{"action": "close", "key": "...", "why": "...", "background": "...", "bottom_line": "..."}`: close a work item listed in `{run}/work-item.md`.
+- `{"action": "comment", "key": "...", "text": "...", "why": "...", "background": "...", "bottom_line": "..."}`: comment on a work item listed in `{run}/work-item.md`.
 
 A person decides from `why`, `background` and `bottom_line` alone, one at a time, so each is one plain line under 15 words: why it matters, the one fact they need, and what you recommend.
 

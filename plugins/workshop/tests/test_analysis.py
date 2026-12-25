@@ -15,7 +15,7 @@ from workshop.pipeline import load  # noqa: E402
 from workshop.profiles import analysis  # noqa: E402
 from workshop.publishers import publishers, warnings  # noqa: E402
 from workshop.tools import agent_settings, launch_profile, with_launch  # noqa: E402
-from workshop.sources import CommandSource, GitHubSource, PrepareSource  # noqa: E402
+from workshop.sources import CommandSource, GitHubSource, PrepareSource, WorkItem  # noqa: E402
 
 REPORT = "### Summary\n\nThe cache is never read.\n\n## Findings\n\nAll of it.\n\n## Where this goes\n\nOne place is enough.\n\n- slite: Data/Caching, for the team\n\nVERDICT: READY\n"
 
@@ -172,6 +172,11 @@ class Gate(Analysing):
         self.assertEqual(doing(run), "review")
         self.assertNotIn("One place is enough.", run.reason.partition("Where it goes:")[2])
         self.assertIn("`places:`", self.engine.choices(run)[1])
+
+    def test_the_gate_names_the_work_item_of_the_report(self):
+        self.source.get = lambda key: WorkItem(key, "Title", "Body", url="https://tracker.test/DE-1")
+        run = self.to_gate(self.start())
+        self.assertIn("\nWork item: https://tracker.test/DE-1\n", run.reason)
 
     def test_the_board_card_names_the_report_and_lists_its_summary_and_places(self):
         from workshop.board import Board

@@ -650,7 +650,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         text = report.read_text(encoding="utf-8") if report.exists() else ""
         work_item = self._work_item(run)[0].url
         places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the work item alone"
-        self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {work_item}" if work_item else ""), "gate")
+        self._wait(run, f"The report needs your go: {report}" + (f"\nWork item: {work_item}" if work_item else ""), "gate")
         run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, type `places:` then the places, split by `;`. Anything else you type sends it back to write-up."
 
     def _post_report(self, run: Run) -> bool:

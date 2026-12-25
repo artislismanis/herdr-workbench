@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import review  # noqa: E402
-from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
+from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, CI_SETTLE, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.features.status import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
@@ -100,7 +100,13 @@ class Lands(Case):
         self.engine.person = True
         self.tools.pr.update(pr)
         merge(self.engine, self.cfg(), URL)
+        self.waited()
         return self.merged
+
+    def waited(self):
+        """The first look at your merge of a draft, once its checks have had time to start."""
+        self.now += CI_SETTLE
+        finish_merges(self.engine, self.cfg())
 
     def test_your_go_merges_a_pr_that_nobody_has_to_review(self):
         self.assertEqual(self.your_go(), [(URL, "a1")])
@@ -612,6 +618,7 @@ class Lands(Case):
         self.assertEqual((self.tick(), self.tools.pr["isDraft"]), ([], True))
         self.engine.person = True
         merge(self.engine, self.cfg(), URL)
+        self.waited()
         self.assertEqual(self.merged, [(URL, "a2")])
 
     def test_a_refused_new_go_lifts_nothing(self):
@@ -960,6 +967,7 @@ class Lands(Case):
             raise ToolError("HTTP 502")
 
         self.tools.merge, self.engine.person, self.tools.pr["reviewDecision"] = merge_then_fail, True, "APPROVED"
+        self.tools.pr["isDraft"] = False
         with self.assertRaises(ToolError):
             merge(self.engine, self.cfg(), URL)
 

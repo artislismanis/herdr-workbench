@@ -890,7 +890,7 @@ class Prepare(unittest.TestCase):
     def test_your_go_writes_that_section_and_label(self):
         run = self.agree(self.start())
         self.assertTrue(self.work_item.text.startswith("## Requirements\n\n### What"))
-        self.assertTrue(self.work_item.text.endswith("## Original ticket\n\nBody"))
+        self.assertTrue(self.work_item.text.endswith("## Original work item\n\nBody"))
         self.assertNotIn("VERDICT", self.work_item.text)
         self.assertEqual(self.work_item.tags, ["planned"])
         self.assertEqual(self.work_item.reports, [f"{PREFIX} Signed off the requirements."])

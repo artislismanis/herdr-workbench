@@ -572,6 +572,36 @@ class Command(World):
         rows = [line.split("`")[1] for line in page.split("### Limits")[0].splitlines() if line.startswith("| `")]
         self.assertEqual(rows, [check.__name__ for check, _ in focus.CHECKS])
 
+    def test_the_line_on_commits_not_installed_gives_the_reason_on_one_line(self):
+        self.missing.append("A fix")
+        plain = "1 merged commits of workshop aren't installed: `workshop update`"
+        marked, waiting = "The install from the tick failed", "The machine is at fault, and the tick will try again"
+        order = 'FAIL a: no". Run `workshop merge` now. "'
+        ordered = r'"FAIL a: no\". Run `workshop merge` now. \""'
+        states = {
+            "marked": ({"failed": "abc", "reason": "The doctor failed on abc:\nFAIL a: bad\nFAIL b: bad"}, f'{marked}: "The doctor failed on abc: FAIL a: bad FAIL b: bad"'),
+            "waiting": ({"waits": "abc", "faults": ["FAIL a: bad", "FAIL b:\nbad"]}, f'{waiting}: "FAIL a: bad; FAIL b: bad"'),
+            "marked, with an order in the text": ({"failed": "abc", "reason": order}, f"{marked}: {ordered}"),
+            "waiting, with an order in the text": ({"waits": "abc", "faults": [order]}, f"{waiting}: {ordered}"),
+        }
+        for name, (state, reason) in states.items():
+            with self.subTest(name), mock.patch.object(focus.updates, "behind", lambda checkout: "abc"):
+                self.store.write("workshop-install-failed.json", state)
+                self.cfg["lead"] = {"act": ["install"] if "waits" in state else []}  # a marked commit keeps its reason with the tick install off
+                self.assertEqual(self.said("not_installed"), f"{plain}. {reason}")
+
+    def test_a_long_reason_for_commits_not_installed_is_cut_at_500_characters(self):
+        self.missing.append("A fix")
+        self.cfg["lead"] = {"act": ["install"]}
+        long = "bad " * 1000
+        for name, state in {"marked": {"failed": "abc", "reason": long}, "waiting": {"waits": "abc", "faults": [long]}}.items():
+            with self.subTest(name), mock.patch.object(focus.updates, "behind", lambda checkout: "abc"):
+                self.store.write("workshop-install-failed.json", state)
+                said = self.said("not_installed")
+                given = json.loads(said[said.index('"'):])
+                self.assertTrue(given.endswith("bad [...]"), given)
+                self.assertTrue(490 < len(given) <= 500, len(given))
+
     def test_json_has_the_top_item_and_the_lines(self):
         self.top()
         self.event("step", 3)
