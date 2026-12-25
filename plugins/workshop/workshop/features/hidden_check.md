@@ -41,6 +41,8 @@ The check can quote a test or its log in a reason. It can name a path, an id or 
 
 A word of a name matters where it has 8 characters or more. A folder name doesn't. Nor does a word from the ticket or the plan.
 
+Where a `reason` from the test writer quotes or names a test, `proof` drops that `reason`. `proof.md` and `evidence.md` list its done line alone.
+
 In a rewrite, the writer can give a done line a `reason` in place of a test. That `reason` must not quote or name a test. Nor may it repeat what the check said. Workshop tells the writer once of a `reason` that does. If it still does, the run stops.
 
 ## What gets counted

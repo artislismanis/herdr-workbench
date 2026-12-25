@@ -23,6 +23,7 @@ PAIRS_CHANGED = f"- This PR changes `{REPO_PAIRS}`, the map of hand-copied value
 TAIL = 40  # lines of each run's output in the report
 NOT_REACHED = "- Unverified: the hidden acceptance tests didn't run, as the proof stopped before them."
 GREEN_AT_BASE = "The test passes at the base, and a test that passes there proves nothing."
+REASON_LEFT_OUT = "its reason quotes or names a hidden test, so it isn't here."
 
 
 def _exit_result(finished: Path) -> str:
@@ -410,7 +411,10 @@ class Proof:
         listed = ["\n".join(f"- {problem}" for problem in problems)] if problems else []
         if wrong and not problems:  # with other faults, the builder is told of those alone
             listed = ["\n".join(f"- {self._done_line(run, number)}: its hidden test is written again, so there's nothing to fix." for number in wrong)]
-        reasons = [f"- {self._done_line(run, entry['line'])}: {entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
+        files = self.store.files(run)
+        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        public = hidden.public_text(tasks, brief)
+        reasons = [f"- {self._done_line(run, entry['line'])}: {REASON_LEFT_OUT if hidden.quotes(files / hidden.FOLDER, entry['reason'], run.hidden_entries, public) else entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
         uncovered = ["## Done lines no hidden test covers\n\n" + "\n".join(reasons)] if reasons else []
         by_hand = ["## Failed on lines you passed by hand, which sends nothing back\n\n" + "\n".join(f"- {line}" for line in waved)] if waved else []
         report.write_text("\n\n".join(["# Proof", result, *listed, *by_hand, *(runs or []), *uncovered, f"VERDICT: {verdict}"]) + "\n", encoding="utf-8")
