@@ -118,7 +118,7 @@ class Sends(Case):
     def test_a_refused_send_says_why_and_changes_nothing(self):
         send, usual = ("send-to", "repo/DE-1"), "Choose from: "
         table = (
-            (("tasks", "stop", "gated"), {}, (*send, "build"), "`workshop approve repo/DE-1`"),
+            (("tasks", "stop", "gated"), {}, (*send, "build"), "takes no `send-to`"),
             (("approve", "wait", "gated"), {}, (*send, "build", "Go"), "`workshop approve repo/DE-1`"),
             (("approve", "wait", "gated"), {}, (*send, "tasks"), "Say what to change"),
             (("build", "stop", "gated"), {}, (*send, "approve", "No"), usual + "tasks, qa"),
@@ -128,7 +128,7 @@ class Sends(Case):
             (("qa",), {}, (*send, "nope", "No"), usual + "tasks, build, proof, ai-review, pr-text, open-pr"),
             (("qa",), {}, (*send, "Try it again", "tasks"), "The step comes first"),
             (("qa",), {}, (*send, "qa", "Again"), "`workshop retry repo/DE-1`"),
-            (("qa",), {"merged_by": "them"}, (*send, "tasks", "No"), usual + "none"),
+            (("qa",), {"merged_by": "them"}, (*send, "tasks", "No"), "takes no `send-to`"),
             (("build", "working"), {}, (*send, "tasks", "No"), "isn't stopped"),
             (("qa",), {}, ("reject", "repo/DE-1", "No"), 'workshop send-to repo/DE-1 <step> "<note>"'),
             (("qa",), {}, ("retry", "repo/DE-1", "No", "--to", "tasks"), 'workshop send-to repo/DE-1 <step> "<note>"'),

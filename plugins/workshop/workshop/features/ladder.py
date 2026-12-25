@@ -54,9 +54,10 @@ def forget(run: Run, step: dict[str, Any]) -> None:
         run.rungs.get(step["id"], {}).pop(key, None)
 
 
-def climbs(run: Run, step: dict[str, Any]) -> bool:
-    """Whether the next prompt of this step takes a rung, which needs a new agent."""
-    return bool(run.rungs.get(step["id"], {}).get("due")) and _next(run, step)[2] is not None
+def climbs(run: Run, step: dict[str, Any], retry: bool = False) -> bool:
+    """Whether the next prompt of this step takes a rung, which needs a new agent. With `retry`, whether it would after one."""
+    entry = run.rungs.get(step["id"], {})
+    return bool(entry.get("due") or retry and entry.get("given")) and _next(run, step)[2] is not None
 
 
 def stops(engine: Any, run: Run, step: dict[str, Any]) -> bool:
