@@ -51,7 +51,7 @@ To check a figure, run `workshop stats --json` on that machine the same day. [We
 The spend comes from the events of workshop. The other two dashboards add up what Claude Code reports, and their totals differ.
 
 - A round with no price counts as $0. With many of them, the real spend is higher.
-- A ticket counts in the week it merged or was dropped. It brings all it spent up to the end of that week. One dropped in one week and merged in a later one counts in both. A second try you drop after a merge brings only what it spent since.
+- A ticket counts in the week it merged or was dropped. It brings all it spent up to the end of that week. One dropped in one week and merged in a later one counts in both. A second try you drop after a merge brings only its own spend.
 - Stopping the checks after a merge adds no lost spend.
 - The share leaves out runs still going, reviews and analysis runs.
 
