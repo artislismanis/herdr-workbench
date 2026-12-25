@@ -44,6 +44,9 @@ class FinishMerges(unittest.TestCase):
         self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main"}
         self.tools.open_threads.return_value = 0
         self.tools.stale_below.return_value = None
+        self.tools.open_below.return_value = []
+        self.tools.blockers.return_value = []
+        self.tools.review_asked.return_value = True
         self.tools.parents.return_value = ["approved1", "base1"]
         self.tools.took_base.return_value = True
         self.tools.required_checks.return_value = []

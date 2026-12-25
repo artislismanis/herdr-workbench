@@ -174,6 +174,13 @@ class MergesItself(Numbered):
         self.store.write(CANCELLED, {url(926): "you cancelled its merge"})
         self.needs_you_with_its_number(REVIEW)
 
+    def test_a_pr_nobody_has_to_review_needs_you_until_it_merges_by_itself(self):
+        self.change("926", opened=True)
+        self.pr(926, move="you", mine=True, state="ready to merge")
+        self.needs_you_with_its_number(REVIEW)
+        self.waiting_merge()
+        self.assertEqual((self.sorted_into(REVIEW)[0], self.ask()), ("Merging by itself", None))
+
     def test_a_pr_you_marked_ready_is_not_left_to_you(self):
         self.change("926", opened=True)
         self.pr(926, move="others", mine=True, state="awaiting review")
