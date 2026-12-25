@@ -227,6 +227,26 @@ class OwnStepName(unittest.TestCase):
         self.assertTrue(case.engine.unread_fix([run], case.engine.store.events(run)))
 
 
+class ReusedStep(unittest.TestCase):
+    def test_a_clash_fixed_by_a_step_the_run_already_had_is_unread(self):
+        case = keeping.FixingCi("test_a_drafts_fix_is_pushed_and_watched_until_it_passes")
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        own_fix(case.root, "fix-ci")
+        own_fix(case.root, "fix-conflict")
+        run = case.engine.start("r", "ci-7", case.root, "main", load("fix-ci", case.root, "r"), case.source, pr=case.URL, fixing=True)
+        (case.engine.store.files(run) / "resolve.md").write_text("VERDICT: FIXED\n", encoding="utf-8")
+        case.tools.statuses[run.agent] = "idle"
+        run = case.engine.advance(run)
+        run = case.engine.advance(run) if run.current["id"] == "qa" else run
+        self.assertFalse(case.engine.unread_fix([run], case.engine.store.events(run)))
+        case.tools.mergeable, case.tools.tips, case.tools.absent = "CONFLICTING", {"main": "newbase"}, frozenset({"newbase"})
+        case.tools.clashes = ("a.py",)
+        run = case.later(run)
+        self.assertEqual((run.current["id"], run.clashes), ("resolve", 1))
+        self.assertTrue(case.engine.unread_fix([run], case.engine.store.events(run)))
+
+
 class GaveUp(unittest.TestCase):
     def test_a_pass_by_hand_still_stops_auto_approve(self):
         case = approvals.AutoApprove("test_an_eligible_s_low_draft_is_marked_ready_without_you")

@@ -9,7 +9,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, an independent review or a [second check](second_check.md).
 - Where the repo sets `second_check` for the risk, that check says `safe` for that exact commit.
 - At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
-- At any risk, a review has read the work of each agent on a conflict. That is each `restack` step. In a conflict fix it is each agent step without `read_only`, whatever its name. An `ai-review` that passes later clears it. An independent `PASS` or a `safe` second check on that exact commit clears it too. For its own conflicts, the `ai-review` of a reply or fix run does count.
+- At any risk, a review has read the work of each agent on a conflict. That is each `restack` step. It is also each agent step without `read_only` while a conflict fix is under way. A fix at `ci` ends once its merge is pushed. A `fix-conflict` run counts as a fix until it ends. An `ai-review` that passes later clears the hold. An independent `PASS` or a `safe` second check on that exact commit clears it too. For its own conflicts, the `ai-review` of a reply or fix run does count.
 - No independent review of that commit says `CHANGES_NEEDED`.
 - Any independent review the run asks for has given a verdict.
 - The PR has no open thread.

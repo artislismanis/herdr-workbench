@@ -419,8 +419,8 @@ class Run:
         return not moves_branch(step) and any(step["id"] == one["id"] for one in self.reviewers() or ())
 
     def on_conflict(self, step_id: str) -> bool:
-        """Whether this step is an agent that writes to get past a conflict, whatever a repo names it."""
-        return any(s["id"] == step_id and s["kind"] == "agent" and not s.get("read_only") and (moves_branch(s) or self.resolving) for s in self.pipeline["steps"])
+        """Whether this step is an agent that writes while the run is on a conflict, however it got into the pipeline."""
+        return (step_id == "restack" or bool(self.base_tip)) and any(s["id"] == step_id and s["kind"] == "agent" and not s.get("read_only") for s in self.pipeline["steps"])
 
     def read_state(self, step: dict[str, Any], said: str = "") -> str:
         """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""

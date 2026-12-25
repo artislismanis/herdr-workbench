@@ -35,7 +35,8 @@ class Keeping:
             return run
         merged = bool(below.merged_by)
         onto = below.base if merged else below.branch
-        if not run.phase and run.current and run.current["id"] == "restack" and shlex.quote(tracking_refspec(onto)) in (self.store.files(run) / "onto.md").read_text(encoding="utf-8"):
+        waiting = self.store.files(run) / "onto.md"  # there only while a restack has yet to end
+        if not run.phase and run.current and run.current["id"] == "restack" and waiting.exists() and shlex.quote(tracking_refspec(onto)) in waiting.read_text(encoding="utf-8"):
             return run
         work = Path(run.worktree)
         layer, was = run.below, run.below_head  # kept for the reconcile look, as a merge replaces `below`
