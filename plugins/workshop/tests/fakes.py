@@ -707,7 +707,7 @@ class FakeTools:
         self.counted(url)
         return {"viewer": "me", "reviews": {"nodes": list(self.reviews_said)}, "comments": {"nodes": list(self.comments_said)}, "reviewThreads": {"nodes": list(self.threads_said)}}
 
-    def health(self, url):
+    def health(self, url, fresh=False):
         self.counted(url)
         head, checks = self.checks(url)
         return {"mergeable": self.mergeable, "head": head, "checks": checks, "state": self.pr_state(url)["state"], "draft": self.pr_state(url)["isDraft"]}

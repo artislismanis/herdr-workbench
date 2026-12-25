@@ -97,7 +97,7 @@ class Rounds(Case):
         run = self.review(self.start())
         run = self.review(self.build(run), verdict="PASS", found="")
         self.assertEqual(run.send_backs, {"ai-review": 1})
-        self.engine._take_back(run, "rework")
+        self.engine._undeliver(run, "rework")
         self.assertEqual((run.send_backs, run.note), ({}, {}))
 
     def test_your_no_and_a_step_that_writes_nothing_are_not_counted(self):

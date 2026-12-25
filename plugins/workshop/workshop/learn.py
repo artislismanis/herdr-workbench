@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only events, leaks, pipeline, reason_codes, review, shell and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only events, leaks, pipeline, reason_codes, review, said, shell and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
@@ -15,6 +15,7 @@ from .events import ended_as
 from .pipeline import prompt_dirs, prompt_source, workflow_files
 from .reason_codes import kind_of
 from .review import finding_blocks, findings, load_notes, verdicts
+from .said import said_by
 from .shell import ToolError, passes
 from .store import Run, Store, stamp
 
@@ -189,8 +190,10 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Ro
             if found_at := next(((at, path) for at, path in outputs if at <= stamp(event["at"]) + 1), None):
                 yield Round(f"{found_at[1].name}, qa failed", found_at[0], _read(found_at[1])[-QA_TAIL:], True, found_at[1])
         elif event["type"] in ("rejected", "overridden"):
-            what = "you rejected it" if event["type"] == "rejected" else f"you passed the stopped {event['step']} step"
-            yield Round(what, stamp(event["at"]), event["note"] or "No note.", True)
+            who, no = said_by(event.get("by"), "you"), event["type"] == "rejected"
+            step = "" if no else f"the stopped {event['step']} step"
+            what = (f"{who} rejected it" if no else f"{who} passed {step}") if who else "it was rejected" if no else f"{step} was passed"
+            yield Round(what,stamp(event["at"]), event["note"] or "No note.", True)
 
 
 def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) -> list[Round]:
@@ -426,7 +429,7 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
 
 def _entry(one: Round, copies: Path, clean: Callable[[str, bool], str]) -> str:
     """A round in a digest: a line that links its report, copied whole, as the sweep's agent can't follow a link into another run's folder. What only the log has is written out."""
-    theirs = one.name.startswith(("you ", "feedback"))  # only a person writes these
+    theirs = one.name.startswith(("you ", "feedback"))  # a person wrote these, save what is marked as the Principal's
     if one.source is None:
         return f"### {one.name}, {_day(one.at)}\n\n~~~~~~\n{clean(one.text, theirs)}\n~~~~~~"
     copies.mkdir(parents=True, exist_ok=True)

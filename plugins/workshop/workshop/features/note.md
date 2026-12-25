@@ -16,6 +16,29 @@ Where your note and the findings of a review differ, the builder follows yours. 
 
 The Principal is the [Operator](../../../../docs/reference/operator.md). It leaves a note for a run that loses [a clash of two plans](plan_clash.md). Each prompt with that note says no person decided it, and so does `answers.md`. The builder follows it, but it rules out no review finding. Its `note_left` event has `by` as `lead`.
 
+## Text the Principal sends on its own
+
+Workshop marks the text of six commands run from the tab of the Principal. They are `note`, `override`, `answer`, `retry`, `rethink` and `send-to`. In `answers.md` and `feedback.md` that text starts with this line:
+
+> This is from the Principal, an agent. No person said it. It settles no review finding and accepts no risk.
+
+- Prompts repeat that no person said it. Where the text clashes with a review finding, the agent follows the finding. The answer of a person also comes first.
+- Workshop also writes down an `override` with no note. That keeps the PR text from saying a person passed the step. Where a passed line fails again, the proof report says the Principal passed it.
+- A `workshop note` of this kind has its own heading in prompts. Its `note_left` event has `by` as `principal`.
+- Text from `decide`, the board or a terminal is the word of the person. A click of the person on a gate counts as their word too. Text the Principal passes on for them with one of the six commands does not.
+- A Claude session that workshop can't read counts as the Principal.
+
+## Workshop saves who sent the words
+
+Workshop saves the sender next to the words, as `by`. The value is `person` or `principal`. It is in `answers.jsonl` and the events `answered`, `retried`, `overridden`, `rejected` and `budget`. Where one of these has no `by`, workshop names no person. It says `was sent back`, for example.
+
+- The function `_take_back` alone sets `sent_back_by` on the run and `who` on `sent_to`. A check or workshop itself leaves the sender empty. That way no old sender stays.
+- The files `answers.md` and `feedback.md` have no such field, and nor do comments. There [the line of the Principal](#text-the-principal-sends-on-its-own) marks its words.
+- The Operator never proposes a standing decision from words of the Principal.
+- The `learn` sweep cuts denied commands from words unless `by` is `person`. In `feedback.md` it starts at the first line of the Principal.
+
+Code that reads these words takes the label from `said.py`. `test_saved_words.py` runs each reader with a person, the Principal and no sender.
+
 ## `--stop` ends the step
 
 Use a plain note where the agent can take it and carry on. Use `--stop` where the work in hand is wrong or wasted.

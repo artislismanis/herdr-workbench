@@ -22,6 +22,7 @@ from .engine_base import BASES, CHECKED, CI_SETTLE, EDIT_FILE, FAILED_CHECKS, ME
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
+from .said import in_files
 from .settle import Hold, asleep
 from .events import came_back
 from .store import Run, Store, read_state, stamp
@@ -1368,6 +1369,8 @@ def file_row(lead: list[Span], path: str, room: int, label: str = "") -> Line:
     note = FILE_NOTES.get(latest_name(name), "")
     if label == note:
         note = ""
+    if any(one.startswith("your ") for one in (label, note)) and in_files(Path(path)):
+        label, note = (f"{one.removeprefix('your ')}, some not yours" if one.startswith("your ") else one for one in (label, note))
     return Line([*lead, Span(cell(label, 27)), Span(cell(note, room), "dim"), Span("  "), Span(name, "mine")], path=path)
 
 

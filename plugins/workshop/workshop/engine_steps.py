@@ -19,6 +19,7 @@ from .pipeline import PARTS, PipelineError, is_security as _is_security, blocks,
 from .publishers import PAGE
 from .proof import bug_flag, form_problems
 from .review import addressed, as_notes, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you, with_verdict
+from .said import FROM_PRINCIPAL
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import HUNG, PREFLIGHT_SECONDS, RunFolder, denied_label, launch_profile
@@ -213,7 +214,12 @@ class Steps:
         """Cleans by the denials of `run`, for text copied out of its folder. Its transcripts are read once."""
         work = run.worktree or run.tidied_from
         commands = self.tools.denied_commands(Path(work)) if work else {}
-        return lambda text, theirs: scrubbed(spoken(text) if theirs else text, commands)
+
+        def clean(text: str, theirs: bool) -> str:
+            said, mark, rest = text.partition(FROM_PRINCIPAL) if theirs else ("", "", text)  # a file of notes marks where the first of the Principal starts, and nothing says where it ends
+            return scrubbed(f"{spoken(said)}{mark}{rest}", commands)
+
+        return clean
 
     def _outward(self, run: Run) -> str:
         """All a stop sends after a denial, so that no word of an agent goes with it. "" with none."""

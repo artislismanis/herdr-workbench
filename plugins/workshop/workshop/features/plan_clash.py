@@ -12,6 +12,7 @@ from ..engine_base import HELD_CHECK, RETRY_AFTER, STOPS, delivers, files_of, pl
 from ..events import ID, NAME, Event, Field
 from ..pipeline import contract_text, workflow_files
 from ..review import section, verdicts
+from ..said import PERSON, said_by
 from ..shell import ToolError
 from ..store import Run
 from ..tools import UsageLimit
@@ -299,13 +300,14 @@ def decided(engine: Any, run: Run) -> str:
         return f"{against}, whose plan you approved or have been asked to"
     log = [e for e in engine.store.history() if e["repo"] == run.repo]
     ours = {run.key, f"prep-{run.key}"} | {e["key"] for e in log if e["type"] == "part_filed" and e["part"] == run.key}  # the talk that split it off planned it
-    if any(e["repo"] == run.repo and e["key"] in ours and e["answer"] != e["act"] for e in answers.entries(engine.store)):
-        return f"{against}, where you gave an answer or a note"
+    if given := [e.get("by") for e in answers.not_principals(engine.store) if e["repo"] == run.repo and e["key"] in ours and e["answer"] != e["act"]]:
+        return f"{against}, where {'you gave an answer or a note' if PERSON in given else 'an answer or a note was given'}"
     for e in log:
         if e["key"] in ours and decides(e):
             return f"{against}, where the log has `{e['what'] if e['type'] == 'intervened' else e['type']}`, which can hold a decision of yours"
         if e["type"] == "plan_clash_settled" and e["by"] == "person" and (e["pick"] or e["other"]) == run.key:
-            return f"{against}, and you settled its clash with {e['key']}"
+            who = said_by(e.get("who"), "you")
+            return f"{against}, and {who} settled its clash with {e['key']}" if who else f"{against}, and its clash with {e['key']} was settled"
     return ""
 
 
@@ -334,7 +336,7 @@ def settle_one(engine: Any, run: Run, clash: dict[str, Any]) -> None:
 def log(engine: Any, run: Run, clash: str, work_item: str, rule: dict[str, Any]) -> None:
     """Once for each who settles it, as the person can overrule a pick of the Principal."""
     if not any(e["type"] == "plan_clash_settled" and (e["clash"], e["by"]) == (clash, rule["by"]) for e in engine.store.events(run)):
-        engine.store.event(run, "plan_clash_settled", clash=clash, other=work_item, by=rule["by"], pick=rule["pick"], risk=rule["risk"], why=rule["why"])
+        engine.store.event(run, "plan_clash_settled", clash=clash, other=work_item, by=rule["by"], pick=rule["pick"], risk=rule["risk"], why=rule["why"], who=run.plan_clash.get("by", "") if rule["by"] == "person" else "")
 
 
 def mark(path: Path, key: str, work_item: str, said: str) -> None:
@@ -354,7 +356,8 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
     def ruled(work_item: str, risk: str) -> dict[str, Any]:
         said = named(found.get(work_item, {}))
-        return {"by": "person", "pick": said if said in (run.key, work_item) else "", "risk": risk, "why": "by the person, in `answers.md`"}
+        who = said_by(state.get("by"), "the person,")
+        return {"by": "person", "pick": said if said in (run.key, work_item) else "", "risk": risk, "why": f"by {who} in `answers.md`" if who else "answered in `answers.md`"}
 
     for clash in list(state.get("open", [])):
         clash["ruling"] = ruled(clash["ticket"], clash["ruling"]["risk"])
@@ -369,6 +372,7 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
 def ask(engine: Any, run: Run, brief: str) -> None:
     run.plan_clash["asked"] = True
+    run.plan_clash.pop("by", None)  # who answers is for this ask alone
     run.hold_back("")
     run.wake_at, run.started_at = 0.0, engine.clock()
     engine.ask_again(run, brief, "clash")
@@ -526,5 +530,6 @@ EVENTS = {
             "risk": Field("the higher rating of the planner and the Principal", mark=NAME),
             "why": Field("the reason, as text"),
         },
+        {"who": Field("where `by` is `person`, who answered the card: `person` or `principal`, else empty", "2026-12-25", mark=NAME)},
     ),
 }

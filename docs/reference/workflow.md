@@ -107,6 +107,8 @@ The [Principal chat](operator.md#talk-to-the-principal) opens with what happened
 
 You can [steer a run while it works](../../plugins/workshop/workshop/features/note.md) with `workshop note`. A builder or a `tasks` agent hears the note at once. Any other step leaves it for the next build. Where the reviews pass and a note is unread, the run goes back to the builder. `--stop` ends the step and stops the run for you. Where the pipeline has `acceptance-tests`, a changed done line sends the run back there for new tests.
 
+Your words reach the agents as yours. Workshop [marks what the Principal sends on its own](../../plugins/workshop/workshop/features/note.md#text-the-principal-sends-on-its-own). Agents do not take it for your word. What the Principal sends with `decide` counts as yours.
+
 An answer or retry note goes to a live agent even with every slot full. More than `max_active` runs can then be going until some stop or finish.
 
 With every slot full, an answer waits if its step needs a new agent. It also waits if herdr can't say the agent is alive. Workshop keeps it in `answers.md`, and `workshop status` says `answer queued, waiting for a free slot`.
