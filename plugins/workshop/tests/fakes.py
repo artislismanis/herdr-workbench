@@ -868,6 +868,9 @@ class FakeTools:
 
     at_risk = []  # what a force push would drop of someone else's
 
+    def made_elsewhere(self, work, branch, tip, known):
+        return bool(self.at_risk)
+
     def lost_work(self, work, branch, tip, known):
         return list(self.at_risk)
 

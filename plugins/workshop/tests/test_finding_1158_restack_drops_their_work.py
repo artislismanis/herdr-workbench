@@ -355,9 +355,10 @@ class RestackDropsTheirWork(Case):
         self.assertNotEqual(run.below_head, self.below_head, run.reason)
         self.engine._push(run, self.work)
         self.assert_pushed(run)
+        self.assertFalse(run.held_theirs)
 
     def test_a_push_between_the_check_and_ours_is_refused_and_found_later(self):
-        real, late = Tools.lost_work, []
+        real, late = Tools.made_elsewhere, []
 
         def then_they_push(work, *args):
             found = real(self.tools, work, *args)
@@ -366,7 +367,7 @@ class RestackDropsTheirWork(Case):
                 git(self.other, "push", "-q", "origin", "workshop/de-1")
             return found
 
-        with mock.patch.object(self.tools, "lost_work", then_they_push):
+        with mock.patch.object(self.tools, "made_elsewhere", then_they_push):
             run = self.move("working")
         self.assertEqual((self.tip(), run.stands), (late[0], "working"))
         self.engine.restack(run)
@@ -375,7 +376,7 @@ class RestackDropsTheirWork(Case):
 
     def test_a_check_that_cant_run_pushes_nothing_and_is_logged(self):
         was = self.tip()
-        with mock.patch.object(self.tools, "lost_work", side_effect=ToolError("git can't read it")):
+        with mock.patch.object(self.tools, "made_elsewhere", side_effect=ToolError("git can't read it")):
             run = self.move("working")
         self.assertEqual((self.tip(), run.stands), (was, "working"))
         self.assertIn("git can't read it", [e.get("reason") for e in self.engine.store.events(run) if e["type"] == "check_failed"])

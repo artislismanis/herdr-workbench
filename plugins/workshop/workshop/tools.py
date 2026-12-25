@@ -522,6 +522,11 @@ def _log_rows(work: Path, fields: str, *args: str) -> list[tuple[str, ...]]:
     return list(zip(*[iter(os.fsdecode(done.stdout).split("\0")[:-1])] * len(names), strict=True))
 
 
+def _commits(work: Path, names: list[str]) -> list[str]:
+    """Those of these names that git has a commit for."""
+    return [name for name in names if name and subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"], cwd=work, capture_output=True).returncode == 0]
+
+
 def _replayed(work: Path, heads: list[tuple[str, ...]], moves: list[tuple[str, ...]], known: list[str]) -> list[tuple[list[str], list[str]]]:
     """The copies made in this worktree and what they were made from, by the logs of HEAD and the branch, the oldest first. Those git can't tell apart share a row: docs/reference/safety.md."""
 
@@ -2868,24 +2873,27 @@ class Tools:
         """Whether this worktree's HEAD has been on the commit, as it has for any an agent made and pushed here."""
         return commit in self._been_on(work, "HEAD")
 
+    def made_elsewhere(self, work: Path, branch: str, tip: str, known: list[str]) -> bool:
+        """Whether `tip` or the logs of the branch hold a commit that this worktree didn't write. What `known` reaches is on another branch."""
+        known, ref, who = _commits(work, known), f"refs/heads/{branch}", "%an %ae %at"
+        heads, moves, pushed = (_log_rows(work, f"%H %gs %ct {who}", "--walk-reflogs", at) for at in ("HEAD", ref, tracking_ref(branch)))
+        written = {sha for sha, said, *_ in heads + moves if WRITTEN.match(said)}
+        authored = {tuple(author) for _, said, committed, *author in heads + moves if AUTHORED.match(said) and committed == author[-1]}
+        held = _log_rows(work, f"%H {who}", tip, *dict.fromkeys(row[0] for row in moves + pushed), "--not", *known)
+        return any(sha not in written or tuple(author) not in authored for sha, *author in held)
+
     def lost_work(self, work: Path, branch: str, tip: str, known: list[str]) -> list[Lost]:
-        """The commits at `tip` whose change the local `branch` lacks, the oldest first. None where the run made all the branch has held. What `known` reaches is on another branch. Raises where git can't tell. What counts as kept: docs/reference/safety.md."""
+        """The commits at `tip` whose change the local `branch` lacks, the oldest first. What `known` reaches is on another branch. Raises where git can't tell. What counts as kept: docs/reference/safety.md."""
 
         def ask(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(["git", *args], cwd=work, capture_output=True, text=True, errors="replace")
 
         ref = f"refs/heads/{branch}"
-        known = [k for k in known if k and ask("rev-parse", "--verify", "--quiet", f"{k}^{{commit}}").returncode == 0]
+        known = _commits(work, known)
         found = _log_rows(work, "%H %h %P %an", "--reverse", "--topo-order", tip, "--not", ref, *known)
         if not found:
             return []
-        who = "%an %ae %at"
-        heads, moves, pushed = (_log_rows(work, f"%H %gs %ct {who}", "--walk-reflogs", at) for at in ("HEAD", ref, tracking_ref(branch)))
-        written = {sha for sha, said, *_ in heads + moves if WRITTEN.match(said)}
-        authored = {tuple(author) for _, said, committed, *author in heads + moves if AUTHORED.match(said) and committed == author[-1]}
-        # Once the branch has held a commit made elsewhere, a commit written here can hold that work too: docs/reference/safety.md.
-        if all(sha in written and tuple(author) in authored for sha, *author in _log_rows(work, f"%H {who}", tip, *dict.fromkeys(row[0] for row in moves + pushed), "--not", *known)):
-            return []
+        heads, moves = (_log_rows(work, "%H %gs", "--walk-reflogs", at) for at in ("HEAD", ref))
         kept = {sha for sha, in _log_rows(work, "%H", "--no-merges", ref, "--not", *known)}
         for copies, sources in reversed(_replayed(work, heads, moves, known)):
             if kept.issuperset(copies):

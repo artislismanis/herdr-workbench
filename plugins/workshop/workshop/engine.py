@@ -525,11 +525,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park_lost(self, run: Run, work: Path, tip: str) -> None:
         """The last look before each force push over `tip`: it stops where the branch lacks a change of someone else."""
         known = [run.below_head, *(tracking_ref(base) for base in (run.base, self._root_base(run)))]
-        if not tip or not self.tools.lost_work(work, run.branch, tip, known):
+        if not tip:
             return
         # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
-        known += [e[k] for e in self.store.events(run) if e["type"] == "restacked" for k in ("was", "now") if e.get(k)]
-        if lost := self.tools.lost_work(work, run.branch, tip, known):
+        sat = [*known, *(e[k] for e in self.store.events(run) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
+        if not run.held_theirs:
+            if not self.tools.made_elsewhere(work, run.branch, tip, sat):
+                return
+            run.held_theirs = True
+            self.save(run)
+        if self.tools.lost_work(work, run.branch, tip, known) and (lost := self.tools.lost_work(work, run.branch, tip, sat)):
             named = ", ".join(f"{one.commit} by `{safe_name(one.author)[:40]}`" for one in lost)
             back = " && ".join(one.back for one in lost)
             raise Park(f"{PUSHED_OVER} {run.branch}, and a push from here would drop work that isn't clearly this run's: {named}. Nothing was pushed. Run {back} in {work}, then retry. A run that hasn't stopped tries again by itself. To leave that work out, push the branch by hand.", "changed")
