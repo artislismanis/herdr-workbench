@@ -90,6 +90,18 @@ The events `parked` and `waiting` become `held`. A new field on each moved line,
 
 A `rejected` event keeps its name. The script lists the other state files that hold an old name, and leaves them alone.
 
+## Send-backs in a move
+
+A `sent_back` event becomes `sent_to`. Its old `by` goes to `sender`. That is a step, a gate, `self-review` under its new name or `note`. The new `by` says how it was sent:
+
+| `by` | The old line |
+|---|---|
+| `check` | The verdict of a step sent the work back |
+| `note` | Its old `by` is `note` |
+| `unknown` | Any other line with the verdict `REJECTED` |
+
+An `unknown` line is your own no or a note that asked for new hidden tests. The old line doesn't say which of the two it was. It doesn't say where you typed your no either.
+
 ## The backup of the move
 
 The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move.

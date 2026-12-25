@@ -217,7 +217,10 @@ class Moves(State):
             (event("step", step="implement", state="running"), {"step": "build"}),
             (event("step", step="implementer", state="done"), {}),
             (event("passed", step="self-review", note="implement"), {"type": "overridden", "step": "your-review"}),
-            (event("sent_back", step="implement", by="self-review", verdict="X"), {"type": "sent_to", "step": "build", "by": "your-review"}),
+            (event("sent_back", step="implement", by="independent-review", verdict="FAILED"), {"type": "sent_to", "step": "build", "by": "check", "sender": "second-ai-review"}),
+            (event("sent_back", step="implement", by="self-review", verdict="REJECTED"), {"type": "sent_to", "step": "build", "by": "unknown", "sender": "your-review"}),
+            (event("sent_back", step="implement", by="note", verdict="REJECTED"), {"type": "sent_to", "step": "build", "by": "note", "sender": "note"}),
+            (event("sent_to", step="implement", by="board", sender="self-review", verdict="REJECTED"), {"step": "build", "sender": "your-review"}),
             (event("merged", by="implement", approved=True), {}),
             (event("parked", reason=CAP, round_cap=True), {"type": "held", "reason": CAP.replace("implement", "build"), "reason_code": "unknown", "held_as": "stop"}),
             (event("waiting", reason="qa asks: implement?"), {"type": "held", "reason_code": "unknown", "held_as": "wait"}),
@@ -441,6 +444,7 @@ class Refusals(State):
             ("events.jsonl", '{"type": "ready"}\n{"type":\n', "events.jsonl: can't be read: line 2: "),
             ("events.jsonl", "[]\n", "events.jsonl: can't be read: line 1: it isn't an event"),
             ("events.jsonl", json.dumps(event("held", held_as="x")), "line 1: it has a `held_as` already"),
+            ("events.jsonl", json.dumps(event("sent_back", step="implement", by="qa")), "line 1: it has no `verdict`"),
         ):
             self.fresh()
             self.small()
@@ -651,7 +655,7 @@ class Rules(State):
                                                      ran=some(), loops={f"{one}{pick(['', '#'])}": 1 for one in some()}, extra={"x": [text()]}, last=[pick(self.STEPS), "DONE"]))
             for name in some():
                 self.write(f"runs/shop--K-{n}/{pick(['', 'prompt-', 'stale-2.'])}{name}-{n}.md", text() + "\n")
-        self.write("events.jsonl", [event(pick(self.KINDS), step=pick(self.STEPS), by=pick(self.STEPS), reason=text(), note=text()) for _ in range(12)])
+        self.write("events.jsonl", [event(pick(self.KINDS), step=pick(self.STEPS), by=pick(self.STEPS), reason=text(), note=text(), verdict=pick(["FAILED", "REJECTED"])) for _ in range(12)])
 
     def test_a_second_apply_never_writes_anything(self):
         for seed in range(25):
@@ -683,7 +687,7 @@ class Rules(State):
             self.assertEqual(len(after), len(events))
             for old, new, line in zip(events, after, (self.root / "events.jsonl").read_text().splitlines()):
                 mark = marks.get(old["type"])
-                self.assertEqual([*old, *(["reason_code"] if mark in ("stop", "wait") else []), *(["held_as"] if mark else [])], list(new), seed)
+                self.assertEqual([*old, *(["reason_code"] if mark in ("stop", "wait") else []), *(["held_as"] if mark else []), *(["sender"] if old["type"] == "sent_back" else [])], list(new), seed)
                 self.assertEqual((new["type"], new.get("held_as")), ("held" if mark else kinds.get(old["type"], old["type"]), mark), seed)
                 if new == old:
                     self.assertIn(line, lines)

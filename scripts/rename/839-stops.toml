@@ -7,3 +7,8 @@
 [saved.events]
 "passed" = "overridden"
 "sent_back" = "sent_to"
+
+# The new `by` of a moved `sent_back`. Its old `by` goes to `sender`.
+[saved.added]
+"by_verdict" = "check"
+"by_person" = "unknown"

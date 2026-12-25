@@ -34,7 +34,7 @@ OF_STEPS = ("next_prompt", "prompted_with", "premise_round", "sent_back", "sende
 IN_PIPELINE = ("id", "name", "steps", "skips", "goto", "last", "report", "prompt", "again", "output")
 SENT_BY = ("step", "by", "sender")
 IN_EVENT = ("target", "source", "pipeline")
-WITH_STEP = ("step", "by", "what")  # only in an event with a `step`, as `by` can name a person
+WITH_STEP = ("step", "by", "sender", "what")  # only in an event with a `step`, as `by` can name a person
 AGENT_PATH = re.compile(r"/workshop/(runs|agent-settings|lead)/([^/]+)")
 
 
@@ -171,6 +171,12 @@ class Names:
                 new[key] = self.paths(self.leading(value))
             else:
                 new[key] = leaves(value, self.paths)
+        if kind == "sent_back":
+            if missing := [key for key in ("step", "by", "verdict") if key not in old]:
+                raise Fault(f"it has no `{missing[0]}`")
+            new["sender"] = new["by"]
+            if old["by"] != "note":
+                new["by"] = self.tables["added"]["by_person" if old["verdict"] == "REJECTED" else "by_verdict"]
         if kind in self.tables["marks"]:
             if kind in self.tables["states"] and not old.get("reason_code"):  # an old `held` event is a limit, so it's no stop
                 new["reason_code"] = self.tables["added"]["no_code"]
