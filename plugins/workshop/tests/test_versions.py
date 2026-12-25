@@ -115,6 +115,24 @@ class Claimed(Folders):
         self.assertEqual(first, second)
         self.assertNotEqual(third, first)
 
+    def test_an_edited_prompt_is_the_one_part_that_changed(self):
+        settings = {"max_usd": 5, "step": {"implement": {"effort": "low"}}}
+        self.start("1", cell="S-low", settings=settings)
+        self.write(self.repo, ".workshop/prompts/tasks.md", "Plan it twice.")
+        self.start("2", cell="S-low", settings=settings)
+        first, second = (e["parts"] for e in self.logged())
+        self.assertLessEqual({"tasks.md", "implement.md", "contract.md", "reports.md", "workflow.md", "x steps", "x.tasks", "x.implement", versions.CELL}, set(first))
+        self.assertEqual([part for part in first if first[part] != second[part]], ["tasks.md"])
+        change, = versions.changes(self.engine.store.history())["changes"]
+        self.assertEqual((change["part"], change["before"]["runs"], change["after"]["runs"]), ("tasks.md", 1, 1))
+
+    def test_a_setting_changes_the_part_that_holds_it(self):
+        made = lambda cell=None, **step: versions.parts_of(pipeline(implement={"model": "opus", **step}), "S-low", {"max_usd": 5, **(cell or {})}, self.repo, "r")
+        for name, new, part in (("a step", made(effort="low"), "x.implement"), ("the budget", made({"max_usd": 6}), versions.CELL), ("the order", versions.parts_of(pipeline("implement", "tasks", implement={"model": "opus"}), "S-low", {"max_usd": 5}, self.repo, "r"), "x steps")):
+            with self.subTest(name):
+                self.assertEqual([one for one in made() if made()[one] != new[one]], [part])
+        self.assertEqual(made({"step": {"implement": {"model": "opus"}}}), made())  # the part of the step holds it
+
     def test_the_cells_settings_reach_the_hash(self):
         self.start("1", cell="S-low", settings={"max_usd": 5})
         self.start("2", cell="S-low", settings={"max_usd": 6})
@@ -201,6 +219,31 @@ class Rows(unittest.TestCase):
         self.assertEqual(versions.rows(log)[0]["verdicts"], 0)
 
 
+def parted(day, key, usd, cell="M-low", repo="r", **parts):
+    log = run(day, key, "aaaaaaaaaaaa", ["PASS"], usd, cell)
+    log[0]["parts"] = {name.replace("_", "."): held for name, held in parts.items()}
+    return [e | {"repo": repo} for e in log]
+
+
+class Changes(unittest.TestCase):
+    def test_a_group_sets_the_runs_before_a_change_beside_those_after_it_over_all_cells(self):
+        log = [*OLDER, *run(1, "9", "bbbbbbbbbbbb", ["PASS"], 9.0), *parted(2, "1", 1.0, tasks_md="a", qa_md="q"), *parted(3, "2", 3.0, "S-low", tasks_md="a"), *parted(4, "3", 5.0, "S-low", tasks_md="b"), *parted(5, "4", 7.0, tasks_md="b", qa_md="q")]
+        found = versions.changes(log)
+        change, = found["changes"]
+        self.assertEqual((change["part"], change["was"], change["now"], change["cells"]), ("tasks.md", "a", "b", ["M-low", "S-low"]))
+        self.assertEqual([(change[side]["runs"], change[side]["usd"], change[side]["first_day"]) for side in versions.SIDES], [(2, 4.0, "2026-12-02"), (2, 12.0, "2026-12-04")])
+        self.assertEqual((found["with_parts"], found["no_parts"]), (4, 1))
+
+    def test_a_setting_of_one_cell_or_a_file_of_one_repo_is_no_change_in_another(self):
+        log = [*parted(2, "1", 1.0, t_implement="a"), *parted(3, "2", 1.0, "S-low", t_implement="b"), *parted(4, "3", 1.0, tasks_md="a"), *parted(5, "4", 1.0, repo="other", tasks_md="b")]
+        self.assertEqual(versions.changes(log)["changes"], [])
+        self.assertEqual(versions.render(versions.changes(log)), versions.NO_CHANGE)
+
+    def test_each_later_change_is_a_group_of_its_own_the_newest_first(self):
+        log = [e for day, held in enumerate("abb" "c", 2) for e in parted(day, str(day), 1.0, tasks_md=held)]
+        self.assertEqual([(one["was"], one["now"], one["before"]["runs"], one["after"]["runs"]) for one in versions.changes(log)["changes"]], [("b", "c", 2, 1), ("a", "b", 1, 2)])
+
+
 class Command(unittest.TestCase):
     def printed(self, log, *args):
         out = io.StringIO()
@@ -212,13 +255,15 @@ class Command(unittest.TestCase):
                 self.assertEqual(cli.main(["stats", "--by-version", *args]), 0)
         return out.getvalue().strip()
 
-    def test_each_version_is_a_line(self):
-        self.assertEqual(self.printed(LOG).splitlines(), [
-            "aaaaaaaaaaaa (M-low, first seen 2026-12-02): 2 runs, pass rate 67% of 3, 3 rounds, $2.50 and 3.0 min a run, shadow verdicts: 0 judged, 0 matched, 0 false approvals, 0 missed savings",
-            "bbbbbbbbbbbb (M-low, first seen 2026-12-04): 1 runs, pass rate 100% of 1, 1 rounds, $0.50 and 2.0 min a run, shadow verdicts: 0 judged, 0 matched, 0 false approvals, 0 missed savings"])
+    def test_each_change_has_a_line_a_side_and_older_runs_share_one(self):
+        self.assertEqual(self.printed([*LOG, *parted(5, "4", 2.5, tasks_md="a"), *parted(6, "5", 0.5, tasks_md="b")]).splitlines(), [
+            "tasks.md, changed 2026-12-06 (M-low)",
+            "  before: 1 runs, pass rate 100% of 1, 1 rounds, $2.50 and 2.0 min a run, shadow verdicts: 0 judged, 0 matched, 0 false approvals, 0 missed savings",
+            "  after: 1 runs, pass rate 100% of 1, 1 rounds, $0.50 and 2.0 min a run, shadow verdicts: 0 judged, 0 matched, 0 false approvals, 0 missed savings",
+            "3 runs not comparable: they logged a version and not its parts."])
 
     def test_json_is_one_object_with_the_rows(self):
-        self.assertEqual(json.loads(self.printed(LOG, "--json")), {"versions": versions.rows(LOG)})
+        self.assertEqual(json.loads(self.printed(LOG, "--json")), {"versions": versions.rows(LOG), **versions.changes(LOG)})
 
     def test_a_log_of_older_lines_says_so_in_one_line(self):
         self.assertEqual(self.printed(OLDER), versions.NO_VERSION)

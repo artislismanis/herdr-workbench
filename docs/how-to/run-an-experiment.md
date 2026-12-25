@@ -41,7 +41,7 @@ Run both from the repo root. Use at least three runs, as one run of a case can f
 
 A trial sends some runs to each arm over the same weeks. Write your bar into the trial before the first run. `decides` names your measure, and `guards` lists what must not get worse. `--by-arm` then ends with [one verdict](../../plugins/workshop/workshop/features/trial.md#read-the-verdict). Read it seldom, as each look is one more chance of a false winner.
 
-Each run gets a version hash from its pipeline, prompts and settings. The hash leaves out the code of workshop, so `--by-version` can't compare a change to code.
+`--by-version` has a group for each part that changed, such as one prompt. It sets the runs before the change beside those after it. The code of workshop is no such part, so it can't compare a change to code.
 
 ### Compare a change to code by date
 

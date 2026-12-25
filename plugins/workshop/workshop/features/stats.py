@@ -33,8 +33,7 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
         for one in judged:
             engine.store.note("workshop", "trial", "trial_verdict", **verdict.logged(one))
     elif "--by-version" in words:
-        found = versions.rows(history)
-        print(json.dumps({"versions": found}, indent=2) if as_json else versions.render(found))
+        print(json.dumps({"versions": versions.rows(history), **versions.changes(history)}, indent=2) if as_json else versions.render(versions.changes(history)))
     elif as_json:
         print(json.dumps(stats_data(history, work_of(cfg)), indent=2))
     else:

@@ -110,7 +110,7 @@ EVENTS = {
         "2026-10-31",
         "A run started, and took its ticket or PR.",
         {"override": Field("whether `--override` skipped the checks on taking it", mark=NUMBER), "restart": Field("whether it replaced an earlier run", mark=NUMBER)},
-        {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01", mark=NUMBER), "version": Field("a hash of the pipeline, profile cell and prompts the run started with: features/versions.md", "2026-12-24", safe=True, mark=ID)},
+        {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01", mark=NUMBER), "version": Field("a hash of the pipeline, profile cell and prompts the run started with: features/versions.md", "2026-12-24", safe=True, mark=ID), "parts": Field("a short hash of each part of that version, by the name of the part", "2026-12-25")},
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
     "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line`"), "secrets": Field("files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line`")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
