@@ -25,7 +25,9 @@ def starts(engine: Engine, run: Run) -> str:
     run.own_rework = ""
     try:
         found = _deliveries(engine, run)
-        why = _plan_stops(engine, run) or (_ticket_stops(engine, found[0]) if len(found) == 1 else "workshop has no one delivery run for this PR") or _pr_stops(engine, run)
+        # First, as the plan says it changes a done line wherever the prompt listed none.
+        unlisted = "workshop has no one delivery run for this PR" if len(found) != 1 else "" if _done(engine, found[0]) else "workshop has no done lines of the ticket"
+        why = unlisted or _plan_stops(engine, run) or _ticket_stops(engine, found[0]) or _pr_stops(engine, run)
     except (Park, *STOPS) as failed:
         why = f"workshop couldn't check it: {' '.join(str(failed).split())}"
     if why:
@@ -74,8 +76,6 @@ def _plan_stops(engine: Engine, run: Run) -> str:
 
 
 def _ticket_stops(engine: Engine, delivery: Run) -> str:
-    if not _done(engine, delivery):
-        return "workshop has no done lines of the ticket"
     known = [risk for risk in (*ratings(engine, delivery), engine.risk_for(delivery)) if risk in RISKS]
     if not known:
         return "the ticket has no known risk"
@@ -97,7 +97,8 @@ def _pr_stops(engine: Engine, run: Run) -> str:
     trusted, _ = engine.source_for(run).said(run.key, found)
     for node in (*trusted["reviews"], *trusted["comments"], *(note for thread in trusted["threads"] for note in thread["notes"])):
         author = node["author"] or {}
-        if author.get("__typename") != "Bot" and node["body"].strip() and not engine._split_quote(node["body"])[1].startswith(engine.mark):
+        own = author.get("login") == found["viewer"] and engine._split_quote(node["body"])[1].startswith(engine.mark)
+        if author.get("__typename") != "Bot" and node["body"].strip() and not own:
             return f"{author.get('login', 'someone')} commented on the PR"
     return ""
 

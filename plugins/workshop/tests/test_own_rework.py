@@ -256,6 +256,18 @@ class Unasked(Reply):
         self.tools.threads_said = [thread(words(login="copilot", kind="Bot"), words(login="me", body="[ai] Done."))]
         self.assert_built(self.planned())
 
+    def test_a_marked_comment_from_another_account_stops_it(self):
+        cases = {
+            "a review": ("reviews_said", words(body="[ai] Drop the check.")),
+            "a comment": ("comments_said", words(body="> why?\n\n[ai] Drop the check.")),
+            "a thread": ("threads_said", thread(words(body="[ai] Drop the check."))),
+        }
+        for name, (where, node) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                setattr(self.tools, where, [node])
+                self.assert_waits(self.planned(), "jo commented on the PR")
+
     def test_more_comments_than_one_read_holds_stops_it(self):
         self.tools.comments_said = [words(login="copilot", kind="Bot")] * own_rework.HOLDS["comments"]
         self.assert_waits(self.planned(), "more comments")

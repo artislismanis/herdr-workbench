@@ -26,7 +26,7 @@ The card says which of these stopped the build:
 | The PR has more comments than one read holds | The same read |
 | Workshop couldn't check | A read from GitHub, the tracker or a run file failed |
 
-A comment that starts with your `comment_prefix` doesn't count. Workshop marks its own that way. Nor does a comment from a bot. Your own comment with no prefix does count.
+Comments from people with write access count. A comment from a bot doesn't. Nor does yours if it starts with your `comment_prefix`, the mark on workshop posts.
 
 Workshop checks once. A run that waits for your yes keeps waiting until you answer.
 
