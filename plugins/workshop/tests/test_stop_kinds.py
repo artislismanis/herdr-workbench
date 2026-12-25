@@ -17,6 +17,8 @@ DYNAMIC = {
     "str(found)": ["The clone at /c has a tag named `origin/main`, which git reads in place of the branch on origin. Workshop leaves it for you."],
     "str(missing)": ["no prompt called x: put one in y"],
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
+    "gone": ["The PR for 1 below it is closed, so this branch has nothing to sit on. Drop it, or move it onto the base by hand."],
+    "again": ["Moving onto 1 hit a conflict again. Run git rebase --onto 1 1 in 1."],
     "spent": ["watch: three pushes haven't settled CI. See r."],
     "self._three_pushes": ["watch: three pushes haven't settled CI, so workshop won't push a fourth. See r."],
     'f"{before}{why} `{way}': ["You stopped it at build with a note. `x` sets it going again.", "Done line 1 is saved, but the run couldn't go back to acceptance-tests: y. `x` sets it going again."],
