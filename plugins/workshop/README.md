@@ -33,7 +33,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Board](../../docs/reference/board.md) | Board |
 | [The Operator](../../docs/reference/lead-agent.md) | The Operator · What it keeps, and what it proposes · Reconcile on merge · Talk to the Principal |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
-| [The check of pre-existing findings](workshop/features/pre_existing.md) | Which lines `git blame` checks · Three answers: old, touched or unchecked |
+| [The check of pre-existing findings](workshop/features/pre_existing.md) | The first rule that fits decides · The `Breaks:` line · The two runs of a test · The work item for an old fault · Which lines `git blame` checks · Three answers: old, touched or unchecked |
 | [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
 | [When two plans clash](workshop/features/plan_clash.md) | The plans it compares · Who picks the rule · A new pair of rules is a new clash · What counts as high · The log |
 | [Overlap log](workshop/features/overlap_log.md) | What counts as shared · Figures in `workshop stats` · What it misses |

@@ -103,10 +103,10 @@ def back_to_build(engine: Engine, run: Run, step: dict[str, Any] | None) -> bool
 
 def _end_work(engine: Engine, run: Run) -> str:
     """Ends the agent or command at work and puts the change's files back. Returns what went wrong with the files, as the run still has to stop."""
-    step = run.current
-    if step and step["kind"] == "agent" and run.phase == "prompted":
+    step, tested = run.current, run.phase.startswith("proof-")
+    if step and step["kind"] == "agent" and (tested or run.phase == "prompted"):
         engine._retire_agent(run, always=run.stands == "working" and not run.step_agent)
-        if run.stands == "working" and not run.resumes_at:  # a stop or a usage hold has logged its own
+        if run.stands == "working" and not run.resumes_at and not tested:  # a stop, a usage hold or the end of a review has logged its own
             engine._log_spent(run, step)
         engine._let_go(run)
         if run.prompted_with:
@@ -221,7 +221,8 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
     before, wrong = _stopped_for(run), ""
     if rewrite:
         hidden_check.forget(run)
-    if going and stop or rewrite or going and run.diagnosis.get(at) == "asked":
+    tests = bool(step and step["kind"] == "agent" and run.phase.startswith("proof-"))  # a review's, which starts again with the note
+    if going and stop or rewrite or going and (tests or run.diagnosis.get(at) == "asked"):
         wrong = _end_work(engine, run)
     run.guidance.append({"text": text, "read": False, "planned": False, "by": by})
     engine._new_guidance(run)

@@ -113,7 +113,7 @@ A build whose work item is in a workstream (a split design, or a stack) is asked
 
 ### Follow-up work items
 
-When a run merges, the next `tick` makes one model call about its findings, and drafts a work item for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. Where [`git blame`](../../plugins/workshop/workshop/features/pre_existing.md) shows the branch changed its line, a `pre-existing` finding turns `blocking` and gets no draft. The call reads the findings, the review reports and the open work items of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open work item it repeats.
+When a run merges, the next `tick` makes one model call about its findings, and drafts a work item for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. A `pre-existing` finding that [the check of its label](../../plugins/workshop/workshop/features/pre_existing.md) turned `blocking` gets no draft. Nor does one that workshop filed or linked a work item for during the run. The call reads the findings, the review reports and the open work items of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open work item it repeats.
 
 - A draft that repeats an open work item is left out. A key that names no open work item changes nothing, so the draft stays.
 - Nothing is drafted for a repo while any of its work item sources can't be read. A finding gets one draft.

@@ -407,7 +407,7 @@ class Kept(Case):
 
     def test_a_dispute_of_securitys_finding_leaves_the_test_of_ai_review_on(self):
         said = "## Disputed\n\n- F1 from security: no\n- F2 from ai-review: no\n- F3: no\n"
-        self.assertEqual(disputed(said, self.run.pipeline["steps"]), {"F2", "F3"})
+        self.assertEqual(disputed(said, self.run.pipeline["steps"]), {"security:F1", "F2", "F3"})
 
     def test_a_round_from_both_counts_as_one_failed_fix_for_each(self):
         self.through("Done\n", BLOCKS, INJECTS, "Done\n")

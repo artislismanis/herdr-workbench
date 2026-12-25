@@ -68,7 +68,7 @@ def _added(pipeline: dict[str, Any], cell: str, prompts: dict[str, str]) -> set[
     if pipeline.get("name") != "analysis" and any(step["id"] == "tasks" for step in agents):
         names |= {"plan-clash.md", "weigh-clash.md"}
     if any("{tests}" in text for text in prompts.values()):
-        names |= {"finding-test.md", "fix-finding-tests.md"}
+        names |= {"finding-test.md", "fix-finding-tests.md", "same-reason.md"}
     return names
 
 

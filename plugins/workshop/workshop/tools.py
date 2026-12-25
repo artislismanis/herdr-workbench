@@ -2443,6 +2443,11 @@ class Tools:
             done = subprocess.run(["git", "checkout-index", "-f", "-z", "--stdin"], cwd=work, env=index, input=b"".join(os.fsencode(name) + b"\0" for name in changed), capture_output=True)
             if done.returncode != 0:
                 raise ToolError(f"git checkout-index failed: {done.stderr.decode(errors='replace').strip()}")
+        kept = {work / name for name in _names(work, "ls-tree", "-r", "--name-only", after)}
+        for path in (work / name for name in changed if name.endswith(".py")):
+            for stale in path.parent.glob(f"__pycache__/{glob.escape(path.stem)}.*.pyc"):  # Python runs it in place of a file with its size and second
+                if stale not in kept:
+                    stale.unlink(missing_ok=True)
 
     def kept_edits(self, work: Path, base: str, head: str) -> list[tuple[str, str]]:
         """The files laying head back over base would overwrite that no longer hold what base has, each with the blob its content is now kept in. The blob is empty where there's nothing to keep, as for a file that has gone."""

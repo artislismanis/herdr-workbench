@@ -26,7 +26,7 @@ from .engine_safety import Safety
 from .engine_steps import Steps
 from .engine_together import Together
 from .engine_writes import Writes
-from .findings import FILE as FINDINGS
+from .findings import FILE as FINDINGS, OLD_FAULTS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
 from .reason_codes import PUSHED_OVER, checked, code_of, is_cap
@@ -159,6 +159,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             workstreams.stacked(self.store, run)  # before its first brief
         self._close_findings(run, "the run was restarted")
         self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
+        self._keep_earlier(self.store.files(run) / OLD_FAULTS)
         self._keep_earlier(self.store.files(run) / FINDING_TESTS)  # nor holds it to the last one's tests
         self._keep_earlier(self.store.files(run) / FINDING_TESTS_REPORT)
         self._forget_copies(run)

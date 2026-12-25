@@ -12,7 +12,7 @@ from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, YOUR_REVIEW_FILES, SIDE_FILES, STOPS, WORK_ITEM_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
-from .pipeline import blocks, is_security as _is_security, moves_branch
+from .pipeline import blocks, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
 from .reason_codes import code_of, leaked, moved, stopped_as
 from .review import proposed_places, verdicts
@@ -318,9 +318,9 @@ class Interventions:
         run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
+                self._restore_proof(run)  # a pass can land while a finding's test runs
                 self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
-                if not (run.paired(step) and _is_security(step)):
-                    self._forget_tests(run)
+                self._forget_tests(run, step)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         if not moves_branch(step):

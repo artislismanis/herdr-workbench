@@ -18,7 +18,7 @@ from ..engine_base import REFUSED_EDIT, STOPS, Park
 from ..events import ID, Event, Field
 from ..review import with_own_lines
 from ..store import Run, read_state, stamp
-from . import Command
+from . import Command, pre_existing
 
 YES = "A person said yes, and workshop"
 APPLIED = "Workshop applied the diff in `protected-edit.md` to the worktree. Commit that change, as it is, with your work."
@@ -404,20 +404,23 @@ def _approved(engine: Engine, run: Run) -> dict[str, list[str]]:
 
 
 def _lines(engine: Engine, run: Run) -> dict[str, Any]:
-    """The line of the PR text for each of those files the branch still changes, and every protected file it changes. Nothing where no yes changed any."""
+    """The line of the PR text for each of those files the branch still changes, and every protected file it changes, then for each work item of an old fault. Nothing where there is neither."""
+    work_items = {"tickets": found} if (found := pre_existing.lines(engine, run)) else {}
     if not (approved := _approved(engine, run)):
-        return {}
+        return work_items
     branch = [path for path, _, _ in engine.tools.changed_lines(Path(run.worktree), run.base) if protected(path)]
     said = {path: "; ".join(why for why in dict.fromkeys(approved[path]) if why).replace("<", "&lt;") for path in branch if path in approved}
-    return {"lines": {visible(path): f"- `{visible(path)}`: {why or 'the reason is missing'}" for path, why in said.items()}, "branch": [visible(path) for path in branch]}
+    return work_items | {"lines": {visible(path): f"- `{visible(path)}`: {why or 'the reason is missing'}" for path, why in said.items()}, "branch": [visible(path) for path in branch]}
 
 
 def _put(text: str, found: dict[str, Any]) -> str:
+    text = pre_existing.with_lines(text, found.get("tickets", {}))
+
     def stale(line: str) -> bool:
         path = match[1] if (match := LINE.fullmatch(line.strip())) else ""
         return protected(path) and (path in found["lines"] or path not in found["branch"])
 
-    return with_own_lines(text, "Protected files", stale, list(found["lines"].values())) if found else text
+    return with_own_lines(text, "Protected files", stale, list(found["lines"].values())) if "lines" in found else text
 
 
 def with_files(engine: Engine, run: Run, body: str) -> str:
@@ -469,7 +472,7 @@ def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
 
 
 def prompt_added(engine: Engine, run: Run, step: dict[str, Any]) -> str:
-    if step["id"] != "pr-text" or not (found := _lines(engine, run)) or not found["lines"]:
+    if step["id"] != "pr-text" or not (found := _lines(engine, run)) or not found.get("lines"):
         return ""
     return "Add a `## Protected files` section to the description, with each line below word for word:\n\n" + "\n".join(found["lines"].values())
 

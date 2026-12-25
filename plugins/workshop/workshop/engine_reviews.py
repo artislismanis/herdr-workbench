@@ -531,13 +531,16 @@ class Reviews:
 
     def _security_handover(self, run: Run) -> list[str]:
         """What security found and sent nothing back for. It writes no `## Handover`, as only one report's is shown."""
+        from .features import pre_existing  # here, as feature files are imported late
+
         found = []
         for step in run.pipeline["steps"]:
             report = self._report(run, step)
             if _is_security(step) and report.exists():
                 listed = review_report(report.read_text(encoding="utf-8", errors="replace"))["findings"] or []
                 said = {"pre-existing": "pre-existing (candidate follow-up)", "note": "note"}
-                found += [f"- security {f['id']} {said[f['kind']]}: {f['summary']}" for f in listed if f["kind"] in said]
+                filed = pre_existing.work_items(self, run, step)
+                found += [f"- security {f['id']} {filed.get(f['id']) if f['kind'] == 'pre-existing' and f['id'] in filed else said[f['kind']]}: {f['summary']}" for f in listed if f["kind"] in said]
         return found
 
     def _source_kind(self, run: Run) -> str:

@@ -1,16 +1,20 @@
 """Follow-up work items drafted from the findings of a merged run. One model call a run writes the drafts, and the Operator shows them to you."""
 
+import contextlib
+import hashlib
 import json
 import re
+from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import findings as ledger, lead, leaks
 from .engine import STOPS, Engine
-from .engine_base import RETRY_AFTER
+from .engine_base import RETRY_AFTER, delivers
 from .pipeline import RISKS, SIZES
 from .shell import ToolError, run_json
-from .sources import PrepareSource, failures, make_source, needs_labels, together
+from .sources import GitHubSource, PrepareSource, _backlog, failures, make_source, needs_labels, owner, together
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -57,6 +61,7 @@ def drafts_of(state: dict[str, Any]) -> list[dict[str, Any]]:
 def due(engine: Engine, run: Run, state: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The findings of a run that nobody settled for good and no draft covers yet: a `note` accepted, or a `pre-existing` one still open."""
     held = {d["finding"] for d in drafts_of(state) if (d["repo"], d["key"]) == (run.repo, run.key)}
+    held |= {d["finding"] for d in old_faults(engine, run)}
     found = ledger.load(engine.store.files(run) / ledger.FILE)
     return {k: e for k, e in found.items() if k not in held and e.get("step") in SOURCES and (e["kind"], e["outcome"]) in (("note", "accepted"), ("pre-existing", "open"))}
 
@@ -200,7 +205,11 @@ def show(engine: Engine, as_json: bool) -> str:
 
 def private(draft: dict[str, Any]) -> str:
     """What a draft holds that a public repo mustn't: a secret of a kind `leaks` finds, a path under the home folder or an email address."""
-    for text in (draft[name] for name in ("title", "problem", "where", "fix", "test")):
+    return private_in(draft[name] for name in ("title", "problem", "where", "fix", "test"))
+
+
+def private_in(texts: Iterable[str]) -> str:
+    for text in texts:
         if kind := next((k for line in text.splitlines() if (k := leaks.kind_of(line))), ""):
             return kind
         if HOME.search(text):
@@ -208,6 +217,87 @@ def private(draft: dict[str, Any]) -> str:
         if EMAIL.search(text):
             return "an email address"
     return ""
+
+
+def public(run: Run) -> bool:
+    return run_json("gh", "repo", "view", "--json", "visibility", cwd=run.repo_path)["visibility"].lower() == "public"
+
+
+def old_faults(engine: Engine, run: Run) -> list[dict[str, Any]]:
+    """The findings a review filed or linked a work item for, each with the work item's key, title and link. The title is empty where the PR of a public repo mustn't give it."""
+    return [d for d in _filings(engine, run) if d.get("ticket")]
+
+
+def _filings(engine: Engine, run: Run) -> list[dict[str, Any]]:
+    path = engine.store.files(run) / ledger.OLD_FAULTS
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def file_old(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, str], place: str, said: str, test: str, files: dict[str, str]) -> dict[str, Any]:
+    """The work item for a fault its test shows on both sides: an open one that holds it, or a new one. Raises where it gets none. The filing is saved before the tracker is asked, so the next try finds a work item that a killed tick left."""
+    from .features.own_rework import _deliveries  # here, as `workshop update` loads no feature file
+
+    key, filings = ledger.key(step["id"], finding["id"]), _filings(engine, run)
+    origins = [run] if delivers(run) else _deliveries(engine, run)
+    if len(origins) != 1:
+        raise ToolError("no single delivery run is behind this PR, so there is no work item to file it from")
+    shown = public(run)
+    if shown and (kind := private_in([said, finding["summary"], place, test, *files, *files.values()])):
+        raise ToolError(f"the finding or its test holds {kind}, and {run.repo} is public")
+    source = engine.source_for(replace(origins[0], preparing=True))
+    if not isinstance(source, PrepareSource):
+        source = engine.outlet(run, PrepareSource(source, {}))
+    work_items = {item.key: item for item in _backlog(source.work_item, stored=False, every=True) if item.key != origins[0].key}
+    if failed := failures(source.work_item):
+        raise ToolError(together(failed))
+    entry = next((d for d in filings if d["finding"] == key and d["summary"] == finding["summary"] and not d.get("ticket")), None)
+    there = next((item for item in work_items.values() if entry and item.title == entry["title"] and entry["mark"] in source.work_item.body(item.key)), None)
+    if not entry:
+        prompt = DRAFT.format(found=f"- {key} (pre-existing, {step['id']}): {finding['summary']}", reports=said, tickets="\n".join(f"- {k}: {item.title}" for k, item in work_items.items()) or "None.")
+        reply = engine.tools.claude(prompt, lead.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": step["id"]})
+        engine.store.event(run, "spent", step=step["id"], check=True, **{k: v for k, v in reply.items() if k != "result"})
+        if not (made := judged({"reply": reply["result"], "open": work_items}, run, {key: {"step": step["id"]}}, 1)):
+            raise ToolError("the draft of its work item can't be used")
+        draft, mark = made[0], hashlib.sha256(f"{run.repo}/{run.key}/{key}/{finding['summary']}".encode()).hexdigest()[:12]
+        if shown and (kind := private(draft)):
+            raise ToolError(f"the draft of its work item holds {kind}, and {run.repo} is public")
+        there = work_items.get(draft["duplicate"])
+        entry = {"finding": key, "step": step["id"], "id": finding["id"], "summary": finding["summary"], "title": draft["title"], "mark": mark}
+        entry |= {} if there else {"what": _old_body(draft, finding, place, said, test, files, mark), "labels": source.rating(draft["size"], draft["risk"])}
+        filings.append(entry)
+    path = engine.store.files(run) / ledger.OLD_FAULTS
+    if there:
+        hidden = shown and "what" not in entry and not isinstance(owner(source.work_item, there.key)[0], GitHubSource)  # someone's words from a tracker that can be private
+        entry |= {"ticket": there.key, "title": "" if hidden else there.title}
+    else:
+        ledger.save(path, filings)
+        bug = ["bug"] if isinstance(owner(source.work_item, origins[0].key)[0], GitHubSource) else []
+        entry["ticket"] = source.hand_on_new(origins[0].key, "", entry["title"], entry["what"], labels=[*entry["labels"], *bug], mark=engine.mark)
+    entry["link"] = _link(source, entry["ticket"], there)
+    ledger.save(path, filings)
+    if "what" in entry:  # workshop's own, though a tick that was killed made it
+        engine.store.event(run, "follow_up_filed", work_item=entry["ticket"])
+    return entry
+
+
+def _old_body(draft: dict[str, Any], finding: dict[str, str], place: str, said: str, test: str, files: dict[str, str], mark: str) -> str:
+    fence = "~" * max([4, *(len(run) + 1 for text in files.values() for run in re.findall(r"~+", text))])
+    copies = "\n\n".join(f"`{path}`:\n\n{fence}\n{text.rstrip()}\n{fence}" for path, text in files.items())
+    return (
+        f"{draft['problem']}\n\nThe finding: {finding['summary']}\n\n{said}\n\nWhere: {place or draft['where'] or 'see the finding'}\n\nFix: {draft['fix']}\n\nSize: {draft['size']}\n\nRisk: {draft['risk']}"
+        f"\n\n## Done when\n\n- The test `{test}` passes, with its file as it is below.\n\n## The test\n\n{copies}\n\nWorkshop's mark for this fault: {mark}"
+    )
+
+
+def _link(source: Any, key: str, item: Any) -> str:
+    held, bare = owner(source.work_item, key)
+    if isinstance(held, GitHubSource):
+        return f"#{bare}"
+    url = item.url if item else ""
+    if not item:
+        with contextlib.suppress(*STOPS, AttributeError):  # the work item is filed either way
+            url = held.get(bare).url
+    return f"[{key}]({url})" if url.startswith("http") else f"`{key}`"
 
 
 def body_of(draft: dict[str, Any]) -> str:
@@ -218,7 +308,7 @@ def body_of(draft: dict[str, Any]) -> str:
 def file_one(engine: Engine, cfg: dict[str, Any], state: dict[str, Any], draft: dict[str, Any]) -> str:
     run = engine.store.load(draft["repo"], draft["key"])
     if kind := private(draft):
-        if run_json("gh", "repo", "view", "--json", "visibility", cwd=run.repo_path)["visibility"].lower() == "public":
+        if public(run):
             draft.update(state="refused", why=f"it holds {kind}, and {run.repo} is public")
             engine.store.write(STATE, state)
             return f"{draft['number']}: not filed, {draft['why']}."

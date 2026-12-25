@@ -151,7 +151,7 @@ EVENTS = {
         {"pr": Field("the PR's URL, empty for an analysis run", mark=ID)},
         {"head": Field("the commit handed over, empty on a run on a PR", "2026-12-01", mark=ID), "fork": Field("the commit it branched from, empty on a run on a PR", "2026-12-01", mark=ID), "pipeline": Field("the pipeline's name, such as `ticket` or `analysis`", "2026-12-19", mark=NAME), **ENDED},
     ),
-    "follow_up_filed": Event("2026-12-02", "A follow-up work item was filed for work the person left out of the run, or for a finding the person picked.", {"work_item": Field("the key of the new work item", mark=ID, sent_as="other_ticket")}),
+    "follow_up_filed": Event("2026-12-02", "A follow-up work item was filed for work the person left out of the run, for a finding the person picked, or by workshop for an old fault a review found (features/pre_existing.md).", {"work_item": Field("the key of the new work item", mark=ID, sent_as="other_ticket")}),
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub work item it mentions.", {"pr": Field("the PR followed", mark=ID), "fix": Field("the fixing PR's URL", mark=ID)}),
     "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
     "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your work item comments it acted on", mark=NUMBER), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01", mark=NUMBER)}),

@@ -489,7 +489,7 @@ class ReviewKinds(unittest.TestCase):
 
     def test_a_pass_accepts_notes_and_hands_on_what_was_there_before(self):
         self.built()
-        self.reviewed("PASS", "## Findings\n\n### F1 note: A name\n### F2 pre-existing: An old bug\n")
+        self.reviewed("PASS", "## Findings\n\n### F1 note: A name\n### F2 pre-existing: An old bug\n\nBreaks: none\n")
         self.assertEqual((self.run.stands, self.events("sent_to"), self.events("finding")[0]["round"]), ("finished", [], 1))
         self.assertEqual({name: found[0] for name, found in self.outcomes().items()}, {"F1": "accepted", "F2": "open"})
         self.assertNotIn("call for", "".join(text for _, text in self.tools.prompts))
@@ -917,7 +917,8 @@ class SecurityFindings(unittest.TestCase):
 
     def test_the_handover_lists_what_security_sent_nothing_back_for_after_the_reviews(self):
         self.to_security("## Findings\n\n## Handover\n\n- Built it.\n- Recommendation: approve\n")
-        self.finish("security", "## Findings\n\n### F2 pre-existing: An old hole\n### F3 note: A weak default\n\nVERDICT: PASS\n")
+        with mock.patch("workshop.followups.public", return_value=False):
+            self.finish("security", "## Findings\n\n### F2 pre-existing: An old hole\n\nBreaks: none\n\n### F3 note: A weak default\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(self.run, []), "- Built it.\n- Recommendation: approve\n- security F2 pre-existing (candidate follow-up): An old hole\n- security F3 note: A weak default")
 
 

@@ -179,7 +179,7 @@ class Etags(unittest.TestCase):
         self.assertEqual(picks, {"tick.py:start_ready", "features/rate.py:_next"})
         for name in picks:
             self.assertIn("left_queue", callers[name], name)
-        self.assertEqual(set(callers) - picks, {"tick.py:in_turn", "backlog.py:poll", "followups.py:open_work_items", "doctor.py:source_check", "__main__.py:show_list", "sources.py:backlog", "sources.py:ready", "sources.py:_ready_now", "sources.py:_backlog", "sources.py:_all"})
+        self.assertEqual(set(callers) - picks, {"tick.py:in_turn", "backlog.py:poll", "followups.py:open_work_items", "followups.py:file_old", "doctor.py:source_check", "__main__.py:show_list", "sources.py:backlog", "sources.py:ready", "sources.py:_ready_now", "sources.py:_backlog", "sources.py:_all"})
 
     def test_a_sweep_leaves_a_queued_work_item_alone_whatever_a_saved_answer_says(self):
         self.answer(f"{OPEN}1", [issue(2)])

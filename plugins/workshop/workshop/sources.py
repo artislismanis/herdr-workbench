@@ -24,6 +24,7 @@ from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
 from .quarantine import label_for, refusal
+from .review import fenced
 from .shell import ToolError, run, run_json
 from .tools import WRITERS, Tools
 from .store import stamp
@@ -121,13 +122,11 @@ def inline(text: str) -> str:
 
 def wiki(text: str) -> str:
     """Markdown as Jira's wiki markup, which is what Jira's v2 API reads: there `## ` starts a numbered list, not a heading."""
-    lines, out, fenced = text.splitlines(), [], False
+    lines, out = text.splitlines(), []
+    code = fenced(lines)
     for n, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            out.append("{code}")
-        elif fenced:
-            out.append(line)
+        if n in code:
+            out.append(line if code[n] and code.get(n - 1) else "{code}")  # its first line, or the one that closes it
         elif TABLE_RULE.fullmatch(line):
             continue
         elif line.lstrip().startswith("|"):
@@ -274,15 +273,15 @@ class GitHubSource:
         only = f"&labels={urllib.parse.quote(self.label, safe='')}"
         return sorted((str(i["number"]) for i in self._open(NUMBERS, only, stored=stored)), key=int)
 
-    def _open(self, shape: Any, only: str = "", *, stored: bool) -> list[dict[str, Any]]:
-        """The open issues, the newest 200 at most. GitHub lists PRs among them, so a page of 100 can hold fewer."""
+    def _open(self, shape: Any, only: str = "", *, stored: bool, every: bool = False) -> list[dict[str, Any]]:
+        """The open issues, the newest 200 at most unless `every` is set. GitHub lists PRs among them, so a page of 100 can hold fewer."""
         found: dict[int, dict[str, Any]] = {}  # by number, as a new issue between two reads moves one onto the next page
         for page in itertools.count(1):
             listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", shape, self.repo, stored=stored)
             found |= {i["number"]: i for i in listed if "pull_request" not in i}
-            if len(listed) < 100 or len(found) >= 200:
+            if len(listed) < 100 or (len(found) >= 200 and not every):
                 break
-        return list(found.values())[:200]
+        return list(found.values())[: None if every else 200]
 
     def _issue(self, key: str) -> dict[str, Any]:
         return etags.read(f"repos/{{owner}}/{{repo}}/issues/{key}", ISSUE, self.repo)
@@ -290,9 +289,9 @@ class GitHubSource:
     def closed(self, key: str) -> bool:
         return self._issue(key)["state"] == "closed"
 
-    def backlog(self, *, stored: bool = True) -> list[Item]:
-        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(ISSUES, stored=stored)]
-        found = [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
+    def backlog(self, *, stored: bool = True, every: bool = False) -> list[Item]:
+        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(ISSUES, stored=stored, every=every)]
+        found = [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if every or f"{self.label}-claimed" not in i.labels]
         return sorted(found, key=lambda i: (not i.queued, int(i.key) if i.queued else 0))  # queued ones as `ready` has them
 
     def body(self, key: str) -> str:
@@ -335,13 +334,13 @@ class GitHubSource:
             blocking = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{blocker}", cwd=self.repo)["id"]
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{key}/dependencies/blocked_by", "-F", f"issue_id={blocking}", cwd=self.repo)
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), mark: str = "", **_: Any) -> str:
         """An issue for work no work item held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
         dropped = {name.lower() for name in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)}
         kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name.lower() not in dropped]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
-        body = f"Taken over from #{origin}.\n\n{what}"
+        body = f"{mark}Taken over from #{origin}.\n\n{what}"
         return run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in dict.fromkeys(kept) for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
 
     def close(self, key: str, why: str) -> None:
@@ -528,11 +527,15 @@ class JiraSource:
     def closed(self, key: str) -> bool:
         return self._call("GET", f"issue/{key}?fields=status")["fields"]["status"]["statusCategory"]["key"] == "done"
 
-    def backlog(self) -> list[Item]:
+    def backlog(self, *, every: bool = False) -> list[Item]:
         # The repo's label is the scope, so new work items show before anyone is assigned.
-        jql = f'labels = "{self.repo_name}" AND labels != "{self.label}-claimed" AND statusCategory != Done ORDER BY updated DESC'
-        query = urllib.parse.urlencode({"jql": jql, "fields": "summary,labels,priority", "maxResults": 100})
-        issues = self._call("GET", f"search/jql?{query}")["issues"]
+        unclaimed = "" if every else f'labels != "{self.label}-claimed" AND '
+        asked = {"jql": f'labels = "{self.repo_name}" AND {unclaimed}statusCategory != Done ORDER BY updated DESC', "fields": "summary,labels,priority", "maxResults": 100}
+        page = self._call("GET", f"search/jql?{urllib.parse.urlencode(asked)}")
+        issues = page["issues"]
+        while every and (token := page.get("nextPageToken")):
+            page = self._call("GET", f"search/jql?{urllib.parse.urlencode(asked | {'nextPageToken': token})}")
+            issues += page["issues"]
         items = [Item(i["key"], i["fields"]["summary"], i["fields"]["labels"], self.label in i["fields"]["labels"], f"{self.base}/browse/{i['key']}") for i in issues]
         ranks = {i["key"]: int((i["fields"].get("priority") or {}).get("id", sys.maxsize)) for i in issues}
         # Queued ones as `ready` has them. Jira gives its own priorities ids from 1, the highest.
@@ -675,7 +678,7 @@ class JiraSource:
         """As GitHub's, in wiki markup."""
         self.rewrite(key, noted(self.body(key), origin, text, "h2. ", wiki))
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = (), mark: str = "") -> str:
         """A work item for work no work item held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
         f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
         dropped = (self.label, f"{self.label}-claimed", label_for(self.label), *drop)
@@ -683,7 +686,7 @@ class JiraSource:
         if repo:
             kept = [name for name in kept if name != self.repo_name] + [repo]
         kept += [name for name in labels if name not in (*kept, *dropped)]
-        fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": kept}
+        fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"{mark}Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": kept}
         if f.get("priority"):
             fields["priority"] = {"id": f["priority"]["id"]}
         if parent is None and f.get("parent"):
@@ -854,10 +857,11 @@ class MarkdownSource:
         """Matched against the files there, as an idea's words can't safely make a path."""
         return any(path.stem == key for pattern in ("*.md", "claimed/*.md", "held/*.md") for path in self.folder.glob(pattern))
 
-    def backlog(self) -> list[Item]:
+    def backlog(self, *, every: bool = False) -> list[Item]:
         ready = [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
+        claimed = sorted(p.stem for p in (self.folder / "claimed").glob("*.md") if every and not p.name.endswith(".log.md"))  # `report` keeps its log beside the work item
         # Held proposals are listed so a sweep doesn't propose them again, but they aren't queued: nothing will build them until you move them.
-        return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in self.triage()]
+        return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in dict.fromkeys([*self.triage(), *claimed])]
 
     def _claimed(self, key: str) -> Path:
         return self.folder / "claimed" / f"{key}.md"
@@ -894,9 +898,9 @@ class MarkdownSource:
             raise ToolError(f"there's no intent named {target} to hand work to")
         self.rewrite(target, taken_over(self.body(target), origin, what))
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], **_: Any) -> str:
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], mark: str = "", **_: Any) -> str:
         """A proposal in held/, which nothing builds until you move it up."""
-        return self.create(title, f"Taken over from {origin}.\n\n{what}", hold=True)
+        return self.create(title, f"{mark}Taken over from {origin}.\n\n{what}", hold=True)
 
     def close(self, key: str, why: str) -> None:
         (self.folder / "closed").mkdir(exist_ok=True)
@@ -996,15 +1000,20 @@ class CommandSource:
         if key in (items := self._listed()):
             return items[key]
         try:
-            return json.loads((self.saved / f"{key}.json").read_text(encoding="utf-8"))
+            return self._saved(key)
         except FileNotFoundError:
             raise ToolError(f"{self.name}: {key} isn't listed, and was never claimed") from None
+
+    def _saved(self, key: str) -> dict[str, Any]:
+        return json.loads((self.saved / f"{key}.json").read_text(encoding="utf-8"))
 
     def ready(self) -> list[str]:
         return list(self._listed())
 
-    def backlog(self) -> list[Item]:
-        return [Item(key, one["title"], one["labels"], True) for key, one in self._listed().items()]
+    def backlog(self, *, every: bool = False) -> list[Item]:
+        listed = self._listed()
+        claimed = {p.stem: self._saved(p.stem) for p in sorted(self.saved.glob("*.open")) if every}
+        return [Item(key, one["title"], one["labels"], key in listed) for key, one in (claimed | listed).items()]
 
     def get(self, key: str) -> WorkItem:
         one = self._item(key)
@@ -1020,10 +1029,12 @@ class CommandSource:
         one = self._item(key)
         self.saved.mkdir(parents=True, exist_ok=True)
         (self.saved / f"{key}.json").write_text(json.dumps(one), encoding="utf-8")
+        (self.saved / f"{key}.open").touch()
         self._call("claim", key)
 
     def close(self, key: str, why: str) -> None:
         self._call("close", key)
+        (self.saved / f"{key}.open").unlink(missing_ok=True)
 
     def move(self, key: str, move: str) -> None:
         if move in CLOSING:  # the fix has landed, or the report is posted, so an upstream item such as a Sentry issue can be resolved
@@ -1691,8 +1702,8 @@ class MultiSource:
     def held(self) -> list[str]:
         return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.held() if hasattr(source, "held") else [])]
 
-    def backlog(self, *, stored: bool = True) -> list[Item]:
-        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: _backlog(source, stored=stored))]
+    def backlog(self, *, stored: bool = True, every: bool = False) -> list[Item]:
+        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: _backlog(source, stored=stored, every=every))]
 
     def create(self, title: str, body: str, into: str = "", hold: bool = False, **more: Any) -> str:
         """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
@@ -1853,9 +1864,10 @@ def _ready_now(source: Any) -> list[str]:
     return source.ready_now() if isinstance(source, GitHubSource | MultiSource) else source.ready()
 
 
-def _backlog(source: Any, *, stored: bool) -> list[Item]:
-    """The open work items. Only GitHub's list can come from a saved answer."""
-    return source.backlog(stored=stored) if isinstance(source, GitHubSource | MultiSource) else source.backlog()
+def _backlog(source: Any, *, stored: bool, every: bool = False) -> list[Item]:
+    """The open work items. Only GitHub's list can come from a saved answer. With `every`, claimed ones and those past the usual cap are in it."""
+    saved = {"stored": stored} if isinstance(source, GitHubSource | MultiSource) else {}
+    return source.backlog(**saved, **({"every": True} if every else {}))
 
 
 def left_queue(source: Any, key: str) -> str:
