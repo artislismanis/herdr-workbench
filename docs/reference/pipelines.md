@@ -20,7 +20,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `gated` | The same, with your approval after `tasks` |
 | `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort. A repo opts in. There's no plan gate, so `gated` has no solo twin |
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
-| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
+| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR. On a low-risk ticket, workshop [can build the rework with no yes](../../plugins/workshop/workshop/features/own_rework.md) |
 | `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
 | `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
@@ -81,7 +81,7 @@ An ignore comment or a config file in your repo can't hide a finding. A scan can
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. Only a repo with [`needs_labels`](tickets.md) off starts a ticket with neither. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-A step can send a share of its runs to a second model or prompt: see [Trial a second model or prompt](../../plugins/workshop/workshop/features/trial.md).
+A step can send a share of its runs to a second model, effort or prompt: see [Trial a second model, effort or prompt](../../plugins/workshop/workshop/features/trial.md).
 
 #### Analysis tickets
 

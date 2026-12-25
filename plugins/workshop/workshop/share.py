@@ -15,7 +15,7 @@ from .causes import CAUSES, CAUSE_SOURCES, FINDING_CAUSES, UNKNOWN
 from .doctor import RANK
 from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
-from .pipeline import PREPARES, RISKS, SHIPPED, SIZES, blocks
+from .pipeline import EFFORTS, PREPARES, RISKS, SHIPPED, SIZES, blocks
 from .reason_codes import KINDS
 from .events import came_back
 from .shell import ToolError, run
@@ -41,7 +41,7 @@ FIELDS = {
     *(f"findings.{table}[].{field}" for table, name in (("by_kind", "kind"), ("by_model", "model")) for field in (name, "total", *OUTCOMES, "fixed_share", "noise_share")),
     *(f"scores[].{table}[].{field}" for table, name in (("by_repo", "repo"), ("by_model", "model"), ("by_week", "week")) for field in (name, "scored", "passed", "pass_share", "mean_score")),
     "scores[].scorer",
-    *(f"arms[].{field}" for field in ("step", "arm", "model", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "failed_starts", "second_checks", "second_check_bugs", "ci_failures", "follow_up_fixes", "cost_usd", "minutes", "unpriced")),
+    *(f"arms[].{field}" for field in ("step", "arm", "model", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "failed_starts", "second_checks", "second_check_bugs", "ci_failures", "follow_up_fixes", "cost_usd", "minutes", "unpriced", "effort")),
     *(f"versions[].{field}" for field in ("version", "cell", "first_day", "runs", "rounds", "verdicts", "passed", "pass_rate", "cost_usd", "minutes", "unpriced", "judged", "matched", "false_approvals", "missed_savings")),
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
@@ -147,7 +147,8 @@ def _arms(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     from .features.trial import rows  # here, as `workshop update` loads no feature file
 
     named = lambda step, model: (word(step, STEPS), word(model.removesuffix("[1m]"), MODELS | set(RANK)))  # noqa: E731
-    return [{("cost_usd" if name == "usd" else name): word(value, {"main", "trial"}) if name == "arm" else value for name, value in row.items()} for row in rows(events, since, named)]
+    allowed = {"arm": {"main", "trial"}, "effort": {"", *EFFORTS}}
+    return [{("cost_usd" if name == "usd" else name): word(value, allowed[name]) if name in allowed else value for name, value in row.items()} for row in rows(events, since, named)]
 
 
 def _by_version(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:

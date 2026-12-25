@@ -329,6 +329,12 @@ def at_gate(run: Run) -> bool:
     return run.status == "waiting" and bool(run.current) and run.current["kind"] in ("gate", "ci")
 
 
+def at_rework_gate(run: Run) -> bool:
+    """Whether the run is at the yes a reply run asks for its rework."""
+    step = run.current or {}
+    return run.replying and step.get("kind") == "gate" and step.get("report") == "reply"
+
+
 def usual(run: Run) -> str:
     """The step a change typed at the run's gate goes to, or nothing where the gate names none."""
     if not at_gate(run) or run.current.get("proposals") or run.merged_by or run.deployed:

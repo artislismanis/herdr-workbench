@@ -8,6 +8,7 @@ from ..pipeline import EFFORT, EFFORTS
 from ..profiles import MODELS, model_rank
 from ..reason_codes import caps
 from ..store import Run
+from . import trial
 from .second_check import SENDER as SECOND_CHECK
 
 BUILDS = ("implement", "fix-ci")  # the steps that climb
@@ -39,10 +40,18 @@ def above(ladder: list[str], model: str, effort: str) -> tuple[int, str] | None:
 
 
 def _next(run: Run, step: dict[str, Any]) -> tuple[str, str, tuple[int, str] | None]:
-    """The model and effort a build is on, and the rung it would take now. A trial's build takes none, so its figures stay clean."""
-    entry = run.rungs.get(step["id"], {})
-    model, effort = entry.get("model") or step.get("model", ""), entry.get("effort") or step.get("effort", EFFORT)
-    return model, effort, None if step["id"] in run.arms else above(run.ladder, model, effort)
+    """The model and effort a build is on, and the rung it would take now. One whose trial names no effort takes none, nor does one about to draw its arm: trial.md."""
+    entry, drawn = run.rungs.get(step["id"], {}), run.arms.get(step["id"])
+    start = step | drawn if drawn and drawn["arm"] == "trial" else step
+    model, effort = entry.get("model") or start.get("model", ""), entry.get("effort") or start.get("effort", EFFORT)
+    stays = trial.draws(run, step) if drawn is None else "effort" not in drawn
+    return model, effort, None if stays else above(run.ladder, model, effort)
+
+
+def forget(run: Run, step: dict[str, Any]) -> None:
+    """Puts a build back on the model and effort it starts from. What its rounds cost stays."""
+    for key in ("model", "effort", "event", "due"):
+        run.rungs.get(step["id"], {}).pop(key, None)
 
 
 def climbs(run: Run, step: dict[str, Any]) -> bool:

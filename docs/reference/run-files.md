@@ -60,6 +60,56 @@ Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop w
 
 A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
 
+## Moving saved runs to the new names
+
+`scripts/move_state.py` moves saved runs and events to the names in `scripts/rename/`. With no flag it prints each change and writes nothing. `--apply` makes the move.
+
+Don't use `--apply` on real runs while the script has no `--undo`. An older workshop refuses the moved files too, so the code with the new names has to be there first.
+
+Then do this once on each machine:
+
+1. Settle the merge offer of each independent review. The move changes the time on its report, so workshop would refuse the offer.
+2. Run `workshop schedule off`. Close the board, the Lead and each agent, idle ones too.
+3. Update workshop to the code with the new names.
+4. Run `systemctl --user stop workshop-sample.timer`. The update starts that timer, and `workshop schedule` leaves it alone.
+5. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
+6. Run it with `--apply`. After a cut-off, run it again.
+7. Change your config by that list. Then run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
+
+## Names, paths and events in a move
+
+The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. Its event does too. The reason of a drop is what a person typed, so only the paths in it change. In `events.jsonl` each line keeps its place.
+
+The events `parked` and `waiting` become `held`. A new field on each moved line, `held_as`, says what it was. The figures need it to count each kind apart.
+
+| `held_as` | The old event |
+|---|---|
+| `stop` | `parked`, where something went wrong |
+| `wait` | `waiting`, where it stopped for you as planned |
+| `limit` | `held`, where a usage limit began or ended |
+
+The field `brief_changed` of a run becomes `work_item_changed`. In an event, `ticket` becomes `work_item` and `tickets` becomes `work_items`. The name of the pipeline `ticket` stays the same.
+
+A `rejected` event keeps its name. The script lists the other state files that hold an old name, and leaves them alone.
+
+## Send-backs in a move
+
+A `sent_back` event becomes `sent_to`. Its old `by` goes to `sender`. That is a step, a gate, `self-review` under its new name or `note`. The new `by` says how it was sent:
+
+| `by` | The old line |
+|---|---|
+| `check` | The verdict of a step sent the work back |
+| `note` | Its old `by` is `note` |
+| `unknown` | Any other line with the verdict `REJECTED` |
+
+An `unknown` line is your own no or a note that asked for new hidden tests. The old line doesn't say which of the two it was. It doesn't say where you typed your no either.
+
+## The backup of the move
+
+The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move.
+
+`moved.json` in the state folder says when the move ended. With that file there, `--apply` changes nothing.
+
 ## The outcome of a run
 
 `outcome` in the file of a run says how the run ended. `outcome_text` says more in plain words, such as why you dropped it. Both are empty until the run ends.
@@ -117,7 +167,7 @@ A stopped run always has a code. A run that goes on with no hold has none. The e
 
 ## What reads the reason code
 
-The figures of `workshop stats` read the code of a stop first. They read its text where the code covers more than one group, as `broken` and `failed` do. They do the same for a raw error, worded `<step> failed: <error>`. An older event has no code, so they go by its text. The patterns for that text are in `reason_codes.py`.
+The figures of `workshop stats` read the code of a stop first. They read its text where the code covers more than one group, as `broken` and `failed` do. They do the same for a raw error, worded `<step> failed: <error>`. An older event has no code or `unknown`, so they go by its text. The patterns for that text are in `reason_codes.py`.
 
 Not every `rounds` stop means work went back as often as it may. Three pushes that settle nothing are one such stop. Too many bad diffs for protected files are another.
 

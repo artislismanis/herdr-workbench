@@ -13,10 +13,11 @@ These features add their own lines:
 - Rounds with and without a [design note](design_note.md)
 - [Effort ladder](ladder.md#what-stats-count), by rung
 - [Blocking findings by cause](odd_cases.md)
+- [Overlaps between live builds](overlap_log.md)
 
-`workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too.
+`workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too. It ends with [a verdict](trial.md#read-the-verdict) for each trial.
 
-`workshop stats --by-version` compares runs by their [version](versions.md).
+`workshop stats --by-version` compares the runs [before and after each change](versions.md) to a prompt or a setting.
 
 `workshop stats --share` writes a file you can [carry to another machine](../../../../docs/reference/cost-and-trust.md). `--since <date>` leaves out tickets that finished before that day. It needs `--share`, which takes no `--json`. With either flag, a wrong word or date exits with 2 and writes nothing.
 
@@ -30,9 +31,13 @@ These features add their own lines:
 - Skipped reviews, and files outside the plan of a split
 - Which sources can have automatic approval
 
-`workshop stats --by-arm --json` has one field, `arms`. It is a list of [the rows by arm](trial.md#read-the-result).
+`workshop stats --by-arm --json` has two lists. `arms` has [the rows by arm](trial.md#read-the-result). `trials` has [a verdict for each trial](trial.md#read-the-verdict).
 
-`workshop stats --by-version --json` has one field, `versions`. It is a list of [the rows by version](versions.md#read-the-result).
+`workshop stats --by-version --json` has these fields:
+
+- `versions`: [a row for each version](versions.md#json-output).
+- `changes`: [a group for each change](versions.md#read-the-result).
+- `with_parts` and `no_parts`: how many runs logged the parts of their version, and how many did not.
 
 ### Tickets and runs
 
@@ -75,3 +80,4 @@ These features add their own lines:
 - `test_minutes_by_step`: step to `minutes` and `calls` ([test minutes](test_minutes.md)).
 - `ladder_rungs`: rung to `taken`, `fixed` and `open` ([effort ladder](ladder.md)).
 - `finding_causes`: cause to a count of `blocking` findings, `unknown` included ([odd cases](odd_cases.md)).
+- `overlaps`: `total` and `found`, a list of `repo`, `runs`, `parts`, `seen` and `lead_seconds`. `lead_seconds` is null with no PR yet ([overlap log](overlap_log.md)).

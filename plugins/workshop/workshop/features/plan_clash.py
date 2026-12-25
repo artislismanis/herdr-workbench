@@ -26,7 +26,7 @@ LINE = re.compile(r"[-*]\s+\**(?:Rule of #?(?P<rule>\S+?)|(?P<name>Risk|Recommen
 # What a run logs with nobody deciding a rule. Any other kind of event asks the person: plan_clash.md, "What you have decided". `decided` repeats an act that has its own event.
 SETTLE_NOTHING = frozenset(
     "board_ask budget check_failed checked claimed committed decided denied design_note discarded downgraded files_held files_outside_plan finding held hidden_touched later lead_left lead_retried move_failed "
-    "new_model odd_cases offline panel parked plan_checked plan_clash_found premise_checked premise_compared profiled proof rated refused report_failed resumed retried review_skipped rule_retried "
+    "new_model odd_cases offline overlap_found panel parked plan_checked plan_clash_found premise_checked premise_compared profiled proof rated refused report_failed resumed retried review_skipped rule_retried "
     "send_back_cause sent_back sent_to shadow size_flagged sized soft_limit spent stalled step stepped_up tested unanswered unparked waiting worktree write_retried"
     .split()
 )

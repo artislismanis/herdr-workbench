@@ -703,7 +703,7 @@ class FakeTools:
     mergeable = "MERGEABLE"
     reviews_said, comments_said, threads_said = (), (), ()
 
-    def conversation(self, url):
+    def conversation(self, url, fresh=False):
         self.counted(url)
         return {"viewer": "me", "reviews": {"nodes": list(self.reviews_said)}, "comments": {"nodes": list(self.comments_said)}, "reviewThreads": {"nodes": list(self.threads_said)}}
 
