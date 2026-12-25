@@ -38,6 +38,7 @@ WRITES = {
     "engine_interventions.py:reject": "rejected",
     "engine_interventions.py:_send_back": "sent_back",
     "engine_interventions.py:answer": "answered",
+    "engine_interventions.py:_watch_on": "watched_on",
     "engine_planning.py:_answer": "guided_proposal",
     "features/note.py:note": "left_note",
 }
@@ -246,6 +247,15 @@ class EachPlace(Sent):
 
     def retried(self, by):
         return self.sends("retry", by)
+
+    def watched_on(self, by):
+        self.to_build(PLAIN)
+        self.park()
+        self.engine.principal = by == "principal"
+        self.engine._watch_on(self.load(), SAID)
+        [logged] = [e for e in self.engine.store.history() if e["type"] == "retried"]
+        self.assertEqual((logged["by"], logged["note"]), (by, SAID))
+        return self.saved() | self.in_file("answers.md")
 
     def passed(self, by):
         return self.sends("override", by) - {""}  # `proof` then sends it back, and saves none
