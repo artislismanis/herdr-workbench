@@ -58,16 +58,17 @@ The panels **Merges to herdr-workshop** and **New models** list the same marks.
 
 **Spend per merged work item** and **Spend per review** add up the `cost_usd` of each request. The first falls on the day of the merge. The second divides the spend of a step in a day by its rounds.
 
-The spend of a review counts that second look.
+The spend of a review counts that second look. It also counts a look by the Operator at a stop of that step. It leaves out the Principal and the Leads.
 
-- **Spend per merged work item** skips the lead and the talk that prepared the work item.
+- **Spend per merged work item** leaves out the Principal and the Leads. It counts each time the Operator looks at the work item.
+- It skips the talk that prepared the work item.
 - It skips runs on its PR, such as `ci-12`.
 - It reads the 30 days before the end of the range.
 - It skips a work item with no requests.
 
 ## Slowest and dearest steps
 
-**Slowest and dearest steps** lists ten of each. Each slow row is one round, without your review. Dear rows add up a step in one session, without the lead.
+**Slowest and dearest steps** lists ten of each. Each slow row is one round, without your review. Dear rows add up a step in one session. They leave out the Principal, the Leads and the Operator.
 
 To read a row, run its `Resume` line on the machine under `host`. Claude Code may need you to be in the folder the session ran in. Workshop removes a worktree after its merge.
 
