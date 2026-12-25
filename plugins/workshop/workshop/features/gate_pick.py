@@ -9,12 +9,13 @@ from ..backlog import SNAPSHOT
 from ..boardview import name, rank
 from ..card import SETTLES, SETTLES_IF, STARTS, STARTS_IF, Card, joined, parse
 from ..engine import Engine
-from ..engine_base import at_gate, counted, delivers, listed, sharing
+from ..engine_base import STOPS, at_gate, counted, delivers, listed, sharing
 from ..pipeline import contract_text
 from ..store import Run, read_state
 from ..workstreams import talked
 from . import asks, question_guard
 
+FULL = 100  # a saved backlog this long can lack an open ticket: gate_pick.md
 QUESTION = {"ask": str, "why_now": list, "begun": (int, float), "at": (int, float)}
 
 
@@ -143,11 +144,29 @@ def queue_rows(engine: Engine, state: dict[str, Any], runs: list[Run], old: bool
 
 
 def _moved(backlog: dict[str, Any], key: str, since: float) -> bool:
-    """Whether a read of the backlog since the question opened has the ticket queued, or no longer open."""
+    """Whether a read of the backlog since the question opened has the ticket queued, or proves it's no longer open."""
     if backlog.get("polled_at", 0) <= since:
         return False
-    column = next((item["column"] for item in backlog.get("items", []) if item["key"] == key), "")
-    return column in ("", "queued")
+    items = backlog.get("items", [])
+    column = next((item["column"] for item in items if item["key"] == key), None)
+    return column == "queued" or column is None and len(items) < FULL and not backlog.get("error")
+
+
+def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
+    """Asks the source about each ticket with a question on the queue that the saved backlog doesn't list. The list and the board read files alone, so they can't."""
+    backlog, unread = read_state(engine.store, SNAPSHOT).get("repos", {}), None
+    for ref in _kept(read_state(engine.store, asks.STATE)):
+        repo, _, key = ref.partition("/")
+        if repo not in cfg["repos"] or any(item["key"] == key for item in backlog.get(repo, {}).get("items", [])):
+            continue
+        try:
+            source = rules.prepare_source(cfg, repo)
+            if source.closed(key) or key in source.queued():
+                close_queue(engine, ref)
+        except STOPS as failed:  # one ticket that can't be read holds up no other
+            unread = failed
+    if unread:
+        raise unread
 
 
 def close_queue(engine: Engine, *refs: str) -> bool:

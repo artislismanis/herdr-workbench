@@ -12,7 +12,7 @@ from fakes import FakeTickets  # noqa: E402
 from test_gate_pick import Gate, card, report  # noqa: E402
 from workshop import workstreams  # noqa: E402
 from workshop.board import Board  # noqa: E402
-from workshop.features import asks, without_me  # noqa: E402
+from workshop.features import asks, gate_pick, without_me  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 
@@ -345,6 +345,49 @@ class GoesAway(Planning):
         self.picked()
         self.assertEqual(len(self.questions()), 1)
         self.poll(column="designed")
+        self.assertEqual(len(self.questions()), 1)
+
+    def long(self, count=100, error=""):
+        """A poll whose list lacks the ticket, though it can still be open."""
+        self.clock += 60
+        items = [{"key": str(key), "title": "Newer", "url": "", "column": "new"} for key in range(1000, 1000 + count)]
+        self.engine.store.write("board.json", {"repos": {"r": {"polled_at": self.clock, "error": error, "items": items}}})
+
+    def test_a_list_that_is_cut_or_had_an_error_closes_nothing(self):
+        for count, error, stays in ((99, "", 0), (100, "", 1), (0, "Jira is down", 1)):
+            with self.subTest(count=count, error=error):
+                self.setUp()
+                self.picked()
+                self.long(count, error)
+                self.assertEqual(len(self.questions()), stays)
+
+    def test_the_tick_asks_the_source_of_a_ticket_the_list_lacks(self):
+        def tick():
+            gate_pick.tick_last(self.engine, self.cfg, self.root)
+            return len(self.questions())
+
+        for what in ("closed", "queued"):
+            with self.subTest(what):
+                self.setUp()
+                self.picked()
+                self.long()
+                self.assertEqual(tick(), 1)
+                self.tickets.is_closed, self.tickets.tags = what == "closed", ["ai"] if what == "queued" else []
+                self.assertEqual(tick(), 0)
+
+    def test_a_source_that_fails_on_the_tick_leaves_the_question_and_says_so(self):
+        self.picked()
+        self.long()
+        self.tickets.closed = mock.Mock(side_effect=ToolError("GitHub is down"))
+        with self.assertRaisesRegex(ToolError, "GitHub is down"):
+            gate_pick.tick_last(self.engine, self.cfg, self.root)
+        self.assertEqual(len(self.questions()), 1)
+
+    def test_the_tick_asks_nothing_of_a_ticket_the_list_has(self):
+        self.picked()
+        self.poll(column="designed")
+        self.tickets.closed = mock.Mock(side_effect=AssertionError("asked"))
+        gate_pick.tick_last(self.engine, self.cfg, self.root)
         self.assertEqual(len(self.questions()), 1)
 
 

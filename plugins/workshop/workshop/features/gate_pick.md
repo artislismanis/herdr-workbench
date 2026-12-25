@@ -41,6 +41,12 @@ Where the gate has the label `designed`, workshop then asks whether to queue the
 - The question goes once someone queues, starts or closes the ticket some other way.
 - A pipeline that goes on to a `queue` step asks there instead.
 
+## A ticket the saved backlog lacks
+
+Workshop reads the newest 200 open issues from GitHub at most. From Jira it reads the 100 open tickets of the repo that changed last. A list that long can lack an open ticket.
+
+If the saved list has fewer than 100 tickets, workshop takes a missing ticket as closed. If the list is longer or had a read error, the question stays. Each timed tick then looks the ticket up at its source, such as GitHub. If it is closed or queued there, workshop drops the question.
+
 ## The facts in the question on the queue
 
 Workshop reads the facts once, when you settle the gate. The question keeps them as they were, even if the ticket or another run changes later.
