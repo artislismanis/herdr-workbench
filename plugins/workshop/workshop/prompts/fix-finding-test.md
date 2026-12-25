@@ -10,7 +10,7 @@ Run a full test suite or a full lint as `workshop suite -- <command>`. Only one 
 
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
 
-What failed, with each run's output, is in `{run}/finding-tests.md`. Workshop runs the reviewer's own copy, from `{run}/finding-tests/`, so changing what it checks gets you nowhere. If you think a test or its finding is wrong, list the finding in your report under `## Disputed`, as `- F1: why`, and the reviewer decides. {commits}
+What failed, with each run's output, is in `{run}/finding-tests.md`. Workshop runs the reviewer's own copy, from `{run}/finding-tests/`, so changing what it checks gets you nowhere. If you think a test or its finding is wrong, list the finding in your report under `## Disputed`, as `- F1: why`, or `- F1 from security: why` where it is that review's, and the reviewer decides. {commits}
 
 When you're done, write `{out}` again, updated for what you changed, with its `##` sections kept.
 

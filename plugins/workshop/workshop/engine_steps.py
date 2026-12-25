@@ -385,8 +385,12 @@ class Steps:
         ) if line)
 
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
-        from .features import note as guidance, plan_clash  # here, as `workshop update` loads no feature file
+        from .features import note as guidance, plan_clash, pre_existing  # here, as `workshop update` loads no feature file
 
+        if run.phase.startswith("proof-"):
+            if pre_existing.ran(self, run, step):
+                self._agent_finished(run, step, counted=True)
+            return
         if run.phase in ("finished", "signed"):  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
             return
@@ -989,7 +993,7 @@ class Steps:
         if not (step.get("read_only") or waits):
             told += self._also_sent(run)
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
-        tests = self._asked_tests(run) if "{tests}" in draft else ""
+        tests = self._asked_tests(run, step) if "{tests}" in draft else ""
         asked = draft + tests
         since = self._judged_from(run) if "{from}" in asked else ""
         if _is_security(step):
@@ -1105,10 +1109,10 @@ class Steps:
             held += len(notes) - len(listed)
         return lines + left_out(held)
 
-    def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
+    def _agent_finished(self, run: Run, step: dict[str, Any], counted: bool = False) -> None:
         signed, denied = run.phase == "signed", False
         if not signed and run.phase != "finished":
-            denied = self._agent_done(run, step)
+            denied = self._agent_done(run, step, counted)
             if run.phase:  # it asked something, or was sent back for its brief
                 return
         report = self._report(run, step)
@@ -1208,11 +1212,11 @@ class Steps:
         self.store.event(run, "discarded", step=step["id"], paths=stray)
         return self.tools.changes(work) != run.baseline
 
-    def _agent_done(self, run: Run, step: dict[str, Any]) -> bool | None:
+    def _agent_done(self, run: Run, step: dict[str, Any], counted: bool = False) -> bool | None:
         """Whether a call was denied in the round, once it has ended. Where `run.phase` is still set, it goes on."""
-        from .features import note as guidance, plan_clash  # here, as `workshop update` loads no feature file
+        from .features import note as guidance, plan_clash, pre_existing  # here, as `workshop update` loads no feature file
 
-        if not plan_clash.released(run):  # its last turn is logged already
+        if not (counted or plan_clash.released(run)):  # its last turn is logged already
             self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
         if _can_refuse(run, step) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
@@ -1238,6 +1242,8 @@ class Steps:
             self._block(run)
             return
         if self._check_premise(run, step):
+            return
+        if pre_existing.begins(self, run, step):
             return
         if told := self._check_blocking(run, step):
             run.started_at = self.clock()
@@ -1365,8 +1371,7 @@ class Steps:
             self._writer_done(run, verdict)
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
-            if not (run.paired(step) and _is_security(step)):  # it writes no tests, and its PASS would drop those of `ai-review`
-                self._hand_on_tests(run, step, verdict)
+            self._hand_on_tests(run, step, verdict)
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step), **({"together": True} if run.paired(step) else {}))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             self._keep_earlier(onto)  # done once: a rework round passes this step again
@@ -1555,7 +1560,7 @@ class Steps:
         return f"{first}`CHANGES_NEEDED` where any is `blocking`, else `PASS`"
 
     def _check_blocking(self, run: Run, step: dict[str, Any]) -> str:
-        """Checks a review's pre-existing findings with git blame, and its new blocking ones against the code before they send work back. Moves the ones the code already handles out of its findings. Says what to tell the reviewer, if its verdict no longer fits."""
+        """Checks a review's pre-existing findings, and its new blocking ones against the code before they send work back. Moves the ones the code already handles out of its findings. Says what to tell the reviewer, if its verdict no longer fits."""
         from .features import pre_existing  # here, as `workshop update` loads no feature file
 
         report = self._report(run, step)
@@ -1616,7 +1621,7 @@ class Steps:
         if touched:
             run.loops[f"{step['id']}&"] = 1
             listed = "\n".join(f"- {id}: {why}" for id, why in touched.items())
-            about = f"Workshop checked your `pre-existing` findings in `{report}` with `git blame`, and these are now `blocking`:\n{listed}\nLeave them so. In `{notes_file}`, start their text with `blocking:` in place of `pre-existing:`.\n"
+            about = f"Workshop checked your `pre-existing` findings in `{report}`, and these are now `blocking`:\n{listed}\nLeave them so. In `{notes_file}`, start their text with `blocking:` in place of `pre-existing:`.\n"
         if noted:
             listed = "\n".join(f"- {d['id']}: {d['lacks']}" for d in noted)
             about += f"These findings in `{report}` are now a `note`:\n{listed}\nLeave them so. In `{notes_file}`, take the `blocking:` off the start of their text.\n"

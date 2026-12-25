@@ -69,21 +69,25 @@ class Proof:
                     self.tools.stop_command(run.command_pid)
                     run.command_pid = 0
                 run.phase = ""
-                self._restore_proof(run)
+                self._restore_proof(run, ended=True)
                 self._take_out_hidden(run)
             except STOPS as failed:
                 raise Park(f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}", "broken") from failed
             raise
 
-    def _restore_proof(self, run: Run) -> None:
-        """Puts the change's files back where a base run left the base's."""
+    def _restore_proof(self, run: Run, ended: bool = False) -> None:
+        """Puts the change's files back where a base run left the base's. As a test run inside a review ends or is stopped, what the test wrote goes too. A later try leaves other files, as a person can have been in the worktree since."""
         # An empty path is the current folder to Path and git, and that's someone else's checkout.
         if not run.proof_laid or not run.worktree or not Path(run.worktree).is_dir():
             return
         if run.command_pid:  # a test that couldn't be stopped mustn't run on while its files are swapped
             self.tools.stop_command(run.command_pid)
             run.command_pid = 0
-        self.tools.lay_tree(Path(run.worktree), run.proof_base, run.proof_tree)
+        work, ended = Path(run.worktree), ended or run.phase.startswith("proof-")
+        self.tools.lay_tree(work, run.proof_base, run.proof_tree)
+        if ended and run.current and run.current["kind"] == "agent" and self._owned(run) and (now := self.tools.proof_snapshot(work)) != run.proof_tree:
+            self.store.event(run, "discarded", step=run.current["id"], paths=self.tools.touched(work, run.proof_tree, now))
+            self.tools.lay_tree(work, now, run.proof_tree)
         run.proof_laid = False
         self.save(run)
 
@@ -286,7 +290,7 @@ class Proof:
             raise Park(f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}", "broken")
         if edited:
             raise Park(f"The proof's {side} run can't be trusted, as the files under it changed. Retry to run it again.{lost}", "changed")
-        self._restore_proof(run)
+        self._restore_proof(run, ended=True)
         now = self.tools.proof_snapshot(work)
         if now != run.proof_tree:
             touched = ", ".join(self.tools.touched(work, run.proof_tree, now))

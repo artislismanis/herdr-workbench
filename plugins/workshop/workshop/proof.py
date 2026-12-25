@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from .findings import key as finding_key
 from .review import finding_blocks, findings, section
 from .shadow import is_test
 
@@ -13,6 +14,15 @@ STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
 HEADER = {"criterion", "status"}  # the columns that make a line a header, not a row
 NOT_PASSED = re.compile(r"[\W_]*(fail|failed|unverified)[\W_]*", re.IGNORECASE)  # a whole cell, with any marks round the word
+# A failed test's output where the test, or the code it calls, isn't there. A missing attribute of None is a fault of its own. Node indents an error and can put a word in brackets after its name.
+CANNOT_RUN = re.compile(
+    r"^[ \t]*(?:E\s+)?(?:[\w.]+\.)?(ImportError|ModuleNotFoundError|SyntaxError|IndentationError|NameError"
+    r"|AttributeError(?=: (?!'NoneType'|None ).* (?:has no|does not have the) attribute)"
+    r"|ReferenceError(?=(?: \[\w+\])?: .* is not defined)"
+    r"|TypeError(?=(?: \[\w+\])?: .* (?:unexpected keyword argument|is not a (?:function|constructor)|takes .*arguments?\b|missing \d+ required .*arguments?\b)))\b"
+    r"|(Failed to import test module|ERROR collecting|errors? during collection|no tests ran|collected 0 items|Ran 0 tests|ERROR: (?:file or directory )?not found|Cannot find module|Test suite failed to run|ERR_MODULE_NOT_FOUND|\[(?:build|setup) failed\]|could not compile|command not found|No such file or directory)",
+    re.MULTILINE,
+)
 CELL = re.compile(r"(?<!\\)\|")  # an escaped pipe belongs to its cell
 BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILINE)
 # Ways to get a test past without fixing anything. Calls, decorators and raises only, as tests often say "skip" or "retry".
@@ -79,22 +89,33 @@ def regression(text: str) -> tuple[str, list[str]] | None:
     return _named_test(section(text, "regression test"))
 
 
-def finding_tests(text: str) -> dict[str, tuple[str, list[str]]]:
-    """The test each blocking finding names, by id, in the same two lines. Other kinds hand none on."""
+def cannot_run(result: str, output: str) -> str:
+    """Why a failed test says nothing of the fault, or nothing where it ran."""
+    if result == "timeout":
+        return "it ran past its time limit"
+    if result in ("126", "127"):
+        return "its command wasn't found"
+    found = CANNOT_RUN.search(output)
+    return f"its output says `{next(filter(None, found.groups()))}`" if found else ""
+
+
+def finding_tests(text: str, kind: str = "blocking") -> dict[str, tuple[str, list[str]]]:
+    """The test each finding of a kind names, by id, in the same two lines."""
     blocks_of = finding_blocks(text)
-    return {finding["id"]: found for finding in findings(text) or [] if finding["kind"] == "blocking" and (found := _named_test(blocks_of[finding["id"]].splitlines()))}
+    return {finding["id"]: found for finding in findings(text) or [] if finding["kind"] == kind and (found := _named_test(blocks_of[finding["id"]].splitlines()))}
 
 
 def from_another(steps: list[dict[str, Any]], mine: str) -> re.Pattern[str] | None:
     """Matches a disputed bullet that names a step other than `mine`, as each reviewer numbers its own findings."""
     others = "|".join(re.escape(s["id"]) for s in steps if s["id"] != mine)
-    return re.compile(rf"[-*\s]*F\d+ +from +`?(?:{others})(?![\w-])", re.IGNORECASE) if others else None
+    return re.compile(rf"[-*`\s]*F\d+[*`,]* +from +[*`]*(?:{others})(?![\w-])", re.IGNORECASE) if others else None
 
 
 def disputed(text: str, steps: list[dict[str, Any]]) -> set[str]:
-    """The ids of the findings of `ai-review`, which writes the tests, listed under `## Disputed`."""
-    theirs = from_another(steps, "ai-review")
-    return {match[1].upper() for line in section(text, "disputed") if not (theirs and theirs.match(line)) and (match := re.match(r"^[-*\s]*(F\d+)\b", line, re.IGNORECASE))}
+    """The findings listed under `## Disputed`, each by its key in the ledger. One that names no step is `ai-review`'s."""
+    names = "|".join(re.escape(s["id"]) for s in steps) or "ai-review"
+    bullet = re.compile(rf"^[-*`\s]*(F\d+)\b(?:[*`,]* +from +[*`]*({names})(?![\w-]))?", re.IGNORECASE)
+    return {finding_key((match[2] or "ai-review").lower(), match[1].upper()) for line in section(text, "disputed") if (match := bullet.match(line))}
 
 
 def _named_test(lines: list[str]) -> tuple[str, list[str]] | None:

@@ -75,6 +75,42 @@ class Command(unittest.TestCase):
     def child(self):
         return self.source().child("cmd")
 
+    def test_every_open_ticket_of_several_sources_has_the_claimed_ones(self):
+        (self.intents / "claimed").mkdir()
+        (self.intents / "claimed" / "dark-mode.md").write_text("# Dark mode\n\nAdd it.\n")
+        source = make_source("r", self.repo, {})
+        self.assertEqual([i.key for i in source.backlog()], ["cmd:err-42"])
+        self.assertEqual([i.key for i in source.backlog(every=True)], ["cmd:err-42", "md:dark-mode"])
+        self.assertEqual(source.failed, {})
+
+    def test_a_claimed_item_is_open_until_its_close_goes_through(self):
+        source, listed = self.source(), lambda: [(i.key, i.title, i.labels, i.queued) for i in source.backlog(every=True)]
+        ready, claimed = ("cmd:err-42", "Crash on save", ["sentry"], True), ("cmd:err-42", "Crash on save", ["sentry"], False)
+        self.assertEqual(listed(), [ready])
+        source.claim("cmd:err-42")
+        self.assertEqual((source.backlog(), listed()), ([], [claimed]))
+        source.move("cmd:err-42", "dropped")
+        self.assertEqual(listed(), [claimed])
+        (self.root / "fail").touch()
+        with self.assertRaises(ToolError):
+            source.move("cmd:err-42", "merged")
+        self.assertEqual(listed(), [claimed])
+        (self.root / "fail").unlink()
+        for _ in range(2):  # a retry can close it again
+            source.move("cmd:err-42", "merged")
+            self.assertEqual(listed(), [])
+        self.assertEqual(source.get("cmd:err-42").body, "Stack trace.")
+        (self.root / "claimed.txt").unlink()  # the script lists it again
+        self.assertEqual(listed(), [ready])
+        source.claim("cmd:err-42")
+        self.assertEqual(listed(), [claimed])
+
+    def test_a_saved_item_with_no_word_that_it_is_open_is_left_out(self):
+        self.source().claim("cmd:err-42")
+        for marker in self.child().saved.glob("*.open"):
+            marker.unlink()
+        self.assertEqual(self.source().backlog(every=True), [])
+
     def test_one_tick_lists_claims_and_starts_the_item_and_its_close_waits_for_the_merge(self):
         runs, skipped = self.start_ready()
         self.assertEqual((list(runs), skipped), (["cmd:err-42"], {}))

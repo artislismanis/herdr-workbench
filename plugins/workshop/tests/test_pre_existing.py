@@ -28,7 +28,7 @@ from workshop.tools import Tools  # noqa: E402
 TRIAL = {"prompt": "ai-review-light.md", "again": "ai-re-review-light.md", "share": 50}
 
 
-def finding(place="(a.py:3) ", kind="pre-existing", id="F1", body="It breaks.", summary="An old fault"):
+def finding(place="(a.py:3) ", kind="pre-existing", id="F1", body="It waits.\n\nBreaks: none", summary="An old fault"):
     return f"### {id} {place}{kind}: {summary}\n\n{body}\n\n"
 
 
@@ -47,8 +47,10 @@ class Runs(Case):
         super().setUp()
         none = str(self.root / "none")
         env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": none, "WORKSHOP_REPOS": none, "WORKSHOP_PROMPTS": none})
-        env.start()
-        self.addCleanup(env.stop)
+        private = mock.patch("workshop.followups.public", return_value=False)
+        for one in (env, private):
+            one.start()
+            self.addCleanup(one.stop)
 
     def at(self, step="ai-review", arm="main"):
         self.engine.store.note("repo", "prep-DE-1", "rated", risk="low", by="you", suggested="")

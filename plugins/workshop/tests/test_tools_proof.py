@@ -108,6 +108,17 @@ class RedToGreen(unittest.TestCase):
         self.assertIsNone(self.read("findings/test_new.py"))
         self.assertEqual((self.state(), self.tools.proof_snapshot(self.work)), (before, head))
 
+    def test_bytecode_of_a_replaced_file_goes_unless_git_tracks_it(self):
+        for name in ("ignored", "tracked"):
+            self.write(f"{name}.py", BUGGY)
+            self.write(f"__pycache__/{name}.cpython-313.pyc", "x")
+        self.git("add", "-f", "__pycache__/tracked.cpython-313.pyc")
+        before = self.tools.proof_snapshot(self.work)
+        after = self.tools.with_files(self.work, before, {"ignored.py": FIXED, "tracked.py": FIXED})
+        self.tools.lay_tree(self.work, before, after)
+        self.assertEqual([path.name for path in (self.work / "__pycache__").iterdir()], ["tracked.cpython-313.pyc"])
+        self.assertEqual(self.tools.proof_snapshot(self.work), after)
+
     def test_the_test_fails_at_the_base_and_passes_with_the_change_which_comes_back_whole(self):
         before = self.state()
         head = self.tools.proof_snapshot(self.work)
