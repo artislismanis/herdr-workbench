@@ -1255,7 +1255,14 @@ class Steps:
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
-            self._let_go_of_step(run)
+            try:
+                self._let_go_of_step(run)
+            except Unanswered:
+                raise
+            except STOPS as failed:
+                if self._report(run, step).exists():
+                    raise
+                self.store.event(run, "check_failed", reason=f"closing the agent of {step['id']}: {failed}")  # the missing report is the stop, and its rule closes the agent again
         return denied
 
     def _verdict_missing(self, run: Run, step: dict[str, Any]) -> bool:

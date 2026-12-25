@@ -186,7 +186,7 @@ class PlainStops(Case):
             self.assertIn("adds or changes hooks", run.reason)
 
     def test_a_restart_that_fails_parks_with_the_first_stop_and_the_rule_unused(self):
-        for step, how, call in (("tasks", self.ends, "close_pane"), ("tasks", self.ends, "split"), ("tasks", self.ends, "start_agent"), ("implement", self.ends, "split"), ("implement", self.overruns, "close_pane"), ("implement", self.overruns, "split"), ("implement", self.overruns, "prompt")):
+        for step, how, call in (("tasks", self.ends, "close_pane"), ("tasks", self.ends, "split"), ("tasks", self.ends, "start_agent"), ("implement", self.ends, "close_pane"), ("implement", self.ends, "split"), ("implement", self.overruns, "close_pane"), ("implement", self.overruns, "split"), ("implement", self.overruns, "prompt")):
             with self.subTest(step, how=how.__name__, call=call):
                 self.setUp()
                 run = self.begin(step)
@@ -195,6 +195,32 @@ class PlainStops(Case):
                 said = f"{step} finished without writing {step}.md." if how == self.ends else "implement ran past its time limit. Look at agent"
                 self.assertEqual((run.status, run.ruled, run.restarted, run.reason.startswith(said)), ("parked", {}, [], True), run.reason)
                 self.assertTrue([e for e in self.engine.store.history() if e["type"] == "check_failed" and f"herdr {call} failed" in e["reason"]])
+
+    def test_a_close_that_fails_once_is_tried_again_on_the_old_agents_pane(self):
+        for solo in (False, True):
+            with self.subTest(solo=solo), mock.patch.object(Run, "solo", solo):  # a sweep or a planning run, whose step agent has the one pane
+                self.setUp()
+                run = self.begin("implement")
+                self.assertEqual(run.step_pane == "", solo)
+                old, tried, close = run.step_pane or run.pane, [], self.tools.close_pane
+                panes = iter(["p7", "p8", "p9"])
+                self.tools.split = lambda pane, path: next(panes)
+
+                def closes(pane):
+                    tried.append(pane)
+                    if len(tried) == 1:
+                        raise ToolError("herdr close failed")
+                    close(pane)
+
+                self.tools.close_pane = closes
+                run = self.ends(run)
+                self.assertEqual((run.status, run.phase, tried, self.ruled()), ("running", "prompted", [old, old], [("implement", "no report")]), run.reason)
+
+    def test_a_close_that_fails_after_a_report_still_parks_with_the_failure(self):
+        run = self.begin("implement")
+        with mock.patch.object(self.tools, "close_pane", side_effect=ToolError("herdr close failed")):
+            run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual((run.status, run.reason, self.ruled()), ("parked", "implement failed: herdr close failed", []))
 
     def test_a_tick_that_dies_before_the_new_agent_starts_leaves_it_to_the_next(self):
         for step, how, words in (("tasks", self.ends, NO_REPORT), ("implement", self.overruns, OUT_OF_TIME)):
