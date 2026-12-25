@@ -86,7 +86,7 @@ KINDS = (
     ("deadline", r"\S+ passed its deadline of"),
     ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The \S+( item)? needs clarifying|The AI review needs your call"),
     ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
-    ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
+    ("CI", r"CI hasn't finished|No checks ran|GitHub still has the old head|CI needs|ci failed:"),
     ("setup", r"Set git user|no prompt called|\S+ has gone, and \S+ with it|\S+ is checked out in|The worktree (may|still) hold|Putting the change's files back|The diff you said yes to may be only partly applied|\S+ is blocked at Claude Code's trust prompt|\S+ has changed since the last review|\S+ holds no work, and workshop can't"),
     ("stack", r"The PR for \S+ below it|\S+ has commits of its own on|Moving onto"),
     ("safety", r"\S+ (went against|ended, but) the diff rules|\S+ committed what looks like a secret|\S+ adds or changes hooks|The hooks in|\S+ changed (lockfiles|tracked files)|\S+ left processes running|\S+ is read-only but changed|The agreed glossary and ADRs look like|The clone at .+ has a (tag|local branch) named"),
