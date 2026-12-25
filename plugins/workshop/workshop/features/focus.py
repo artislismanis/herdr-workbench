@@ -428,7 +428,7 @@ def unreviewed(look: Look) -> Iterator[str | ToolError]:
 
 def not_installed(look: Look) -> Iterator[str]:
     if titles := updates.missing(updates.CHECKOUT, updates.since(look.engine.store, updates.CHECKOUT)):
-        why = install.reason(look.engine.store)
+        why = install.reason(look.engine.store, look.cfg)
         yield f"{len(titles)} merged commits of workshop aren't installed: `workshop update`{f'. {why}' if why else ''}"
 
 

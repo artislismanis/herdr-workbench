@@ -527,10 +527,12 @@ class Command(World):
         for name, (state, reason) in states.items():
             with self.subTest(name), mock.patch.object(focus.updates, "behind", lambda checkout: "abc"):
                 self.store.write("workshop-install-failed.json", state)
+                self.cfg["lead"] = {"act": ["install"] if "waits" in state else []}  # a marked commit keeps its reason with the tick install off
                 self.assertEqual(self.said("not_installed"), f"{plain}. {reason}")
 
     def test_a_long_reason_for_commits_not_installed_is_cut_at_500_characters(self):
         self.missing.append("A fix")
+        self.cfg["lead"] = {"act": ["install"]}
         long = "bad " * 1000
         for name, state in {"marked": {"failed": "abc", "reason": long}, "waiting": {"waits": "abc", "faults": [long]}}.items():
             with self.subTest(name), mock.patch.object(focus.updates, "behind", lambda checkout: "abc"):

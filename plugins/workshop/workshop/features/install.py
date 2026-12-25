@@ -26,13 +26,14 @@ def saved(store: Store) -> dict[str, Any]:
     return state
 
 
-def reason(store: Store) -> str:
+def reason(store: Store, cfg: dict[str, Any]) -> str:
     """Why the tick hasn't installed, on one line, or nothing. The text of the fault is in quotes: "Quotes mark text from an agent" in lead_wait.md."""
     from .lead_wait import quoted  # here, as lead_wait imports focus, which imports this file
 
     state = saved(store)
     if "waits" in state:
-        why, said = "The machine is at fault, and the tick will try again", "; ".join(state["faults"]) if updates.behind(updates.CHECKOUT) else ""
+        retried = "install" in acts_of(cfg) and updates.behind(updates.CHECKOUT)
+        why, said = "The machine is at fault, and the tick will try again", "; ".join(state["faults"]) if retried else ""
     else:
         why, said = "The install from the tick failed", state.get("reason", "")
     return f"{why}: {quoted(textwrap.shorten(hide(said), REASON_ROOM))}" if said else ""

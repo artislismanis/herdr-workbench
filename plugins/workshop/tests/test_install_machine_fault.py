@@ -67,7 +67,7 @@ class Machine(Ticking):
         return self.head(self.clone), self.saved(), self.told(), self.store.history()
 
     def line(self):
-        return list(focus.not_installed(SimpleNamespace(engine=self.engine)))
+        return list(focus.not_installed(SimpleNamespace(engine=self.engine, cfg={"lead": {"act": ["install"]}})))
 
 
 class Wait(Machine):

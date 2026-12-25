@@ -44,6 +44,8 @@ Lines match in any order. Any two words with a digit match, unless they hold a `
 - Once that doctor passes, the same tick tries the newest commit on `main`.
 - Anything under [What waits](#what-waits) can still hold that commit, such as a red check. `workshop focus` then gives no reason, as the fault is over.
 
+Take `install` out of `[lead] act` and the tick skips both the doctor and the install. `workshop focus` then leaves out the reason for a waiting commit.
+
 The installed doctor can be wrong itself. While a commit waits, a fix for that doctor waits too. Run `workshop update` by hand to install the fix.
 
 ### What fails
