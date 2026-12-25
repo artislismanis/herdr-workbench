@@ -207,10 +207,10 @@ def waits_on_person(run: Run, own: Run) -> bool:
 
 
 def tier(run: Run, own: Run) -> int:
-    """Which run of the top item speaks for it, lowest first: one at work, a stopped helper, one that waits on the person, any other."""
+    """Which run of the top item speaks for it, lowest first: one at work, a stopped one, one that waits on the person, any other."""
     if run.status == "running" and not run.your_turn:
         return 0
-    if run is not own and run.status == "parked":
+    if run.status == "parked":
         return 1
     return 2 if waits_on_person(run, own) else 3
 

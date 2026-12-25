@@ -45,7 +45,7 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 
 ### When the top item waits on you
 
-The runs of the top item are its ticket or planning run, the reply and fix and review runs on its PR and its second check. A run at work counts first, then a stopped one of the others, then one that waits on you.
+The runs of the top item are its ticket or planning run, the reply and fix and review runs on its PR and its second check. A run at work counts first, then a stopped one. One that waits on you comes after those.
 
 `top` prints nothing where that run is at a gate or a question, has its turn open or holds a draft for you. Nor does it where the ticket is finished and its PR is open, green, free of clashes and yours to merge. That means a draft waiting on your look, or a PR GitHub has approved or needs no review for.
 
