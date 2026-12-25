@@ -9,6 +9,12 @@
 - Where these rules say nothing, such as prose style or commit messages, the repo's guidance applies.
 - My workflow choices for a repo are in `workflow.md` files. Read the shared `~/.config/workshop/workflow.md` first, then the repo's own, the first found of `~/.config/workshop/repos/<repo>/` and `<repo>/.workshop/`, with `<repo>` the repo's folder name. The repo's file wins where they differ. Read them before a decision on how work moves, and follow them over both these rules and the repo's.
 
+## When to write to me
+
+- Write to me for two things only: a decision that is mine, or a step I can take right then. Do each check behind it first, and give a step with its exact command or click.
+- Never offer work that isn't ready, not even as one option of a question.
+- Still answer what I ask, give the result of work I gave you and say plainly when a mistake of yours affects me.
+
 ## Worktrees
 
 - One task, one worktree: `~/.config/herdr/bin/wt-open <branch>` from the main checkout, never a bare `wt switch`. It runs `wt switch -c` and files the worktree under its repo in the herdr sidebar. It opens at `~/.herdr/worktrees/<repo>/<branch>` with dependencies installed and `.env` copied, so don't set it up by hand.
@@ -33,7 +39,7 @@
 
 Only when `HERDR_ENV=1`. Every code review reaches me through hunk, whichever skill does the analysis, my workflow choices included. The `hunk-review` skill has the session commands; always pass `--repo`.
 
-- Open the review yourself with `~/.config/herdr/bin/hunk-review-open`. It shows uncommitted changes, or the branch if there are none, plus the PR's GitHub threads. Your own pane must be in the worktree under review; if it isn't, ask me to open it with `prefix+shift+g`, typing `pr:<N>` for a PR, and start you there. For a PR, `gh pr view` must find it from the branch; if it can't, the worktree is on the wrong branch, so stop and say so.
+- Open the review yourself with `~/.config/herdr/bin/hunk-review-open`. It shows uncommitted changes, or the branch if there are none, plus the PR's GitHub threads. Your own pane must be in the worktree under review; if it isn't, ask me to open it with `prefix+shift+g`, typing `pr:<N>` for a PR, and start you there. For a PR, `gh pr view` must find it from the branch; if it can't, the worktree is on the wrong branch, so stop and ask me to press `prefix+shift+g`, type `pr:<N>` and start you there.
 - Review before `gh pr create`, and again for PR feedback. Commit first when you want the whole branch.
 - Post findings as hunk notes, not in chat, in one batch, then tell me it's ready. Flag only what I'd want to see: bugs, security, data loss, and the why behind odd changes. No nits, and no note on every hunk.
 - My comments arrive as your next message and are cleared from hunk, so answer in chat.
@@ -79,7 +85,7 @@ For each revision, run `herdr pane get <pane_id>` first. If the pane is still op
 
 ## PR size
 
-Strong guidelines, not hard limits. When you go over, say so and why.
+Strong guidelines, not hard limits. When you go over, say so and why in the PR description.
 
 - Each PR is one small, self-contained change that builds and passes its tests on its own.
 - Aim for 300 changed lines or fewer, 500 at most. Count code and tests you wrote, not lockfiles or generated files. Reviewers find markedly fewer defects past about 400 lines.

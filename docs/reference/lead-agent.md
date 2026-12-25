@@ -150,6 +150,10 @@ As its chat opens, the Principal runs `workshop catch-up`. It tells you [what ha
 
 It asks one at a time, with three options. It acts on your answer before the next.
 
+After that, its rules let it write to you for two things only. One is a decision that is yours. The other is a step you can take right then, with its exact command or click. It does the checks behind each one first, and never offers work that isn't ready.
+
+It still answers what you ask and catches you up when you come back. It says when a mistake of its own affects you. A look that finds nothing for you ends in one short line.
+
 Set `[lead] remote_control = true` to reach the Principal from your phone. The setting is `false` by default. If the Principal is open, close it and open it again.
 
 A restart can make a new session, so open the newest `Principal` on your phone. Remote Control stays off for Leads and the agents of a run.
