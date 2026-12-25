@@ -47,7 +47,7 @@ Some stops get no rule, as a second try is unsafe or would fail:
 - A report with no valid verdict. Its agent was already asked once for a verdict line.
 - The run's own agent out of time, as in `tasks`. It may still be working, so a new prompt would queue behind that.
 
-The restart after `time limit`, `process died` or `no report` can fail, as when herdr can't open a pane. The run then stops with the words of the first stop. The rule keeps its go.
+The restart after `time limit`, `process died` or `no report` can fail, as when herdr can't open a pane. The run then stops with the words of the first stop. That restart doesn't count as the one try of the rule, nor in `workshop stats`.
 
 Workshop talks to one herdr server, `~/.config/herdr/herdr.sock` unless the top-level `herdr_socket` names another: the path `herdr session list` prints for a named session. It is never taken from the `HERDR_SOCKET_PATH` of whoever runs the command, as herdr runs `workshop advance` for every server on the machine, and a throwaway one made live agents look gone. Every herdr call uses it, including doctor's `herdr server` check, which warns when your shell is in another server. Change it only with no run in progress: the new server doesn't know their agents, so they read as gone.
 

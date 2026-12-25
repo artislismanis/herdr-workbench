@@ -23,9 +23,9 @@ class Rules:
             return
         if run.restarted[:1] == [step["id"]] and isinstance(sys.exception(), STOPS):  # the restart itself failed, so the rule hasn't had its go
             _, name, first = run.restarted
-            self.store.event(run, "check_failed", reason=f"{name} rule: {reason}")
+            logged = run.ruled.pop(f"{step['id']}:{name}", None)
+            self.store.event(run, "check_failed", reason=f"{name} rule: {reason}", rule=name if logged else "")
             run.restarted, reason, code = [], first, RETRIES[name][0]
-            run.ruled.pop(f"{step['id']}:{name}", None)
         elif rule := self._rule_for(run, step, reason, code):
             try:
                 self._apply_rule(run, step, rule, reason)
@@ -86,10 +86,19 @@ class Rules:
         wait = 2 * KILL_GRACE if rule == TIME and step["kind"] == "command" else rule.wait
         run.wake_at = max(self.clock() + wait if wait else 0.0, run.resumes_at)
         self._end_wait(run)
-        self._count_rule(run, step, rule.name)
         if rule in (TIME, DIED, MISSING):
             run.restarted = [step["id"], rule.name, reason]
+            if not run.wake_at:
+                return  # counted once it's under way, as it can still fail
+        self._count_rule(run, step, rule.name)
         self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=run.watch_until if rule == CI else run.wake_at)
+
+    def _restart_under_way(self, run: Run) -> None:
+        """Counts a restart a rule made at once. One it made after a wait was counted as the wait began."""
+        (at, name, reason), run.restarted = run.restarted, []
+        if run.phase and run.current["id"] == at and not run.ruled.get(f"{at}:{name}"):
+            self._count_rule(run, run.current, name)
+            self.store.event(run, "rule_retried", step=at, rule=name, reason=reason, until=0.0)
 
     def _restart_told(self, run: Run, step: dict[str, Any]) -> str:
         """What a new agent hears of the one a rule replaced."""

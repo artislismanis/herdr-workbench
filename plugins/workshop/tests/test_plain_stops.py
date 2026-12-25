@@ -193,8 +193,34 @@ class PlainStops(Case):
                 with mock.patch.object(self.tools, call, side_effect=ToolError(f"herdr {call} failed")):
                     run = how(run)
                 said = f"{step} finished without writing {step}.md." if how == self.ends else "implement ran past its time limit. Look at agent"
-                self.assertEqual((run.status, run.ruled, run.restarted, run.reason.startswith(said)), ("parked", {}, [], True), run.reason)
+                self.assertEqual((run.status, run.ruled, self.ruled(), run.restarted, run.reason.startswith(said)), ("parked", {}, [], [], True), run.reason)
                 self.assertTrue([e for e in self.engine.store.history() if e["type"] == "check_failed" and f"herdr {call} failed" in e["reason"]])
+
+    def test_a_rule_has_its_go_on_the_next_stop_after_a_restart_that_failed(self):
+        for call in ("close_pane", "split", "start_agent"):
+            with self.subTest(call):
+                self.setUp()
+                run = self.begin()
+                with mock.patch.object(self.tools, call, side_effect=ToolError(f"herdr {call} failed")):
+                    run = self.ends(run)
+                run = self.ends(self.engine.retry(run))
+                self.assertEqual((run.status, run.phase, run.ruled, self.ruled()), ("running", "prompted", {"tasks:no report": 1}, [("tasks", "no report")]))
+
+    def test_a_close_that_fails_leaves_the_run_on_the_pane_of_its_agent(self):
+        run = self.begin()
+        old, self.tools.split = run.pane, lambda pane, path: "p9"
+        with mock.patch.object(self.tools, "close_pane", side_effect=ToolError("herdr close failed")):
+            run = self.ends(run)
+        self.assertEqual((run.status, run.pane), ("parked", old))
+
+    def test_a_qa_that_cant_start_again_after_its_wait_isnt_counted(self):
+        run = self.dies(self.begin("qa"))
+        self.assertEqual(self.ruled(), [("qa", "process died")])  # the log says why it waits
+        self.now += 600
+        with mock.patch.object(self.tools, "start_command", side_effect=OSError("no process left")):
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, run.ruled, stats._rules(self.engine.store.history())), ("parked", {}, {}))
+        self.assertTrue(run.reason.startswith("qa process died without an exit code. See "), run.reason)
 
     def test_a_close_that_fails_once_is_tried_again_on_the_old_agents_pane(self):
         for solo in (False, True):

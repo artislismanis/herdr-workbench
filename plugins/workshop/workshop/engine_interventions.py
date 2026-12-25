@@ -196,8 +196,9 @@ class Interventions:
     def _retire_agent(self, run: Run, always: bool = False) -> None:
         """Closes the run's own agent where it's mid-turn, or `always`, so it can't write into the next attempt. The next prompt starts a new one."""
         if run.pane and run.worktree and Path(run.worktree).is_dir() and (always or self.tools.pane_agent_active(run.pane)):
-            old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
-            self.tools.close_pane(old)
+            taken = self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
+            self.tools.close_pane(run.pane)
+            run.pane = taken  # last, so a close that failed leaves the run on its agent's pane
 
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:

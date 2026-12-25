@@ -280,8 +280,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._stopped(run, step, f"{step['id']} failed: {stop}", code_of(stop))
             except STOPS as stop:
                 self._stopped(run, step, self._prompt_failed(run, step, stop), code_of(stop))
-            if run.phase or run.step != before[0]:
-                run.restarted = []
+            if run.restarted and (run.phase or run.step != before[0]):
+                self._restart_under_way(run)
             if before[1] or run.phase:
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.status != "running":
