@@ -1,6 +1,6 @@
 # herdr-workshop
 
-Workshop turns your work items into draft pull requests. Agents build, test and review each one. You make the decisions. It is a plugin for herdr, a terminal that runs coding agents side by side. It needs herdr, worktrunk (`wt`), hunk and `gh` on your `PATH`. Each must be at the minimum version in [`pins`](pins) or newer.
+Workshop turns your work items into draft pull requests. Agents build, test and review each one. You make the decisions. It is a plugin for herdr, a terminal that runs coding agents side by side. It needs herdr, worktrunk (`wt`), hunk and `gh` on your `PATH`. Each must be at the minimum version in [`pins`](pins) or newer. It also needs `git`, `jq` and Python 3.11 or newer.
 
 It is for developers who use Claude Code and have more work items than time. You keep a backlog in GitHub issues, Jira or Markdown files. Workshop takes each work item through a plan, a build and a review. It stops and asks when a choice is yours.
 
@@ -22,7 +22,7 @@ This takes you from a clone to your first run, on one GitHub issue. Run every st
    ./install.sh
    ```
 
-3. Set up your config. The `workshop-config` skill asks you questions, then writes the file.
+3. Set up your config. The `workshop-config` skill asks you questions, then writes the file. Then type `/exit`.
 
    ```bash
    claude "/workshop-config"

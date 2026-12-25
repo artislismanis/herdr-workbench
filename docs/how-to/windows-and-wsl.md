@@ -81,7 +81,7 @@ Register-ScheduledTask -TaskName "WSL-KeepAlive-$distro" -Action $run -Trigger (
 Start-ScheduledTask -TaskName "WSL-KeepAlive-$distro"
 ```
 
-`wsl -l -v` then says Running, and still says so with every terminal closed.
+To check, close each Linux window. Then run `wsl -l -v` in PowerShell. It still says Running.
 
 - WSL stays in memory all day. To cap that, set `memory=` in `%UserProfile%\.wslconfig`.
 - Nothing runs while Windows sleeps or after you sign out.

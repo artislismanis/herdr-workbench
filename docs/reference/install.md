@@ -26,6 +26,8 @@ The install needs herdr, `wt`, hunk and `gh` on your `PATH`. The minimum of each
 - When `wt` or `gh` is missing, the install goes on without a warning. `./install.sh --check` lists them, and `workshop doctor` fails on them.
 - When it can't read a version, it warns and goes on.
 
+Workshop also needs `git`, `jq` and Python 3.11 or newer at `/usr/bin/python3`. The install doesn't check for them. With an older `python3` on your `PATH`, the install stops with `would be invalid with our block`.
+
 [wsl-starter-script](https://github.com/artislismanis/wsl-starter-script) installs the tools. It then runs this installer at a pinned commit.
 
 ## What it writes
@@ -40,7 +42,7 @@ With `$CLAUDE_CONFIG_DIR` set, each path under `~/.claude` moves there. `~/.clau
 |---|---|---|
 | `~/.claude/rules/herdr-workshop/workbench.md` | A rule that Claude loads in every session. It covers one worktree per task, `uv run` and `poetry run`, PR size, stacks with `gh stack` and waits on CI. The install removes `~/.claude/rules/herdr-workbench`, the folder under its old name | Refreshed |
 | `~/.claude/skills/workshop-config/SKILL.md` | A skill that walks you through the config of workshop. It asks for the critical settings first, then writes or updates the file | Refreshed |
-| `~/.claude/skills/operate-workshop/SKILL.md` | A skill for working with the runs of workshop. It reads state through `--json`. It says which commands only read and which act for you. It brings a decision to you as one question | Refreshed |
+| `~/.claude/skills/operate-workshop/SKILL.md` | A skill for working with the runs of workshop. It reads state through `--json`. It sorts the commands into those that read and those that act for you. It brings a decision to you as one question | Refreshed |
 | `~/.claude/skills/hunk-review/SKILL.md` | The skill that comes with hunk, so it matches the installed binary. Needs hunk | Refreshed |
 | `~/.claude/skills/herdr/SKILL.md` | The agent skill that `herdr --skill` prints, so it matches the installed binary. Needs herdr | Refreshed |
 | `~/.claude.json`, `diffSidebarOpen` | Set to `false`, as you review in hunk. The diff panel of Claude Code would open over the agent | Left alone once the key is there, whatever its value |

@@ -516,7 +516,7 @@ class DocsAskForTheMinimums(unittest.TestCase):
         text = (ROOT / "README.md").read_text()
         opening = next(block for block in text.split("\n\n") if block.strip() and not block.startswith("#"))
         self.assertNotIn("as pinned binaries in `~/.local/bin`", opening)
-        for word in ("herdr", "hunk", "gh", "PATH"):
+        for word in ("herdr", "hunk", "gh", "PATH", "git", "jq", "Python 3.11"):
             self.assertRegex(opening, rf"\b{word}\b")
         self.assertRegex(opening, r"worktrunk|\bwt\b")
         self.assertRegex(opening, re.compile(r"minimum|oldest|or newer|or later|or above", re.I))
