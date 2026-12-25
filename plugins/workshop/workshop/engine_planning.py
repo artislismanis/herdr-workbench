@@ -559,7 +559,7 @@ class Planning:
     def _answer(self, run: Run, note: str) -> Run:
         """n says no, and it's remembered so the next sweep doesn't ask again. Anything else is guidance for the agent."""
         if note.strip().lower() != "n":
-            self._note(run, "feedback.md", f"Proposal {run.sent + 1}: {note}")
+            self._note(run, "feedback.md", f"Proposal {run.sent + 1}: {self._said(note)}")
             self.store.event(run, "guided", proposal=run.sent + 1)
             return self._decided(run, "guide")
         found = self._proposals(run)[run.sent]

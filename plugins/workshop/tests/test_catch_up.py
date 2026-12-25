@@ -140,7 +140,7 @@ class Caught(unittest.TestCase):
         self.log("retried", "2", when=at(2), note="The usage limit has reset, so the step runs again.")
         self.log("answered", "2", when=at(2))
         self.log("intervened", "3", when=at(3), what="retry", step="plan")
-        self.log("retried", "3", when=at(3), note="try again")
+        self.log("retried", "3", when=at(3), note="try again", by="person")
         self.log("lead_retried", "4", when=at(4), step="plan", why="It never ran.")
         self.log("rule_retried", "5", when=at(5), step="plan", rule="agent gone", reason="Agent r-5 has gone.", until=0.0)
         found = self.caught()
