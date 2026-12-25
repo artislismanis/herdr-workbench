@@ -219,8 +219,8 @@ class Moves(State):
             (event("passed", step="self-review", note="implement"), {"type": "overridden", "step": "your-review"}),
             (event("sent_back", step="implement", by="self-review", verdict="X"), {"type": "sent_to", "step": "build", "by": "your-review"}),
             (event("merged", by="implement", approved=True), {}),
-            (event("parked", reason=CAP, round_cap=True), {"type": "held", "reason": CAP.replace("implement", "build"), "held_as": "stop"}),
-            (event("waiting", reason="qa asks: implement?"), {"type": "held", "held_as": "wait"}),
+            (event("parked", reason=CAP, round_cap=True), {"type": "held", "reason": CAP.replace("implement", "build"), "reason_code": "unknown", "held_as": "stop"}),
+            (event("waiting", reason="qa asks: implement?"), {"type": "held", "reason_code": "unknown", "held_as": "wait"}),
             (event("held", reason="", reason_code=""), {"held_as": "limit"}),
             (event("files_held", reason="x"), {}),
             (event("intervened", what="self-review", step="implement"), {"what": "your-review", "step": "build"}),
@@ -235,6 +235,22 @@ class Moves(State):
         self.write("events.jsonl", [old for old, _ in pairs])
         self.apply()
         self.assertEqual(self.read("events.jsonl"), [old | new for old, new in pairs])
+
+    def test_the_line_of_a_stop_with_no_code_moves_as_unknown_with_its_text(self):
+        cases = [
+            (event("parked", reason="Broke."), "unknown"),
+            (event("waiting", reason="Which?", reason_code=""), "unknown"),
+            (event("parked", reason="Broke.", reason_code=None), "unknown"),
+            (event("parked", reason="Broke.", reason_code="broken"), "broken"),
+            (event("waiting", reason="Which?", reason_code="question"), "question"),
+            (event("held", reason="5h limit"), None),  # a limit is no stop
+            (event("rejected", reason="No."), None),
+        ]
+        self.write("events.jsonl", [old for old, _ in cases])
+        self.apply()
+        found = self.read("events.jsonl")
+        self.assertEqual([one.get("reason_code") for one in found], [code for _, code in cases])
+        self.assertEqual([one["reason"] for one in found], [old["reason"] for old, _ in cases])
 
     def test_a_line_with_no_old_name_keeps_its_bytes(self):
         kept = '{"type":"rejected",  "note": "implement caf\u00e9", "n": 1.50}\n\n{"type": "ready"}'
@@ -256,7 +272,7 @@ class Moves(State):
         found = self.read("runs/shop--K-1.json")
         self.assertEqual((found["state"], found["ran"]), ("halted", ["make", "implement"]))
         self.assertTrue((self.root / "runs/shop--K-1/work-item.md").exists())
-        self.assertEqual(self.read("events.jsonl"), [event("halted", reason="", was="stop")])
+        self.assertEqual(self.read("events.jsonl"), [event("halted", reason="", reason_code="unknown", was="stop")])
 
     def test_a_table_with_two_new_names_an_unknown_section_or_no_names_stops_it(self):
         self.small()
@@ -629,7 +645,7 @@ class Rules(State):
             self.assertEqual(len(after), len(events))
             for old, new, line in zip(events, after, (self.root / "events.jsonl").read_text().splitlines()):
                 mark = marks.get(old["type"])
-                self.assertEqual([*old, *(["held_as"] if mark else [])], list(new), seed)
+                self.assertEqual([*old, *(["reason_code"] if mark in ("stop", "wait") else []), *(["held_as"] if mark else [])], list(new), seed)
                 self.assertEqual((new["type"], new.get("held_as")), ("held" if mark else kinds.get(old["type"], old["type"]), mark), seed)
                 if new == old:
                     self.assertIn(line, lines)

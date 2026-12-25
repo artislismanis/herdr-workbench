@@ -163,6 +163,8 @@ class Names:
             else:
                 new[key] = leaves(value, self.paths)
         if kind in self.tables["marks"]:
+            if kind in self.tables["states"] and not old.get("reason_code"):  # an old `held` event is a limit, so it's no stop
+                new["reason_code"] = self.tables["added"]["no_code"]
             if (mark := self.tables["added"]["mark"]) in old:
                 raise Fault(f"it has a `{mark}` already")
             new[mark] = self.tables["marks"][kind]

@@ -77,7 +77,7 @@ Then do this once on each machine:
 
 ## Names, paths and events in a move
 
-The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. In `events.jsonl` each line keeps its place.
+The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. Its event does too. In `events.jsonl` each line keeps its place.
 
 The events `parked` and `waiting` become `held`. A new field on each moved line, `held_as`, says what it was. The figures need it to count each kind apart.
 
@@ -152,7 +152,7 @@ A stopped run always has a code. A run that goes on with no hold has none. The e
 
 ## What reads the reason code
 
-The figures of `workshop stats` read the code of a stop first. They read its text where the code covers more than one group, as `broken` and `failed` do. They do the same for a raw error, worded `<step> failed: <error>`. An older event has no code, so they go by its text. The patterns for that text are in `reason_codes.py`.
+The figures of `workshop stats` read the code of a stop first. They read its text where the code covers more than one group, as `broken` and `failed` do. They do the same for a raw error, worded `<step> failed: <error>`. An older event has no code or `unknown`, so they go by its text. The patterns for that text are in `reason_codes.py`.
 
 Not every `rounds` stop means work went back as often as it may. Three pushes that settle nothing are one such stop. Too many bad diffs for protected files are another.
 
