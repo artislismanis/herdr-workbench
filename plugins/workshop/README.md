@@ -36,9 +36,11 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [The check of pre-existing findings](workshop/features/pre_existing.md) | Which lines `git blame` checks · Three answers: old, touched or unchecked |
 | [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
 | [When two plans clash](workshop/features/plan_clash.md) | The plans it compares · Who picks the rule · A new pair of rules is a new clash · What counts as high · The log |
+| [Overlap log](workshop/features/overlap_log.md) | What counts as shared · Figures in `workshop stats` · What it misses |
 | [The reviewer panel](workshop/features/panel.md) | `reviewers` and `reviewer_models` |
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
+| [Rework that starts with no yes](workshop/features/own_rework.md) | Stops that need your yes · The rounds · Your pick on the card |
 | [A page the Lead publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
 | [Diff rules](workshop/features/diff_rules.md) | Add a rule · Gate and refuse · What counts |
 | [The decision log](workshop/features/audit.md) | What gets an entry · Who gave the answer · `workshop audit verify` |

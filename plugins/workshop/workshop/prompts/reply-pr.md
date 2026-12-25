@@ -7,7 +7,7 @@ Don't just jump on fixing things. Take each comment in turn, read the code it's 
 - It's right, and the fix stays inside the lines the comment is about, with no new behaviour: make the change, as small as it can be.
 - It's right, and the fix reaches past those lines, changes behaviour or needs a test of its own: that's rework. Plan it, don't build it.
 
-If any comment needs rework, change no code at all, not even the small fixes. Put every change in one plan, which the author approves before anything is built.
+If any comment needs rework, change no code at all, not even the small fixes. Put every change in one plan. Workshop builds it after the author says yes. Where its own checks allow, it builds with no yes.
 
 <!-- workshop -->
 
@@ -23,14 +23,14 @@ Write `{run}/replies.json`, a JSON array with one entry per comment that needs a
 
 Write your report to `{run}/reply.md`:
 
-- First, under a `## Decision` heading, a card about one issue, in plain words, for the author, who hasn't seen the code: `Ask:` (at most 15 words), one to three `Why now:` lines (15 words each), options as `Option 1:` to `Option 3:` (a choice, its gain and its cost, 20 words each; three where three real choices exist, else one or two) and `Recommendation:` (the number of one option, then what you checked to back it, 15 words). The ask is whether to post the replies, or with a rework plan, whether to build it. Write the card in the prose style: Load the skill `{prose_skill}` and follow it. Where it isn't installed, write short, plain sentences and say so in your report.
+- First, under a `## Decision` heading, a card about one issue, in plain words, for the author, who hasn't seen the code: `Ask:` (at most 15 words), one to three `Why now:` lines (15 words each), options as `Option 1:` to `Option 3:` (a choice, its gain and its cost, 20 words each; three where three real choices exist, else one or two) and `Recommendation:` (the number of one option, then what you checked to back it, 15 words). The ask is whether to post the replies, or with a rework plan, whether to build it. With a rework plan, add a line such as `Fixes: 1` before the recommendation. It has the numbers of the options that build the plan as written. Write the card in the prose style: Load the skill `{prose_skill}` and follow it. Where it isn't installed, write short, plain sentences and say so in your report.
 - For each comment, what you decided and why.
-- With rework, a `## Rework plan` section: what to change and why, file by file, and the test that proves each change. The agent who builds it hasn't seen the comments, so it has to stand alone.
+- With rework, a `## Rework plan` section: what to change and why, file by file, and the test that proves each change. The agent who builds it hasn't seen the comments, so it has to stand alone. End it with two lines in exactly this form. `Changes files:` and then, on that line, each file the plan changes. Split them by commas. Give each path from the root of the repo, with no leading `/` and no `*`. `Changes a done line: yes` or `Changes a done line: no`, where a done line is one of those listed at the end of this prompt. Say `yes` where the plan makes one untrue or changes what it asks, or where none is listed.
 - A `## Needs you` section with anything only the author can decide, or nothing under it.
 - A `## Handover` section: two to four short bullets on what changed and what's worth a look.
 - A last line that is exactly `VERDICT: REPLIED` when you changed no code, `VERDICT: FIXED` when you made small fixes, or `VERDICT: REWORK` when you wrote a rework plan.
 
-Workshop runs the repo's checks on small fixes. A rework plan waits for the author's yes, then is built, checked and reviewed.
+Workshop runs the repo's checks on small fixes. A rework plan is built, checked and reviewed. It waits for the author's yes first, unless the risk and the PR let workshop start it.
 
 A comment marked `(bot: a claim to check)` is a claim about the code, not a request. Check it against the code first, and say plainly when it's wrong.
 

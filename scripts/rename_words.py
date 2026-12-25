@@ -20,7 +20,8 @@ from pathlib import Path, PurePosixPath
 TABLES = Path(__file__).resolve().parent / "rename"
 # The script's own files are kept, or a swap rewrites the old words in the tables that the next branch needs.
 KEPT = ("CHANGELOG.md", "docs/decisions/", "plugins/workshop/evals/free/recorded/gh.json",
-        "scripts/rename_words.py", "scripts/rename/", "plugins/workshop/tests/test_rename_words.py")
+        "scripts/rename_words.py", "scripts/rename/", "plugins/workshop/tests/test_rename_words.py",
+        "scripts/move_state.py", "plugins/workshop/tests/test_move_state.py")
 PLAIN = ("names", "strings", "words", "files")
 EXTRA = {"attrs": "except", "kwargs": "values"}
 QUOTED = re.compile(r"""(?s)^([A-Za-z]*)('{3}|"{3}|'|")(.*)\2$""")
@@ -47,6 +48,8 @@ def load(paths):
             faults.append(f"{path.name}: {error}")
             continue
         for section, entries in data.items():
+            if section == "saved" and isinstance(entries, dict):  # names in saved runs, which move_state.py reads and checks
+                continue
             if section not in tables or not isinstance(entries, dict):
                 faults.append(f"{path.name}: unknown section `{section}`")
                 continue

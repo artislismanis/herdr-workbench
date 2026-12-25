@@ -128,7 +128,7 @@ A planted report can also pass where setting it aside does not help:
 
 ### Not safe
 
-The run goes back to `implement` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. It also waits while the run is [on hold](hold.md). A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
+The run goes back to `implement` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. A [rework built with no yes](own_rework.md) uses up one of that count too. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. It also waits while the run is [on hold](hold.md). A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
 
 The builder can leave the code as it is. No new check then starts, and the PR waits for you. A check you drop leaves its PR waiting too.
 

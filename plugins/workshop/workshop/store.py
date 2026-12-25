@@ -181,6 +181,7 @@ class Run:
     offered: bool = False  # its clean verdict was put to you as a merge offer
     found_late: bool = False  # an independent review whose findings are on a card, as its PR merged before anything could act on them
     handed: bool = False  # its blocking finding went to a reply run
+    own_rework: str = ""  # why a reply run built its rework with no yes, which `explain` says
     review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on

@@ -2,3 +2,7 @@
 [words]
 "pause_new_at" = "hold_new_at"
 "pause_steps_at" = "hold_steps_at"
+
+[saved.config]
+"pause_new_at" = "hold_new_at"
+"pause_steps_at" = "hold_steps_at"
