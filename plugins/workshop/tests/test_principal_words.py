@@ -351,7 +351,7 @@ class AsThePerson(Sent):
 class Clash(Sent):
     def clashing(self):
         run = self.to_build(PLAIN)
-        run.plan_clash = {"asked": True, "open": [{"id": "c1", "ticket": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
+        run.plan_clash = {"asked": True, "open": [{"id": "c1", "work_item": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
         self.engine.save(run)
 
     def settled_by(self, who):

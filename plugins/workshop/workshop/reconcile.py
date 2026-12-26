@@ -126,17 +126,17 @@ DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*", re.MULTILINE | re.DOT
 
 
 def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
-    """A work item's brief where its run has one, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose brief predates sign-off, so it reads its body. What the work items before it agreed is cut, and so is the design unless the work item builds on the part that landed: the same design sentence would otherwise pass the quote guard for every sibling."""
+    """A work item's `work-item.md` where its run has one, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose `work-item.md` predates sign-off, so it reads its body. What the work items before it agreed is cut, and so is the design unless the work item builds on the part that landed: the same design sentence would otherwise pass the quote guard for every sibling."""
     text = ""
     for name in (key,) if original else (key, f"prep-{key}"):
-        if engine.store.exists(repo, name) and (brief := engine.store.files(engine.store.load(repo, name)) / "work-item.md").is_file():
-            text = brief.read_text(encoding="utf-8")
+        if engine.store.exists(repo, name) and (saved := engine.store.files(engine.store.load(repo, name)) / "work-item.md").is_file():
+            text = saved.read_text(encoding="utf-8")
             break
     else:
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.replace("\r\n", "\n")  # a web edit on GitHub hands the body back with CRLF
     attached = requirements = ""
-    if "\n## Design in full, from design.md\n" in text or "\n## Requirements in full, from requirements.md\n" in text:  # Jira attaches both to each part, so the brief has them though the record may not
+    if "\n## Design in full, from design.md\n" in text or "\n## Requirements in full, from requirements.md\n" in text:  # Jira attaches both to each part, so `work-item.md` has them though the record may not
         work_item = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).get(key)
         attached, requirements = work_item.design_file.replace("\r\n", "\n").strip(), work_item.requirements_file.replace("\r\n", "\n").strip()
     designs = list(dict.fromkeys(d for d in (record.get("design", "").strip(), *record.get("older", []), attached) if d))  # a second sign-off keeps the first in `older`
@@ -158,7 +158,7 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
 
 
 def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], landed: str, parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
-    """The text of each open part, as its brief holds it, else as its tracker holds it now. A merged part's text is never read."""
+    """The text of each open part, as its `work-item.md` holds it, else as its tracker holds it now. A merged part's text is never read."""
     found = {}
     first = record["tickets"][0]["ticket"]
     for work_item, run in parts:
@@ -293,7 +293,7 @@ def dropped(engine: Engine, state: dict[str, Any], found: dict[str, Any]) -> Non
 
 
 def rewrite_above(engine: Engine, found: dict[str, Any]) -> None:
-    """A logged `interface` entry reaches the brief of each open work item that builds on the landed one, so its next prompt says it changed. The merge's restack may have written that brief before the entry existed."""
+    """A logged `interface` entry reaches the `work-item.md` of each open work item that builds on the landed one, so its next prompt says it changed. The merge's restack may have written that file before the entry existed."""
     record = engine.store.read(f"{workstreams.FOLDER}/{found['name']}/record.json")
     for work_item in record.get("tickets", []):
         if found["landed"] not in workstreams.below(record, work_item["ticket"]):
@@ -302,8 +302,8 @@ def rewrite_above(engine: Engine, found: dict[str, Any]) -> None:
         if (run := run_of(engine, repo, key)) and not run.landed:
             try:
                 engine._write_work_item(run)
-            except STOPS as failed:  # the look stands, and the other briefs are still written
-                engine.store.note(run.repo, run.key, "check_failed", reason=f"reconcile: the brief after an interface change: {failed}")
+            except STOPS as failed:  # the look stands, and the others are still written
+                engine.store.note(run.repo, run.key, "check_failed", reason=f"reconcile: `work-item.md` after an interface change: {failed}")
                 continue
             run.work_item_changed = True
             engine.save(run)
@@ -385,7 +385,7 @@ def cards(engine: Engine) -> str:
 
 
 def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
-    """Your apply or skip. Only an apply writes outside the state folder: the note on the work item, and a new brief for a sibling that hasn't landed."""
+    """Your apply or skip. Only an apply writes outside the state folder: the note on the work item, and a new `work-item.md` for a sibling that hasn't landed."""
     state = read_state(engine)
     card = next((card for card in state.get("cards", []) if str(card["id"]) == number and card["state"] == "pending"), None)
     if card is None or word not in ("apply", "skip"):
@@ -401,13 +401,13 @@ def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
             raise ToolError(f"{repo}'s work items can't take a note, so add it by hand, or skip.")
         note(key, card["landed"] if happened(card) == "merged" else f"{card['landed']}, card {card['id']}", text)  # a note replaces one from the same origin, so a card of a layer that changed again has its own
         said = f"Added the note to {card['sibling']}."
-        run = run_of(engine, repo, key)  # a part with no build run yet is judged by its `prep-` run's brief
+        run = run_of(engine, repo, key)  # a part with no build run yet is judged by the `work-item.md` of its `prep-` run
         if run and not run.landed:
             work_item_copy.save(engine.store, run, work_item_copy.live(engine.source_for(run), run.key))  # the note went on after the copy was made
             engine._write_work_item(run)  # a running step carries on as it was, and only its next prompt says it changed
             run.work_item_changed = True
             engine.save(run)
-            said += " Its brief is written again."
+            said += " Its `work-item.md` is written again."
     card["state"] = "applied" if word == "apply" else "skipped"
     write_state(engine, state)
     engine.store.note(repo, key, "reconcile_answered", card=card["id"], state=card["state"])

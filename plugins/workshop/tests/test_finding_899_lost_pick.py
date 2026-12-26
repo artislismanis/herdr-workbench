@@ -19,7 +19,7 @@ class LostPick(Clashes):
             self.ends(third, plan())
         low = block("low, new", other="DE-3").replace(THEIRS, THIRD)
         self.ends(self.begin("DE-2"), plan(block("high, a guard"), low))
-        self.tools.replies = ['{"clashes": [{"ticket": "DE-1", "clash": true, "risk": "high", "pick": "DE-1", "why": "a"}, {"ticket": "DE-3", "clash": true, "risk": "low", "pick": "DE-3", "why": "b"}]}']
+        self.tools.replies = ['{"clashes": [{"work_item": "DE-1", "clash": true, "risk": "high", "pick": "DE-1", "why": "a"}, {"work_item": "DE-3", "clash": true, "risk": "low", "pick": "DE-3", "why": "b"}]}']
         run = self.look()
         self.assertEqual(run.stands, "wait")
         run = self.engine.answer(run, "DE-1 holds")

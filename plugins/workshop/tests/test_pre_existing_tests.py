@@ -583,10 +583,10 @@ exit 0
             self.tools.replies[:] = [json.dumps(self.drafts_of(id, duplicate="cmd:err-42"))]
             return followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": id, "summary": f"An old fault {id}"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})
 
-        self.assertEqual((file("F1")["ticket"], self.held()), ("cmd:err-42", []))
+        self.assertEqual((file("F1")["work_item"], self.held()), ("cmd:err-42", []))
         self.assertIn("- cmd:err-42: Rows go missing\n", self.tools.asked[-1]["prompt"])
         source.move("cmd:err-42", "merged")
-        self.assertEqual((file("F2")["ticket"], len(self.held())), ("md:keep-the-last-row", 1))
+        self.assertEqual((file("F2")["work_item"], len(self.held())), ("md:keep-the-last-row", 1))
         self.assertNotIn("err-42", self.tools.asked[-1]["prompt"])
 
     def test_no_work_item_means_it_blocks_after_one_try(self):
@@ -610,7 +610,7 @@ exit 0
         self.engine.store.save(reply)
         filed = lambda run: followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": "F1", "summary": "An old fault"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})  # noqa: E731
         self.tools.replies[:] = [json.dumps(self.drafts_of())]
-        self.assertEqual(filed(reply)["ticket"], self.held()[0].stem)
+        self.assertEqual(filed(reply)["work_item"], self.held()[0].stem)
         self.assertIn("Taken over from old-bug", self.held()[0].read_text(encoding="utf-8"))
         reply.pr = "https://github.com/acme/repo/pull/2"
         with self.assertRaisesRegex(ToolError, "no single delivery run"):
@@ -699,7 +699,7 @@ exit 0
                         continue
                     break
                 (work_item,) = self.held()
-                self.assertEqual((entry["ticket"], [d["ticket"] for d in followups.old_faults(self.engine, self.run_)]), (work_item.stem, [work_item.stem]))
+                self.assertEqual((entry["work_item"], [d["work_item"] for d in followups.old_faults(self.engine, self.run_)]), (work_item.stem, [work_item.stem]))
 
 
 class OnGitHub(Old):
