@@ -8,6 +8,7 @@ import random
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -16,14 +17,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from board_fakes import event  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools, to_draft  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
-from workshop.boardview import doing, run_style, stage_state  # noqa: E402
+from workshop.boardview import WORK, doing, run_style, stage_state  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.engine_landing import PROD_CHECK  # noqa: E402
 from workshop.events import ended_as, render  # noqa: E402
-from workshop.features import shipped  # noqa: E402
+from workshop.features import shipped, week_figures  # noqa: E402
 from workshop.features.hide_tokens import HIDDEN  # noqa: E402
 from workshop.learn import ledger  # noqa: E402
-from workshop.stats import _shadow, stats_data  # noqa: E402
+from workshop.outcomes import merged_prs  # noqa: E402
+from workshop.stats import _outcomes, _shadow, shadow_verdicts, stats, stats_data  # noqa: E402
 from workshop.store import FORMAT, Run, Store, run_fields, run_from, write_json  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 
@@ -411,6 +413,21 @@ def figures(events):
     return picked | {"waits": waits, "shadow": _shadow(events), "shipped": sorted((one.key, one.event["type"], _cost(one)) for one in shipped.delivered(events)), "ledger": {key: one["state"] for key, one in ledger(events, "r").items()}}
 
 
+MONDAY = int(datetime(2026, 12, 21, tzinfo=UTC).timestamp())
+DAY = 86400
+
+
+def at(when, kind, key, **fields):
+    return event(kind, key, at=f"{datetime.fromtimestamp(when, UTC):%Y-%m-%dT%H:%M:%SZ}", **fields)
+
+
+def merge_figures(events):
+    """Each figure on the count or time of merges: in `workshop stats`, the week figures and the cost of the leads."""
+    data = stats_data(events)
+    finish = [(one["now"], one["before"]) for one in week_figures.rows(events, MONDAY, WORK) if one["question"] == "finish"]
+    return {"prs": [(m.key, m.at) for m in merged_prs(events)], "months": _outcomes(events), "finish": finish} | {name: data[name] for name in ("send_backs_per_merged", "merged_without_approval", "lead_cost_per_merged")}
+
+
 def _cost(one):
     return sum(e["usd"] for e in one.spent)
 
@@ -434,9 +451,78 @@ class Readers(unittest.TestCase):
         self.assertEqual(figures(log(True)), self.FIGURES)
         self.assertEqual(stats_data(log(True)), stats_data(log(False)))
 
+    def test_any_log_gives_the_same_stats_with_and_without_the_field(self):
+        rng, pairs, seen = random.Random(1300), list(zip(log(False), log(True), strict=True)), 0
+        for _ in range(300):
+            when, old, new = MONDAY - 15 * DAY, [], []
+            for before_it, after_it in rng.choices(pairs, k=rng.randrange(60)):
+                when += rng.randrange(DAY // 4)
+                same = {"key": "prep-" * before_it["key"].startswith("prep-") + rng.choice("12345"), "at": at(when, "claimed", "1")["at"]}
+                old.append(before_it | same)
+                new.append(after_it | same)
+            self.assertEqual(stats(new), stats(old))
+            self.assertEqual(json.dumps(stats_data(new)), json.dumps(stats_data(old)))
+            self.assertEqual(week_figures.rows(new, MONDAY, WORK), week_figures.rows(old, MONDAY, WORK))
+            seen += sum(a != b for a, b in zip(old, new, strict=True))
+        self.assertGreater(seen, 200)
+
     def test_an_event_is_read_by_its_field_and_an_older_line_by_its_shape(self):
         self.assertEqual([ended_as(e) for e in log(True) if "outcome" in e and e["type"] != "finding"], ["swept", "released", "merged", "dropped", "dropped", "merged", "reviewed", "reviewed", "reviewed", "analysed", "analysed", "merged"])
         self.assertEqual([ended_as(event(kind, **fields)) for kind, fields in (("landed", {"state": "merged"}), ("landed", {"state": "closed"}), ("dropped", {}), ("swept", {}), ("finished", {"pipeline": "analysis"}), ("finished", {"pipeline": "ticket"}), ("merged", {}), ("finding", {"outcome": "dropped"}))], ["merged", "dropped", "dropped", "swept", "analysed", "", "", ""])
+
+    def waits(self, kind, **fields):
+        return figures([event("stop", reason="x"), event(kind, **fields), event("intervened", what="retry", step="")])["waits"][1]
+
+    def shadow(self, kind, **fields):
+        return [said for *_, said in shadow_verdicts([event("claimed"), event("shadow", step="handover", verdict="passes", head="h"), event(kind, **fields)])]
+
+    def reports(self, **fields):
+        found = figures([event("claimed"), event("spent", step="build", model="m", usd=1.0, tokens_in=1, tokens_out=1, turns=1, minutes=1.0), event("finished", pr="", **fields)])
+        return found["analysis"]["finished"], found["tickets_finished"]
+
+    def test_each_reader_follows_the_outcome_where_the_older_fields_say_another_end(self):
+        self.assertEqual((self.waits("landed", state="merged", outcome="reviewed"), self.waits("swept", outcome="dropped")), (1, 0))
+        self.assertEqual((self.shadow("landed", state="merged", outcome="dropped"), self.shadow("landed", state="closed", outcome="merged")), (["false"], []))
+        self.assertEqual((self.reports(pipeline="ticket", outcome="analysed"), self.reports(pipeline="analysis", outcome="reviewed")), ((1, 0), (0, 1)))
+
+    def test_no_outcome_is_read_by_the_older_fields_and_an_unknown_word_is_no_known_end(self):
+        for more in ({}, {"outcome": None}):
+            with self.subTest(more):
+                self.assertEqual((self.waits("landed", state="merged", **more), self.shadow("landed", state="closed", **more), self.reports(pipeline="analysis", **more)), (0, ["false"], (1, 0)))
+        new = {"outcome": "archived"}
+        self.assertEqual((self.waits("landed", state="merged", **new), self.shadow("landed", state="closed", **new), self.reports(pipeline="analysis", **new)), (1, [], (0, 1)))
+
+    def test_a_dropped_finding_ends_no_run(self):
+        finding = next(e for e in log(True) if e["type"] == "finding") | {"key": "1"}
+        self.assertEqual(figures([event("stop", reason="x"), finding, event("intervened", what="retry", step="")])["waits"], (1, 1))
+        self.assertEqual(list(shadow_verdicts([event("claimed"), event("shadow", step="handover", verdict="passes", head="h"), finding])), [])
+
+    def test_a_merge_not_yet_in_prod_counts_at_the_time_it_merged(self):
+        merged = MONDAY - 7 * DAY - 3600  # late on a Sunday, and first seen on the Monday
+        lead = at(merged, "spent", "lead", step="principal", model="m", usd=6.0, tokens_in=1, tokens_out=1, turns=1, minutes=1.0) | {"repo": "workshop"}
+        found = merge_figures([at(merged - 7200, "claimed", "1"), lead, at(merged + 7200, "merged", "1", by="me", approved=True, merged_at=merged), at(merged + 7300, "deployed", "1", environment="preprod")])
+        self.assertEqual((found["prs"], found["finish"]), ([("1", merged)], [(round(1 / 7, 4), 0), (2, None)]))
+        self.assertEqual(found["send_backs_per_merged"], {"2026-12-07": {"merged": 1, "send_backs": 0, "per_ticket": 0}})
+        self.assertEqual(found["lead_cost_per_merged"], {"2026-12-07": {"merged": 1, "usd": 6.0, "per_ticket": 6.0}})
+
+    def test_no_merge_is_counted_or_timed_from_an_outcome(self):
+        rng, seen = random.Random(1300), 0
+        for _ in range(200):
+            events, merges = [], []
+            for key in map(str, range(rng.randrange(8))):
+                when = MONDAY - rng.randrange(1, 15 * DAY)
+                events.append(at(when, "claimed", key))
+                for kind in rng.choices(("merged", "landed", "dropped", "posted", "finished", "deployed"), k=rng.randrange(5)):
+                    when += rng.randrange(1, DAY)
+                    known = when - rng.randrange(DAY) if rng.random() < 0.7 else None
+                    events.append(at(when, kind, key, **{"merged": {"merged_at": known, "approved": False}, "landed": {"state": rng.choice(("merged", "closed"))}}.get(kind, {})))
+                    merges += [(key, known or when)] if kind == "merged" else []
+            events.sort(key=lambda e: e["at"])
+            told = [e | {"outcome": rng.choice(("merged", "released", "dropped", "reviewed", "archived", None))} for e in events]
+            self.assertEqual(sorted(merge_figures(told)["prs"]), sorted(merges))
+            self.assertEqual(merge_figures(told), merge_figures(events))
+            seen += len(merges)
+        self.assertGreater(seen, 200)
 
     def test_workshop_events_lists_the_field_on_each_event_that_ends_a_run(self):
         listed = {part.split("`")[1] for part in render().split("\n## ") if "`outcome` | sometimes" in part}
