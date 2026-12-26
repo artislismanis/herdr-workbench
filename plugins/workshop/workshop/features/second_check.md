@@ -1,6 +1,6 @@
 ## The second check
 
-Workshop can start the second check of a risky PR itself. A fresh agent reads the work item and the diff at one commit. Turn it on for each repo, with the risks you want:
+Workshop can start the second check of a risky PR itself. A fresh agent reads the work item and the diff at one commit. It also gets [your answers to the run](#the-answers-a-check-reads). Turn it on for each repo, with the risks you want:
 
 ```toml
 [repos.my-app]
@@ -16,6 +16,25 @@ No check starts while the run is fixing a conflict with its base. That lasts unt
 A `restack` step holds the check until the step ends. A separate `fix-conflict` run does not hold the check of a finished run. While a conflict holds a check, `workshop explain` says so. A check already running when workshop finds the conflict goes on.
 
 It works in a checkout of its own, which goes when it ends. Where `read_only_token_file` is set, it gets that token.
+
+### The answers a check reads
+
+The run that built the change can have asked you things. The prompt holds each question with your answer. Your answer counts above a line of the work item. A finding that goes against it is a `note` that quotes it. A fault that no answer speaks of keeps its kind.
+
+These count as an answer:
+
+- Your pick or your words at the gate of a plan.
+- Your words where an agent, a review or an unclear work item asks you. A comment on the work item counts there too.
+
+A bare `approve`, `retry` or `override` does not count. Nor do words at a step that failed, or one out of rounds or budget.
+
+Workshop reads them from `answers.jsonl` in its state folder. Each entry there has its sender in `by`, and `asked` is true where the stop asked you something. An entry needs `person` and true to count. Text of the Principal, the Operator, workshop or an agent never counts.
+
+- Answers from before a restart still count.
+- Where you answered one question twice, the last answer counts.
+- A question that names a hidden test gives way to a fixed line.
+- With no such answer, the prompt has no extra text.
+- Where workshop can't read the file, the check starts with no answers and logs `check_failed`.
 
 ### Deny rules of a checker
 
@@ -63,7 +82,7 @@ The record also holds each finding workshop turned into a note. Workshop adds th
 
 - A PR that isn't open yet gets them as it opens.
 - When workshop writes the PR text again, it adds them again. A note you take out stays out until then.
-- A finding the checker filed as a `note` stays in its report alone.
+- A finding the checker filed as a `note` stays in its report alone. One that goes against your answer is such a note.
 - Where the edit fails, the verdict still counts. The next tick tries again.
 
 A broken `second-checks.json` stops every new check. One that holds `[]` or `null` is broken too. Where the check is on, no PR merges without a person. Workshop tells you once and leaves the file for you to fix.
