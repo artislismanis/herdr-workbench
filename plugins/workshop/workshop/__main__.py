@@ -1,5 +1,5 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--over-cap] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places or your pick] | send-to <[repo/]key> <step> "<note>" | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] | rethink <[repo/]key> [note] | override <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh [--now]] | session-token | label-check | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--over-cap] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places or an option] | send-to <[repo/]key> [<step>] "<note>" | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] | rethink <[repo/]key> [note] | override <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh [--now]] | session-token | label-check | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -23,7 +23,7 @@ from .board import show
 from .boardview import DONE_HOURS, LISTED, Standing, Work, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor, Result
-from .engine_base import BASES, DROPPED
+from .engine_base import BASES, DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
@@ -341,7 +341,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             return 0
     if command == "reject" or command == "retry" and any(re.fullmatch(r"--to(=\S*)?", word) for word in argv):
         key, *_ = [*(word for at, word in enumerate(argv[1:], 1) if not word.startswith("--to") and argv[at - 1] != "--to"), "<[repo/]key>"]
-        print(f"workshop: nothing was sent. Run `workshop send-to {key} <step> \"<note>\"` to move a run to a step, or `workshop answer {key} \"<note>\"` for a gate with no step to go to.", file=sys.stderr)
+        print(f"workshop: nothing was sent. Run `workshop send-to {key} <step> \"<note>\"` to move a run to a step, or `workshop send-to {key} \"<note>\"` for a gate with no step to go to.", file=sys.stderr)
         if command == "reject" and acting.in_lead_tab(state_root()):  # an old click: features/without_me.md
             from .features.question_guard import to_the_box  # here, as `workshop update` loads no feature file
 
@@ -522,18 +522,22 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
 
         return question_guard.settle(engine, cfg, run, sent, words, act)
 
-    def fitting(sent: str) -> Run:
+    def fitting(sent: str, said: str = "") -> Run:
         """The run as it stands once the command holds the lock, where its stop takes this command."""
+        run = engine.store.find(argv[1])
+        allowed(run, lambda: stops.check(engine, run, sent, said=said))
+        return run
+
+    def allowed(run: Run, read: Callable[[], Any]) -> Any:
+        """What `read` gives. Where it refuses, the Principal also hears how to get a click."""
         from .features import question_guard  # here, as `workshop update` loads no feature file
 
-        run = engine.store.find(argv[1])
         try:
-            stops.check(engine, run, sent)
+            return read()
         except stops.Refused as refused:
             if question_guard.needs_click(engine, run):
                 raise stops.Refused(f"{refused.args[0]} {question_guard.to_the_box(f'{run.repo}/{run.key}')}") from None
             raise
-        return run
 
     try:
         if expected is None and (command in stops.HOLDS_ITS_STOP or command == "drop" and via == "board"):  # a board left open over an update sends none
@@ -616,12 +620,21 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                     return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
                 from .features import gate_pick  # here, so a feature that won't import stops no other command
 
-                waited(root, lambda: print(engine.explain(settle(fitting("approve"), "approve", " ".join(argv[2:]), lambda run: gate_pick.approve(engine, cfg, run, " ".join(argv[2:]))))))
+                def approve() -> None:
+                    run = fitting("approve")
+                    words = allowed(run, lambda: stops.agreed(engine, run, " ".join(argv[2:])))
+                    print(engine.explain(settle(run, "approve", words, engine.wait_on_data if words == DATA_WAIT else lambda run: gate_pick.approve(engine, cfg, run, words))))
+
+                waited(root, approve)
             case "send-to":
-                to, note = argv[2], " ".join(argv[3:])
-                waited(root, lambda: print(engine.explain(settle(fitting("send-to"), f"send-to {to}", note, lambda run: engine.send_to(run, to, note, accept_hooks=engine.person)))))
+                def send_to() -> None:
+                    run = fitting("send-to")
+                    to, note = allowed(run, lambda: stops.change(engine, run, argv[2], " ".join(argv[3:])))
+                    print(engine.explain(settle(run, f"send-to {to}".strip(), note, lambda run: engine.send_to(run, to, note, accept_hooks=engine.person) if to else engine.reject(run, note))))
+
+                waited(root, send_to)
             case "answer":
-                waited(root, lambda: print(engine.explain(settle(run := fitting("answer"), *stops.reply(engine, run, argv[2], "on the board" if via == "board" else "with workshop answer")))))
+                waited(root, lambda: print(engine.explain(engine.answer(fitting("answer", argv[2]), argv[2], where="on the board" if via == "board" else "with workshop answer"))))
             case "merge-listed":
                 waited(root, lambda: print(merge_listed(engine, cfg, engine.store.find(argv[1]))))
             case "merge-cancel":

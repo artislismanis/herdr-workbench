@@ -436,7 +436,7 @@ class Deploy(unittest.TestCase):
     def test_waiting_on_data_leaves_needs_you_and_keeps_the_work_item_open(self):
         self.merged("main", "## Release steps\n\n- Run the backfill\n")
         run = self.engine.land(self.delivered())
-        self.assertIn(("Waiting on data", "answer", "Waiting on data"), self.engine.choices(run)[0])
+        self.assertIn(("Waiting on data", "approve", "Waiting on data"), self.engine.choices(run)[0])
         run = self.engine.wait_on_data(run)
         check_work_items(self.engine)  # what each tick does
         run = self.engine.store.load("r", "7")

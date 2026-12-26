@@ -33,7 +33,7 @@ Ask the Principal to queue any work item. It opens a question box with the title
 
 ### Settling a gate on your click
 
-In the Principal, `approve`, `send-to`, `answer` and `decide` settle a gate only after your click. A CI or conflict fix that waits to push is a gate too. The command must send the option you picked, or the words you typed in the box. The box offers no merge. The board, your terminal and other sessions work without a click.
+In the Principal, `approve`, `send-to` and `decide` settle a gate only after your click. A CI or conflict fix that waits to push is a gate too. The command must send the option you picked, or the words you typed in the box. The box offers no merge. The board, your terminal and other sessions work without a click.
 
 - A typed number or yes settles nothing. It doesn't say which option you mean, so pick one.
 - As for a work item, the Principal can use a click once, within 24 hours.

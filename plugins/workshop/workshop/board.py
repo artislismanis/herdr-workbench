@@ -24,7 +24,7 @@ from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .card import joined, spell
-from .engine_base import BASES, CANCELLED, DROPPED, LANDED, LANDING, MERGING, PR_BODY, VERDICTS, usual
+from .engine_base import BASES, CANCELLED, DROPPED, LANDED, LANDING, MERGING, PR_BODY, VERDICTS, at_gate, usual
 from .merging import saved_landing
 from .pipeline import RISKS
 from .where import WHERE
@@ -34,7 +34,7 @@ from . import settle
 from .settle import SETTLED, SNOOZED, Hold
 from .stopcards import ACCEPTS_HOOKS, ANSWERS, APPLY_EDIT, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed, with_talk  # noqa: F401  # tests import some from here
 from .shell import ToolError
-from .stops import SAID_MOVED, mark
+from .stops import SAID_MOVED, mark, meant
 from .tools import HANDED_STOP
 from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
@@ -1157,6 +1157,8 @@ class Board:
                 self.drafts.pop((asking.key, asking.command, asking.stop), None)
                 run = next((r for r in self.runs if named(r) == asking.key), None)
                 wrote = (*asking.wrote, words) if typing else asking.wrote
+                if typing and not self.series and run and at_gate(run) and command.startswith("send-to"):
+                    command, words = meant(self.engine, run, words)
                 if command.startswith("send-to ") and typing and not self.series and run and (card := self.step_ask(run, words)):
                     self.open_from(asking, card._replace(wrote=wrote), typing, command)  # logged once a step is picked, and so sent
                     return

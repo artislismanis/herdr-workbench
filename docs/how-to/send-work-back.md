@@ -7,7 +7,7 @@ status: draft
 ---
 ## Sending work back
 
-`workshop send-to <key> <step> "<note>"` moves a run to a step you name. At a gate it takes any step before that gate. In your-review on a delivered run it takes any step. Both need a note. A gate is no target. A change you type at a gate goes to the step that gate names. At `approve` that is `tasks`. On the board, the change asks which step, if there is more than one. The step the gate names comes first. The board has no control for it in your-review. A proposal names no step, and nor do some gates. Say your no there with `workshop answer <key> "<note>"`.
+`workshop send-to <key> <step> "<note>"` moves a run to a step you name. At a gate it takes any step before that gate. In your-review on a delivered run it takes any step. Both need a note. A gate is no target. A change you type at a gate goes to the step that gate names. At `approve` that is `tasks`. On the board, the change asks which step, if there is more than one. The step the gate names comes first. The board has no control for it in your-review. A proposal names no step, and nor do some gates. Say your no there with the note alone, in quotes: `workshop send-to <key> "<note>"`.
 
 Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. A reviewer you send it back to starts over, so its own are renamed too. The next review is a first one. The branch's commits stay. From your-review it counts as a rework: the PR goes back to draft if you'd opened it.
 

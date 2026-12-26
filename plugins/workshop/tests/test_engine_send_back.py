@@ -168,7 +168,7 @@ class SendBack(Case):
     def test_a_proposals_no_takes_no_step(self):
         run = self.at_gate()
         run.current["proposals"] = True
-        with self.assertRaisesRegex(KeyError, "takes no step. Say it with `workshop answer"):
+        with self.assertRaisesRegex(KeyError, "takes no step. Say it with `workshop send-to"):
             self.engine.reject(run, "No", to="tasks")
 
     def test_the_boards_rounds_include_what_was_set_aside(self):

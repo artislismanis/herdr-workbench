@@ -940,12 +940,12 @@ class JsonOutput(unittest.TestCase):
         with cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             return main(list(argv)), out.getvalue(), err.getvalue()
 
-    def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
+    def test_a_plan_gates_option_by_its_label_approves_it(self):
         engine = mock.Mock()
         engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, stands="wait", step=1)
-        engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "answer")
-        code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
+        engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "send-to")
+        code, _, _ = self.run_main("approve", "1", "accept it", engine=engine)
         self.assertEqual(code, 0)
         engine.approve.assert_called_once()
         engine.answer.assert_not_called()
@@ -955,7 +955,7 @@ class JsonOutput(unittest.TestCase):
         engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, stands="wait")
         with cli_patch("waited",side_effect=lambda root, work: work()):
-            code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)
+            code, _, _ = self.run_main("approve", "1", "waiting on data", engine=engine)
         self.assertEqual(code, 0)
         engine.wait_on_data.assert_called_once_with(engine.store.find.return_value)
         engine.reject.assert_not_called()

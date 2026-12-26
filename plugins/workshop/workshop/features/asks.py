@@ -572,6 +572,10 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
     choice = spelled(one, choice)
     if choice == "talk":  # the card's own row, spelled out
         return engine.dispatch("talk", one.ref)
+    if one.run and at_gate(one.run) and one.cards and one.cards[0].command.startswith("send-to") and choice != "yes" and not choice.isdecimal():
+        command, words = stops.meant(engine, one.run, choice)
+        if command == "approve":  # `Waiting on data` or `places:`, which are no option of the card
+            return send(engine, cfg, one, command, words, choice)
     if len(one.cards) > 1:
         return send_series(engine, cfg, one, choice)
     found = option(one, choice)

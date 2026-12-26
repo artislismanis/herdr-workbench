@@ -46,7 +46,7 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo. Each kind of stop
 | Kind of stop | Commands |
 | --- | --- |
 | A gate | `approve`, `send-to` |
-| A gate that names no step for a change | `approve`, `send-to`, `answer` |
+| A gate that names no step for a change | `approve`, `send-to` |
 | A question | `answer` |
 | A question a review asks before it ends | `answer`, `send-to` |
 | A question a step ends with | `answer`, `retry`, `override`, `send-to` |
@@ -61,7 +61,7 @@ Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any 
 - An agent at a prompt in its pane takes no `answer`. Ask the person to answer the prompt there. Where the prompt stopped the run, it then carries on by itself. At any other stop, send the words again, `retry` included.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `override`. To end the run, use `drop`.
-- A gate ends with `approve`, or with a change: `workshop send-to <repo>/<key> <step> "<note>"`. A change with no step to go to, or a no to a proposal, goes with `answer`.
+- A gate ends with `approve`, or with a change: `workshop send-to <repo>/<key> <step> "<note>"`. Where the gate names no step, leave the step out: `workshop send-to <repo>/<key> "<note>"`. At a sweep proposal, the note `n` skips it. `approve` also takes the label of an option that says yes. It takes `Waiting on data` at a `release` gate or at checks left after the merge. At an analysis, it takes a `places:` line. No gate takes `answer`.
 - On a failure, `send-to` takes an earlier or a later step. Some choices in `explain --json` have a step of their own. Put it after the key. Where someone else pushed, `retry` goes on from the PR's head. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `override` needs an agent, command or proof step, or a stopped `ci` watch.
 - A run that wants a protected file changed stops for `apply-edit`. No session can run that for the person. Tell them to press "a" on the board and pick the first row. That opens a terminal, where they read the diff and type "yes". `retry` sends a note and leaves the diff unapplied, even where the note says "apply".
 - A hold from `workshop hold <repo>/<key> <reason>` keeps the tick off a stopped run. It ends with `workshop hold off <repo>/<key>`, or once an act sets the run going. `hold_reason` in `status --json` gives the reason.

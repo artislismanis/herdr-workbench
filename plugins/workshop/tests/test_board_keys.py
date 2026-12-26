@@ -1673,7 +1673,7 @@ class Keys(unittest.TestCase):
     def test_agreeing_with_them_all_is_one_go(self):
         self.many()
         self.board.press(10)
-        self.assertEqual(self.sent(), ("answer", "r/1", "Call it --whisper? Call it --whisper. Short.\nAdd -w? Add -w. Quick to type."))
+        self.assertEqual(self.sent(), ("send-to", "r/1", "Call it --whisper? Call it --whisper. Short.\nAdd -w? Add -w. Quick to type."))
 
     def test_an_answer_says_which_repo_when_two_share_the_key(self):
         self.store.save(dataclasses.replace(run("1", "finished"), repo="another"))
@@ -1686,7 +1686,7 @@ class Keys(unittest.TestCase):
         self.many()
         self.board.press(10)
         self.type_in("no short form")
-        self.assertEqual(self.sent(), ("answer", "r/1", "Call it --whisper? Call it --whisper. Short.\nAdd -w? no short form"))
+        self.assertEqual(self.sent(), ("send-to", "r/1", "Call it --whisper? Call it --whisper. Short.\nAdd -w? no short form"))
 
     def test_esc_keeps_your_place_in_a_series(self):
         self.many()
@@ -1801,7 +1801,33 @@ class Keys(unittest.TestCase):
         self.assertIn("Close it", text)
         self.assertIn("Skip it", text)
         self.board.press(curses.KEY_DOWN)
-        self.assertEqual(self.sent(), ("answer", "r/1", "n"))
+        self.assertEqual(self.sent(), ("send-to", "r/1", "n"))
+
+    def test_what_you_type_at_a_gate_sends_a_yes_or_a_no(self):
+        steps = {
+            "sweep-docs": {"id": "decide", "kind": "gate", "report": "write-up", "proposals": True},
+            "analysis": {"id": "approve", "kind": "gate", "report": "write-up", "go": "Post it", "then": {"REJECTED": {"goto": "write-up"}}},
+            "ticket": {"id": "release", "kind": "gate", "report": "write-up", "go": "They're done"},
+        }
+        self.board.engine.proposal.return_value = "Why: Already done."
+        self.board.engine._proposals.return_value = [{"action": "close", "key": "3", "why": "Already done."}]
+        for pipeline, typed, sent in (
+            ("sweep-docs", "skip it", ("send-to", "r/1", "n")),
+            ("sweep-docs", "Close it", ("approve", "r/1")),
+            ("sweep-docs", "Keep it", ("send-to", "r/1", "Keep it")),
+            ("analysis", "places: none", ("approve", "r/1", "places: none")),
+            ("analysis", "Post it", ("approve", "r/1")),
+            ("ticket", "waiting on data", ("approve", "r/1", "Waiting on data")),
+            ("ticket", "It failed", ("send-to", "r/1", "It failed")),
+        ):
+            with self.subTest(pipeline=pipeline, typed=typed):
+                made = {"name": pipeline, "steps": [{"id": "investigate", "kind": "agent"}, {"id": "write-up", "kind": "agent"}, steps[pipeline]]}
+                self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=made, stands="wait", step=2, reason="Go on?"))
+                self.board.asking = self.board.seen = None
+                self.board.reload()
+                self.board.press(ord("a"))
+                self.type_in(typed)
+                self.assertEqual(self.sent(), sent)
 
     def at_a_push_decision(self):
         steps = [{"id": "fix-conflict", "kind": "agent"}, {"id": "ci", "kind": "ci"}]
@@ -1814,10 +1840,10 @@ class Keys(unittest.TestCase):
         self.at_a_push_decision()
         self.assertEqual(self.sent(), ("approve", "r/1"))
 
-    def test_words_at_a_push_decision_go_as_your_answer(self):
+    def test_words_at_a_push_decision_go_as_your_no(self):
         self.at_a_push_decision()
         self.type_in("keep five")
-        self.assertEqual(self.sent(), ("answer", "r/1", "keep five"))
+        self.assertEqual(self.sent(), ("send-to", "r/1", "keep five"))
 
     def test_a_learned_proposals_card_shows_the_runs_it_comes_from(self):
         self.question()
@@ -1900,7 +1926,7 @@ class Keys(unittest.TestCase):
         self.at_gate()
         self.board.press(ord("a"))
         self.type_in("call it --whisper")
-        self.assertEqual(self.sent(), ("answer", "r/1", "call it --whisper"))
+        self.assertEqual(self.sent(), ("send-to", "r/1", "call it --whisper"))
 
     def test_a_question_needs_words(self):
         steps = [{"id": "plan", "kind": "agent"}]

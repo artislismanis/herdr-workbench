@@ -202,7 +202,7 @@ class Sends(Case):
         run = self.at("approve", "wait", "gated")
         run.current.pop("then")
         self.engine.save(run)
-        self.assertEqual(self.run_main("answer", "repo/DE-1", "Split it", **TERMINAL)[0], 0)
+        self.assertEqual(self.run_main("send-to", "repo/DE-1", "Split it", **TERMINAL)[0], 0)
         self.assertEqual((self.now_at(), self.sent()), (("stop", "approve"), []))
 
     def test_a_fix_at_a_stopped_security_review_goes_to_the_build(self):

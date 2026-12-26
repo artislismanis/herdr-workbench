@@ -106,7 +106,7 @@ class Gate(Paged):
                 run = self.to_gate(self.start_as(key), REPORT.replace("slite: Data/Caching, for the team", SPEND))
                 with self.assertRaisesRegex(KeyError, r"page/index\.html is missing"):
                     if places == "typed":
-                        self.engine.reject(run, f"places: wiki: Eng; {SPEND}")
+                        self.engine.approve(run, f"places: wiki: Eng; {SPEND}")
                     else:
                         self.engine.approve(run, places and f"wiki: Eng;{SPEND}")
                 run = self.engine.store.find(key)

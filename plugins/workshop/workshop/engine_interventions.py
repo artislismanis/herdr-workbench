@@ -107,12 +107,13 @@ class Interventions:
     def _act(self, run: Run, word: str, note: str) -> Run | None:
         """What a comment asks for, or nothing where it answers a question."""
         step, words = [*note.split(None, 1), "", ""][:2]
-        if word == "refused" or word == "send-to" and not step:
-            stops.check(self, run, "send-to", self.command)
-            raise stops.Refused(f"Nothing was done. Write `{self.command} send-to <step> <note>` to move the run to a step.")
+        if old := word == "refused":
+            word = "send-to"
         stops.check(self, run, word, self.command)
         if word in stops.TAKES and at_gate(run):
             raise stops.Refused(f"A comment settles no gate, so nothing was done. Use {stops.ways(self, run)}.")
+        if word == "send-to" and (old or not step):
+            raise stops.Refused(f"Nothing was done. Write `{self.command} send-to <step> <note>` to move the run to a step.")
         if word in ("approve", "answer") and not stops.kind(run):
             raise stops.Refused(f"{run.key} isn't stopped, so nothing was done.")
         if word == "answer":
@@ -161,7 +162,7 @@ class Interventions:
             return not (kind in ("gate", "ci") and run.stands == "wait")
         if command == "override":
             return kind in PASSABLE or self._watching_stopped(run)
-        return command != "send-to" or bool(self.nameable(run))
+        return command != "send-to" or stops.kind(run) == stops.OPEN_GATE or bool(self.nameable(run))
 
     def prompt_up(self, run: Run, retry: bool = False) -> bool:
         """Whether the agent your words would go to sits at a prompt in its pane, where herdr refuses them. With `retry`, the agent the step would start again in."""
@@ -597,10 +598,12 @@ class Interventions:
         return run
 
     def approve(self, run: Run, places: str = "") -> Run:
-        """places, at an analysis report's gate, replaces where the report proposed it goes. At the gate of a plan it holds the options picked."""
+        """places, at an analysis report's gate, replaces where the report proposed it goes, and can start with `places:`. At the gate of a plan it holds the options picked."""
         from .features import gate_pick  # here, as `workshop update` loads no feature file
 
         step = self._at_gate(run)
+        if run.analysing and places.strip().lower().startswith(PLACES_ANSWER):
+            places = places.strip()[len(PLACES_ANSWER):]
         answer = gate_pick.settled(self, run, places)
         run.on_data = False
         if step["kind"] == "ci":
@@ -730,6 +733,8 @@ class Interventions:
                 return f"{name} has no PR, which {to} needs."
             if stuck := next((step["id"] for step in before if step["kind"] not in PASSABLE and step is not run.current), ""):
                 return f"{name} can't go past {stuck}, which no pass by hand can take."
+        if stops.kind(run) == stops.OPEN_GATE and not valid:
+            return f"{name} takes no step, so nothing was done. Put your note in quotes: `workshop send-to {name} {stops.NOTE}`"
         return f"{name} can't be sent to {to}. Choose from: {', '.join(valid) or 'none'}. The step comes first, then the note."
 
     def send_to(self, run: Run, to: str, note: str = "", accept_hooks: bool = False) -> Run:
@@ -746,7 +751,7 @@ class Interventions:
                     raise KeyError(f"{name} is stopped at {to}. `workshop retry {name}` runs it again")
                 use, but = stops.lead(self, run)
                 raise KeyError(f"{name} is stopped at {to}. {use} {stops.ways(self, run, but=('send-to', *but))}")
-        valid = list(dict.fromkeys(filter(None, [own, *back, *self.ahead(run)])))
+        valid = [] if at_gate(run) and run.current.get("proposals") else list(dict.fromkeys(filter(None, [own, *back, *self.ahead(run)])))
         if to not in valid:
             raise KeyError(self._no_way(run, to, valid))
         if gated:
@@ -767,8 +772,6 @@ class Interventions:
     def reject(self, run: Run, note: str, to: str = "") -> Run:
         if run.current and run.current.get("rules"):
             to = to or run.current["report"]
-        if run.analysing and not to and note.strip().lower().startswith(PLACES_ANSWER):  # the one typed answer at the report's gate that isn't a no
-            return self.approve(run, note.strip()[len(PLACES_ANSWER):])
         if to:
             return self._send_back(run, note, to)
         step = self._at_gate(run)
@@ -801,7 +804,7 @@ class Interventions:
         who = who or self._by()
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
-            raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no step. Say it with `workshop answer {run.repo}/{run.key}`")
+            raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no step. Say it with `workshop send-to {run.repo}/{run.key} {stops.NOTE}`")
         afresh = what == "rethink" and to == "tasks"  # a new plan, which the step the run stopped at may be making
         own = bool(gate and gate.get("rules") and to == gate["report"])  # the step a rule held, whichever it is
         if not afresh and not own and to not in (valid := self.targets(run)):
@@ -1094,10 +1097,10 @@ class Interventions:
                 try:
                     found = self._proposals(run)[run.sent]
                 except (OSError, ValueError, IndexError) as failed:  # said in the text, as a print would draw over the board
-                    return [], f"proposals.json can't be read, so drop the run: {failed}", "answer"
+                    return [], f"proposals.json can't be read, so drop the run: {failed}", on_change(run)
                 go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "decision": "Remove it" if found.get("remove") else "Write it", "skip": "Fine"}[found["action"]]
-                return [(go, "approve", ""), ("Skip it", "answer", "n")], step.get("change", "Say what to change"), "answer"
-            data = [(DATA_WAIT, "answer", DATA_WAIT)] if step["id"] in DATA_GATES and not run.on_data else []
+                return [(go, "approve", ""), ("Skip it", "send-to", "n")], step.get("change", "Say what to change"), on_change(run)
+            data = [(DATA_WAIT, "approve", DATA_WAIT)] if step["id"] in DATA_GATES and not run.on_data else []
             change = f"Say what to change, or `{PLACES_ANSWER}` then where it goes instead" if run.analysing else step.get("change", "Say what to change")
             return [(step.get("go", "Accept it"), "approve", ""), *data], change, on_change(run)
         if run.stands == "wait" and step.get("kind") == "ci":

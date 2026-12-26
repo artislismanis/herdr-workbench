@@ -2,11 +2,13 @@
 
 import hashlib
 import re
+import shlex
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from .engine_base import DATA_WAIT, at_gate, fix_step, usual
+from .card import bare, spell
+from .engine_base import DATA_GATES, DATA_WAIT, PLACES_ANSWER, at_gate, fix_step, on_change, usual
 from .reason_codes import own_code
 from .store import Run
 
@@ -23,7 +25,7 @@ EDIT = "A diff to a protected file"
 PAGE = "A page that waits to be published"
 FITS = {
     GATE: ("approve", "send-to"),
-    OPEN_GATE: ("approve", "send-to", "answer"),
+    OPEN_GATE: ("approve", "send-to"),
     QUESTION: ("answer",),
     REVIEW_QUESTION: ("answer", "send-to"),
     STEP_QUESTION: ("answer", "retry", "override", "send-to"),
@@ -34,6 +36,7 @@ FITS = {
 }
 QUEUED = ("retry", "send-to")  # what a run whose answer waits for a free slot takes, though it isn't stopped
 TAKES = {"approve": "", "send-to": '<step> "<note>"', "answer": '"<text>"', "retry": '"<note>"', "override": '"<note>"', "apply-edit": "", "published": '<publisher> "<link>"'}  # a command that isn't here keeps its own rules
+NOTE = '"<note>"'  # all that `send-to` takes at a gate that names no step
 IN_COMMENTS = ("answer", "retry", "override", "send-to")  # a comment settles no gate
 HOLDS_ITS_STOP = ("approve", "send-to", "answer", "retry", "override", "merge-listed")  # each takes the stop as it starts
 NO_STOP = "none"
@@ -111,15 +114,78 @@ def only_fitting(choices: Callable[[Any, Run], Choices]) -> Callable[[Any, Run],
     return offered
 
 
-def reply(engine: Any, run: Run, text: str, where: str) -> tuple[str, str, Callable[[Run], Run]]:
-    """What `workshop answer` sends: the command, the words and the act. A gate with no step to go to takes a label of its card, or the words as a no."""
-    if not at_gate(run):
-        return "answer", text, lambda run: engine.answer(run, text, where=where)
-    said = text.strip().lower()
-    if run.current["kind"] == "gate" and said == DATA_WAIT.lower():
-        return "answer", DATA_WAIT, engine.wait_on_data
-    command, words = next(((command, words) for label, command, words in engine.choices(run)[0] if label.strip().lower() == said), ("answer", text))
-    return ("approve", "", engine.approve) if command == "approve" else ("answer", words, lambda run: engine.reject(run, words))
+def line(run: Run, command: str, words: str) -> str:
+    """A command as you would type it, with the words as one argument."""
+    said = f'"{words}"' if not re.search(r'["$`\\!]', words) else shlex.quote(words)
+    return " ".join(["workshop", *spell(command, f"{run.repo}/{run.key}"), *[said] * bool(words)])
+
+
+def takes_places(run: Run) -> bool:
+    return run.analysing and at_gate(run) and not run.current.get("rules")
+
+
+def option(engine: Any, run: Run, text: str) -> tuple[str, str] | None:
+    """The command and the words of the option that was typed at a gate, by its label. `Waiting on data` and `places:` count as one."""
+    from .features.asks import choices_of, plain  # here, as `workshop update` loads no feature file
+    from .stopcards import cards  # it imports this file
+
+    said = plain(text)
+    if said == plain(DATA_WAIT) and run.current["id"] in DATA_GATES:  # no option once the run waits on data
+        return "approve", DATA_WAIT
+    if takes_places(run) and text.strip().lower().startswith(PLACES_ANSWER):
+        return "approve", text.strip()
+    for rows in (lambda: engine.choices(run)[0], lambda: [row[1:] for card in found for row in choices_of(card)] if len(found := cards(engine, run)) == 1 else []):
+        for label, command, words in rows():
+            if said in (plain(label), plain(bare(label)), plain(words)) and said:
+                return command, words
+    return None
+
+
+def meant(engine: Any, run: Run, text: str) -> tuple[str, str]:
+    """The command and the words for what was typed at a gate: an option, or else a change."""
+    return option(engine, run, text) or (on_change(run), text)
+
+
+def agreed(engine: Any, run: Run, text: str) -> str:
+    """The words `workshop approve` acts on, with none for a plain yes. Refuses words that aren't a yes, before anything changed."""
+    if not at_gate(run) or not text.strip():
+        return ""
+    from .features import gate_pick  # here, as `workshop update` loads no feature file
+
+    if found := option(engine, run, text):
+        if found[0] == "approve":
+            return found[1]
+        raise Refused(f"`{text}` isn't a yes at {run.repo}/{run.key}, so nothing was approved. Run `{line(run, *found)}`.")
+    if takes_places(run) or gate_pick.counts(run, run.current):  # bare places, or picks from several cards, which `Engine.approve` checks
+        return text
+    labels = " or ".join(f"`{label}`" for label, command, _ in engine.choices(run)[0] if command == "approve")
+    raise Refused(f"No option of {run.repo}/{run.key} says `{text}`, so nothing was approved. `approve` takes {labels} there. Use {ways(engine, run)}.")
+
+
+def change(engine: Any, run: Run, to: str, note: str) -> tuple[str, str]:
+    """The step and the note of a `send-to`. A gate that names no step takes a note alone, which comes where the step would. Refuses the words of a yes, before anything changed."""
+    alone = kind(run) == OPEN_GATE and not note.strip()
+    text = to if alone else note
+    if alone and (not text.strip() or text.strip().lower() in [step["id"] for step in run.pipeline["steps"]]):
+        raise Refused(f"Say what to change: {ways(engine, run, but=('approve',))}. Nothing was done.")
+    if not at_gate(run) or not text.strip():
+        return to, note
+    command, words = meant(engine, run, text)
+    if not command.startswith("send-to"):
+        raise Refused(f"`{text}` isn't a change at {run.repo}/{run.key}, so nothing was sent. Run `{line(run, command, words)}`.")
+    return ("", words) if alone else (to, note)
+
+
+def instead(engine: Any, run: Run, text: str) -> str:
+    """The command that does at this gate what `answer` was asked to do, or nothing where the words fit none."""
+    if kind(run) not in (GATE, OPEN_GATE) or not text.strip():
+        return ""
+    command, words = meant(engine, run, text)
+    try:
+        change(engine, run, words, "") if command == "send-to" else None
+    except Refused:  # the name of a step, which is no note
+        return ""
+    return f"`{line(run, command, words)}`"
 
 
 def ways(engine: Any, run: Run, mark: str = "", but: tuple[str, ...] = ()) -> str:
@@ -129,7 +195,8 @@ def ways(engine: Any, run: Run, mark: str = "", but: tuple[str, ...] = ()) -> st
     found = []
     for name in takes(engine, run):
         said = mark and name in IN_COMMENTS and not at_gate(run)
-        words = [mark, name, TAKES[name].replace('"', "")] if said else ["workshop", name, f"{run.repo}/{run.key}", TAKES[name]]
+        more = NOTE if name == "send-to" and kind(run) == OPEN_GATE else TAKES[name]
+        words = [mark, name, more.replace('"', "")] if said else ["workshop", name, f"{run.repo}/{run.key}", more]
         found += [f"`{' '.join(filter(None, words))}`"] * (name not in but)
     return " or ".join(filter(None, [", ".join(found[:-1]), *found[-1:]]))
 
@@ -149,11 +216,12 @@ def lead(engine: Any, run: Run, verb: str = "use") -> tuple[str, tuple[str, ...]
     return verb.capitalize(), ()
 
 
-def check(engine: Any, run: Run, command: str, mark: str = "") -> None:
-    """Refuses a command that doesn't fit the stop. For a person's command alone, as workshop answers and retries by itself too."""
+def check(engine: Any, run: Run, command: str, mark: str = "", said: str = "") -> None:
+    """Refuses a command that doesn't fit the stop. At a gate, `said` is what an `answer` had to say. For a person's command alone, as workshop answers and retries by itself too."""
     if not fits(engine, run, command):
         at, (use, but) = kind(run), lead(engine, run)
-        raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. {use} {ways(engine, run, mark, but)}.")
+        fit = instead(engine, run, said) if command == "answer" else ""
+        raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. {f'Run {fit}' if fit else f'{use} {ways(engine, run, mark, but)}'}.")
     if command in ("answer", "retry"):
         reach(engine, run, retry=command == "retry")
 

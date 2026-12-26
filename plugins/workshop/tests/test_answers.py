@@ -80,11 +80,11 @@ class Recording(Case):
             run = self.gate()
             run.current.pop("then")
             self.engine.save(run)
-            text = typed or self.engine.choices(run)[0][0][0]  # the option's own label
+            sent = ["send-to", "DE-1", typed] if typed else ["approve", "DE-1", self.engine.choices(run)[0][0][0]]  # the option's own label
             config = self.root / "config.toml"
             config.write_text("", encoding="utf-8")
             with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(self.root)}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main(["answer", "DE-1", text]), 0)
+                self.assertEqual(main(sent), 0)
             self.assertEqual((self.said(), len(acted(self.engine))), ([expected], 1))
 
     def test_what_nobody_typed_is_not_kept(self):

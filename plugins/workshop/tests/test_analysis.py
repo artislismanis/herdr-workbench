@@ -195,7 +195,7 @@ class Gate(Analysing):
         self.assertEqual((self.engine.store.files(run) / "places.md").read_text(), "slite: Data/Caching, for the team\n")
         self.assertEqual(run.landed, "done")
         other = self.to_gate(self.start_as("DE-2"))
-        self.engine.reject(other, "Places: confluence: ENG/Cache; slite: Data")  # typed on the board
+        self.engine.approve(other, "Places: confluence: ENG/Cache; slite: Data")  # typed on the board
         self.assertEqual((self.engine.store.files(other) / "places.md").read_text(), "confluence: ENG/Cache\nslite: Data\n")
         placed = [e for e in self.engine.store.events(other) if e["type"] == "placed"]
         self.assertEqual((placed[0]["places"], placed[0]["changed"]), (["confluence: ENG/Cache", "slite: Data"], True))

@@ -91,7 +91,7 @@ Each kind of stop takes the commands that fit it:
 | Kind of stop | Commands |
 | --- | --- |
 | A gate | `approve`, `send-to` |
-| A gate that names no step for a change | `approve`, `send-to`, `answer` |
+| A gate that names no step for a change | `approve`, `send-to` |
 | A question | `answer` |
 | A question a review asks before it ends | `answer`, `send-to` |
 | A question a step ends with | `answer`, `retry`, `override`, `send-to` |
@@ -102,7 +102,7 @@ Each kind of stop takes the commands that fit it:
 
 Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any the row lacks. It changes nothing and prints the commands that fit. The board, the cards and `/ai` comments go by the same table, which is `FITS` in `stops.py`.
 
-A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. It leaves out `send-to` where no step can be named. That goes for a sweep proposal, a gate after the merge or deploy, and a second check. A run that waits at a gate can't take `retry`. If no command is left, use `drop`.
+A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. A gate that names no step takes `send-to` with a note alone. At any other stop, workshop leaves out `send-to` where no step can be named, such as at a second check. A run that waits at a gate can't take `retry`. If no command is left, use `drop`.
 
 - The kind comes from the state, step and [reason code](run-files.md#what-reads-the-reason-code) of the run, never from the text of the stop.
 - A stopped agent step with the code `question` is one of two kinds. Where the step was still under way, it is a prompt in the pane. Else the step ended with a question. Any other run with `stop` in `held_as` is a failure.
@@ -112,11 +112,13 @@ A row is the most a stop takes. Workshop leaves out `override` where a pass by h
 
 `approve`, `send-to`, `answer`, `retry`, `override` and `merge-listed` check the stop again under the lock. So does `decide`. If the run has moved, they send nothing and say so. [An answer lands on one stop](../../plugins/workshop/workshop/features/asks.md#an-answer-lands-on-one-stop) says what counts as moved and what the board checks.
 
-`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-work-items), places replace where it goes, split by `;`. At the gate of a plan, you can add the words of [the option the plan is built on](../../plugins/workshop/workshop/features/gate_pick.md#your-pick-goes-to-the-next-agents). Any other words approve nothing.
+`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-work-items), places replace where it goes, split by `;`. At the gate of a plan, you can add the words of [the option the plan is built on](../../plugins/workshop/workshop/features/gate_pick.md#your-pick-goes-to-the-next-agents). The label of an option that says yes, such as `Start building`, works as a bare `approve`. At a `release` gate you can also give `Waiting on data`. The same goes for checks left after the merge. The run then moves to With people until you approve it. Any other words approve nothing.
 
 `workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 
-`workshop answer`: Answers an agent's question. Where the step ended with the question, it starts again with your words in its prompt. An agent still in its pane gets them there, unless [a prompt is up](#a-prompt-in-the-pane). If another step has to run first, your words wait for the step that asked. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
+`workshop send-to <key> "<note>"`: Says no at a gate that names no step for a change. Put the note in quotes. The run stops with your note. A sweep proposal is different. There `n` skips it for good. Any other note guides the agent.
+
+`workshop answer`: Answers an agent's question. Where the step ended with the question, it starts again with your words in its prompt. An agent still in its pane gets them there, unless [a prompt is up](#a-prompt-in-the-pane). If another step has to run first, your words wait for the step that asked. Every gate refuses it, and the message gives the `approve` or `send-to` for your words.
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 

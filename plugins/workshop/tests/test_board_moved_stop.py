@@ -453,7 +453,7 @@ class MovedStop(unittest.TestCase):
         self.board.follow["r/1"] = offer
         self.saved(step=1)
         self.enter()
-        self.assertEqual(self.board.asking.command, "answer")
+        self.assertEqual(self.board.asking.command, "send-to")
         self.assertEqual(self.board.follow["r/1"], offer)
 
     def test_a_queued_answer_that_goes_is_logged(self):

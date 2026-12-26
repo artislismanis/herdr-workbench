@@ -187,9 +187,9 @@ class Listed(unittest.TestCase):
             return run
 
         with mock.patch("workshop.engine.Engine.approve", autospec=True, side_effect=carried_on), mock.patch("workshop.engine.Engine.explain", return_value=""):
-            code, _, err = self.run_main("answer", "r/1", "accept it", via="board")
+            code, _, err = self.run_main("approve", "r/1", "accept it", via="board")
         self.assertEqual(code, 0, err)
-        self.assertEqual([(e["via"], e["choice"]) for e in self.decided()], [("card", "accept it")])
+        self.assertEqual([(e["via"], e["choice"]) for e in self.decided()], [("card", "approve accept it")])
 
     def test_a_command_that_fails_keeps_the_entry_and_logs_nothing(self):
         self.stop("1")
@@ -214,7 +214,7 @@ class Listed(unittest.TestCase):
     def test_an_answer_that_waited_never_lands_on_the_next_question(self):
         for command, step, reason, rival, words in (
             ("retry", 2, "The verify step failed.", ("retry", "r/1"), "yes"),
-            ("reject", 1, "Accept the plan?", ("answer", "r/1", "Split it"), "Split it"),
+            ("reject", 1, "Accept the plan?", ("send-to", "r/1", "Split it"), "Split it"),
         ):
             with self.subTest(command):
                 self.stop("1", stands="stop" if command == "retry" else "wait", step=step, reason=reason)

@@ -118,8 +118,10 @@ class Table(test_send_to.Sends):
                     self.assertEqual((bool(got), self.all_of_it()), (command in fit, before))
                     if not got:
                         self.assertIn(f"stopped at {kind[0].lower()}{kind[1:]}, which takes no `{command}`", err)
-                        for name in fit:
-                            self.assertIn(f"`{' '.join(filter(None, ['workshop', name, 'repo/DE-1', stops.TAKES[name]]))}`", err)
+                        gate = kind in (stops.GATE, stops.OPEN_GATE)
+                        for name in () if gate and command == "answer" else fit:  # there it names the one command for these words
+                            takes = stops.NOTE if name == "send-to" and kind == stops.OPEN_GATE else stops.TAKES[name]
+                            self.assertIn(f"`{' '.join(filter(None, ['workshop', name, 'repo/DE-1', takes]))}`", err)
 
     def test_a_comment_follows_the_table_too_and_settles_no_gate(self):
         for kind, fit in stops.FITS.items():
@@ -139,6 +141,15 @@ class Table(test_send_to.Sends):
                         self.assertIn(f"workshop {name} repo/DE-1" if name not in stops.IN_COMMENTS or "gate" in kind else f"`/ai {name} <", self.source.reports[-1])
                     self.comment(run, " ".join(["/ai", command, *words]))
                     self.assertEqual(len(self.source.reports), said + 1)
+
+    def test_a_send_to_comment_with_no_step_says_that_it_settles_no_gate(self):
+        for kind in (stops.GATE, stops.OPEN_GATE):
+            for text in ("/ai send-to", "/ai reject No"):
+                with self.subTest(kind=kind, text=text):
+                    self.setUp()
+                    self.comment(self.stand(kind), text)
+                    self.assertIn("A comment settles no gate, so nothing was done.", self.source.reports[-1])
+                    self.assertNotIn("answer", self.source.reports[-1])
 
     def test_a_changed_row_changes_all_four(self):
         with mock.patch.dict(stops.FITS, {stops.FAILURE: ("answer",), stops.QUESTION: ("retry", "override")}):
@@ -308,7 +319,7 @@ class Table(test_send_to.Sends):
         offered += re.findall(r"(?:workshop|`/ai) ([a-z-]+)", stops.ways(self.engine, run))
         found = {command for command in offered if command.partition(" ")[0] in stops.TAKES}
         if "send-to" in found:
-            found = found - {"send-to"} | {f"send-to {step}" for step in self.engine.nameable(run)}
+            found = found - ({"send-to"} if stops.kind(run) != stops.OPEN_GATE else set()) | {f"send-to {step}" for step in self.engine.nameable(run)}
         return sorted(found)
 
     def test_each_command_a_stop_names_works_there(self):
@@ -386,20 +397,20 @@ class Table(test_send_to.Sends):
         run = self.engine.store.find("repo/DE-1")
         self.assertEqual((run.code_before_hold, stops.kind(run), stops.takes(self.engine, run)), ("question", stops.STEP_QUESTION, stops.FITS[stops.STEP_QUESTION]))
 
-    def test_a_gate_with_no_step_to_name_takes_approve_and_answer_alone(self):
+    def test_a_gate_with_no_step_to_name_takes_approve_or_a_note_alone(self):
         for state in (("gated", "approve", {"merged_by": "them"}), ("gated", "approve", {"deployed": "preprod"}), ("sweep-docs", "decide", {})):
             with self.subTest(state=state):
                 run = self.walked(state[0], state[1], "wait", **state[2])
                 before = self.all_of_it()
                 code, _, err = self.run_main("send-to", "repo/DE-1", "tasks", "No", **TERMINAL)
                 self.assertEqual((code, self.all_of_it()), (1, before), err)
-                self.assertIn('takes no `send-to`. Nothing was done. Use `workshop approve repo/DE-1` or `workshop answer repo/DE-1 "<text>"`.', err)
+                self.assertIn('takes no step, so nothing was done. Put your note in quotes: `workshop send-to repo/DE-1 "<note>"`', err)
                 [card] = cards(self.engine, run)
                 options, _, typed = self.engine.choices(run)
                 named = {typed, card.command, *(command for _, command, _ in [*options, *card.options])}
-                self.assertEqual(named - {"drop-it"}, {"approve", "answer"})
+                self.assertEqual(named - {"drop-it"}, {"approve", "send-to"})
                 self.comment(run, "/ai send-to")
-                self.assertIn("takes no `send-to`", self.source.reports[-1])
+                self.assertIn('A comment settles no gate, so nothing was done. Use `workshop approve repo/DE-1` or `workshop send-to repo/DE-1 "<note>"`.', self.source.reports[-1])
 
     def test_a_retry_where_someone_else_pushed_is_logged_and_counted_as_one_retry(self):
         self.at("ci", phase="pushed", reason=f"The PR {MOVED}.", reason_code="changed", pr="https://github.com/o/r/pull/9")

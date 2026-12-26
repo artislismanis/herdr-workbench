@@ -28,7 +28,7 @@ A report can hold more than one card. The build starts only where each pick is t
 
 Workshop saves each question and the words of your pick in `answers.md`. It does so before the run leaves the gate. The test writer and the builder are told to treat that answer as settled.
 
-`workshop approve <key> <words>` takes only the words of the built-on option on the card as it stands. A pick from an old card starts no build.
+`workshop approve <key> <words>` takes the words of the built-on option on the card as it stands. A pick from an old card starts no build. The label `Start building` works as a bare `approve`. Any other option is refused, and the message gives the `send-to` for it.
 
 ## A work item that is being planned
 

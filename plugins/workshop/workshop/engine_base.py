@@ -390,7 +390,7 @@ def usual(run: Run) -> str:
 
 def on_change(run: Run) -> str:
     """The command for a change typed at the run's gate."""
-    return f"send-to {to}" if (to := usual(run)) else "answer"
+    return f"send-to {usual(run)}".strip()
 
 
 def _sorts_findings(step: dict[str, Any]) -> bool:
