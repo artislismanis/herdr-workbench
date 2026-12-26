@@ -402,6 +402,24 @@ class Gates(Box):
                 for label, sent in sends.items():
                     self.assertEqual("workshop approve" in sent, "Not this one" not in label, (label, sent))
 
+    def test_an_option_that_sends_the_plan_back_is_never_saved_as_a_yes(self):
+        """An agent words the options, so a no can be worded like the yes of the gate or of the plan."""
+        for first, second in (("Use the old one. Quick.", "Accept it."), ("Do X", "do x."), ("Drop the table", "Drop the table?"), ("Do X", "Do X (starts the build)"), ("Do X", "Do X")):
+            for built in ("Built on: 1\n", ""):
+                with self.subTest(second, built=built):
+                    self.gate()
+                    self.report(TWO.replace("Use the old one. Quick, but mixed.", first).replace("Add a table. Clean, but slower.", second).replace("Recommendation: 2", f"{built}Recommendation: 1"))
+                    box = self.told("r/1", "Go")
+                    said = self.click(box, box[1][1][0])
+                    self.assertIn("`workshop send-to r/1 ", said)
+                    self.assertEqual(self.settle("approve", "1", second)[0], [])
+                    if built:
+                        self.assertIn(f"`{shlex.join(['workshop', 'send-to', 'r/1', second])}`", said)
+                        self.assertEqual(self.settle("send-to", "1", second)[0], [("reject", second)])
+                    if built and first != second:
+                        self.assertIn(f"`{shlex.join(['workshop', 'approve', 'r/1', first])}`", self.click(box, box[1][0][0]))
+                        self.assertEqual(self.settle("approve", "1", first)[0], [("approve", first)])
+
     def test_clicks_on_several_questions_start_the_build_only_where_each_is_the_built_on_one(self):
         built = TWO.replace("Recommendation", "Built on: 2\nRecommendation")
         self.gate()

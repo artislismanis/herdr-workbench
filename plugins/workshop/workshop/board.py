@@ -1158,7 +1158,13 @@ class Board:
                 run = next((r for r in self.runs if named(r) == asking.key), None)
                 wrote = (*asking.wrote, words) if typing else asking.wrote
                 if typing and not self.series and run and at_gate(run) and command.startswith("send-to"):
-                    command, words = meant(self.engine, run, words)
+                    from .features import asks  # here, as `workshop update` loads no feature file
+
+                    try:
+                        command, words = meant(self.engine, run, words)
+                    except asks.UNREADABLE as failed:
+                        self.say(f"The card of {asking.key} can't be read, so nothing was sent: {failed}")
+                        return
                 if command.startswith("send-to ") and typing and not self.series and run and (card := self.step_ask(run, words)):
                     self.open_from(asking, card._replace(wrote=wrote), typing, command)  # logged once a step is picked, and so sent
                     return

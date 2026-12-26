@@ -168,6 +168,24 @@ class GateCommands(test_send_to.Sends):
         self.sends("approve", "Fix the total now")
         self.assertIn("A: Fix the total now.", (self.kept() / "answers.md").read_text(encoding="utf-8"))
 
+    def test_the_exact_words_of_a_no_never_say_the_yes_they_look_like(self):
+        for no in ("Fix the total now?", "fix the total now.", "Start building."):
+            with self.subTest(no):
+                self.gate("plan")
+                card = test_send_to.CARD.format("the total", "Built on: 1\n").replace("Keep the total, look again.", no)
+                (self.kept() / "tasks.md").write_text(f"## Decision\n\n{card}\nVERDICT: READY\n", encoding="utf-8")
+                self.assertIn(f'Run `workshop send-to repo/DE-1 tasks "{no}"`', self.refused("approve", no))
+                self.assertIn(f'Run `workshop send-to repo/DE-1 tasks "{no}"`', self.refused("answer", no))
+                self.sends("send-to", "tasks", no)
+                self.assertEqual((self.run_now().stands, self.run_now().current["id"]), ("working", "tasks"))
+
+    def test_words_that_fit_a_yes_and_a_no_are_the_no(self):
+        self.gate("plan")
+        card = test_send_to.CARD.format("the total", "Built on: 1\n").replace("Keep the total, look again.", "Fix the total now?")
+        (self.kept() / "tasks.md").write_text(f"## Decision\n\n{card}\nVERDICT: READY\n", encoding="utf-8")
+        self.assertIn('Run `workshop send-to repo/DE-1 tasks "Fix the total now?"`', self.refused("approve", "fix the total now"))
+        self.sends("approve", "Fix the total now.")
+
     def test_a_yes_sent_as_a_change_names_the_approve(self):
         for name, said, fit in (("own", "start building", ""), ("release", DATA_WAIT, f' "{DATA_WAIT}"'), ("proposal", "Fine", ""), ("release", "They're done", "")):
             self.gate(name)

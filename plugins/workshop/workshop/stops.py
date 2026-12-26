@@ -125,20 +125,22 @@ def takes_places(run: Run) -> bool:
 
 
 def option(engine: Any, run: Run, text: str) -> tuple[str, str] | None:
-    """The command and the words of the option that was typed at a gate, by its label. `Waiting on data` and `places:` count as one."""
+    """The command and the words of the option that was typed at a gate, by its exact words or else its label. `Waiting on data` and `places:` count as one. Of two that fit, a no wins: docs/reference/commands.md."""
     from .features.asks import choices_of, plain  # here, as `workshop update` loads no feature file
     from .stopcards import cards  # it imports this file
 
-    said = plain(" ".join(text.split()))
-    if said == plain(DATA_WAIT) and run.current["id"] in DATA_GATES:  # no option once the run waits on data
+    typed, said = text.strip(), plain(" ".join(text.split()))
+    if not typed:
+        return None
+    found = cards(engine, run)
+    rows = [*engine.choices(run)[0], *(row[1:] for card in found[: len(found) == 1] for row in choices_of(card))]
+    hits = [(command, words) for _, command, words in rows if words.strip() == typed]
+    if not hits and said == plain(DATA_WAIT) and run.current["id"] in DATA_GATES:  # no option once the run waits on data
         return "approve", DATA_WAIT
-    if takes_places(run) and text.strip().lower().startswith(PLACES_ANSWER):
-        return "approve", text.strip()
-    for rows in (lambda: engine.choices(run)[0], lambda: [row[1:] for card in found for row in choices_of(card)] if len(found := cards(engine, run)) == 1 else []):
-        for label, command, words in rows():
-            if said in (plain(label), plain(bare(label)), plain(words)) and said:
-                return command, words
-    return None
+    if not hits and takes_places(run) and typed.lower().startswith(PLACES_ANSWER):
+        return "approve", typed
+    hits = hits or [(command, words) for label, command, words in rows if said and said in (plain(label), plain(bare(label))) or typed.casefold() == words.strip().casefold()]
+    return min(hits, key=lambda hit: hit[0] == "approve", default=None)
 
 
 def meant(engine: Any, run: Run, text: str) -> tuple[str, str]:
