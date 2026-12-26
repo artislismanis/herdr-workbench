@@ -1074,7 +1074,7 @@ class Steps:
             self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         except STOPS:
             if step.get("read_only") and not step.get("interactive"):  # it can have arrived: docs/reference/operator.md, "Changes left by a read-only step"
-                run.phase, run.started_at = "prompted", self.clock()
+                run.phase, run.started_at = "unsent", self.clock()
             raise
         step.pop("answered", None)  # only once sent, so a prompt that fails keeps your answer
         guidance.got(run, step, text)
@@ -1245,7 +1245,7 @@ class Steps:
 
     def _changed_unseen(self, run: Run, step: dict[str, Any] | None) -> bool:
         """Whether a read-only step changed something in a turn that nothing has looked at yet. It puts nothing back, as a person can have been in the worktree since: docs/reference/operator.md, "Changes left by a read-only step"."""
-        if run.phase != "prompted" or not step or not step.get("read_only"):
+        if run.phase not in ("prompted", "unsent") or not step or not step.get("read_only"):
             return False
         work, repo = Path(run.worktree), Path(run.repo_path)
         if work.is_dir():

@@ -300,7 +300,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._stopped(run, step, self._prompt_failed(run, step, stop), code_of(stop))
             if run.restarted and (run.phase or run.step != before[0]):
                 self._restart_under_way(run)
-            if before[1] or run.phase:
+            if before[1] or run.phase not in ("", "unsent"):
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.stands != "working":
                 run.open_checked = -1  # a step that starts again asks again
@@ -403,7 +403,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.command_pid:
                 self.tools.stop_command(run.command_pid)
             run.command_pid, run.phase = 0, ""
-        if run.phase == "prompted":  # what its agent did went with the folder, but for its commits
+        if run.phase in ("prompted", "unsent"):  # what its agent did went with the folder, but for its commits
             run.phase = ""
         if changed:
             raise Park(f"{run.current['id']} is read-only but changed files. Its checkout has gone, so look at the commits on {run.branch}.", "rule")

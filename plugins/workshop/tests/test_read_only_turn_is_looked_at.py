@@ -112,6 +112,55 @@ class Turn(test_lead_act_done.Case):
                 with mock.patch.object(self.tools, "close_pane", side_effect=failed):
                     self.held(self.finish_agent(run, run.step_agent, "ai-review", PASSED))
 
+    def unsent(self, failed):
+        """At `ai-review`, whose prompt herdr says it couldn't hand over."""
+        self.setUp()
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        with self.refused(failed):
+            return self.finish_agent(run, run.step_agent, "build", "Done.\n")
+
+    def refused(self, failed):
+        send = self.tools.prompt
+
+        def fails(agent, text):
+            if "prompt-ai-review" in text:
+                raise failed
+            send(agent, text)
+
+        return mock.patch.object(self.tools, "prompt", side_effect=fails)
+
+    def steps_sent(self):
+        return sum("prompt-ai-review" in text for _, text in self.tools.prompts)
+
+    def test_an_agent_whose_prompt_failed_is_let_go_before_the_look(self):
+        """The prompt can have arrived, so the agent can commit until its pane closes."""
+        for commits in (True, False):
+            with self.subTest(commits=commits):
+                run = self.unsent(ToolError("timeout"))
+                self.assertEqual((run.current["id"], run.stands, run.underway == run.step), ("ai-review", "stop", False), run.reason)
+                self.tools.statuses[run.step_agent] = "working"
+                close = self.tools.close_pane
+
+                def closes(pane):
+                    if commits:
+                        self.commit()
+                    close(pane)
+
+                with mock.patch.object(self.tools, "close_pane", side_effect=closes):
+                    run = self.engine.retry(run, "Go again.", **OPERATOR)
+                if commits:
+                    self.held(run)
+                else:
+                    self.assertEqual((run.stands, self.steps_sent()), ("working", 1), run.reason)
+                    self.assertIn("Go again.", self.tools.prompts[-1][1])  # not every prompt names answers.md
+
+    def test_a_checkout_that_went_after_a_failed_prompt_starts_the_step_again(self):
+        run = self.unsent(Unanswered("herdr gave no answer"))
+        self.assertEqual((run.current["id"], run.stands), ("ai-review", "working"), run.reason)
+        shutil.rmtree(self.tools.work)
+        run = self.engine.advance(run)
+        self.assertEqual((run.stands, run.phase, run.ruled, self.steps_sent()), ("working", "prompted", {}, 1), run.reason)
+
     def test_a_changed_hook_is_told_and_not_put_back(self):
         run = self.gone(self.reading())
         self.tools.changed = [" M .claude/settings.json"]
@@ -146,6 +195,15 @@ class TestOfAFinding(base.Old):
         self.git("-C", "a_repo", "commit", "-q", "--allow-empty", "-m", "x")
         self.raised()
         self.assertEqual((self.tools.commands, self.run_.stands, self.run_.reason), ([], "stop", CHANGED))
+
+    def test_a_commit_stops_the_run_where_the_record_of_the_test_is_lost(self):
+        self.start().raised()
+        self.git("commit", "-q", "--allow-empty", "-m", "its own")
+        (self.folder / "checked.json").write_text("[]", encoding="utf-8")
+        with self.assertRaises(StopIteration):  # the tick dies, and the next one reads the saved run
+            self.ran(1)
+        self.run_ = self.engine.advance(self.engine.store.load(self.run_.repo, self.run_.key))
+        self.assertEqual((self.run_.current["id"], self.run_.stands, self.run_.reason), ("ai-review", "stop", CHANGED))
 
     def test_the_files_of_the_base_never_count_as_left_by_the_review(self):
         self.start().raised()

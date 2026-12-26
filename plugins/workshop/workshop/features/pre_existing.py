@@ -259,6 +259,10 @@ def ran(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
     _guarded(engine, run, step, lambda: ended.append(engine._test_ended(run, _proof_step(run))))
     if not (result := ended[0]):
         return False
+    now = engine.clock()
+    run.deadline_from += now - since if run.deadline_from else 0  # the tests' time isn't the agent's
+    run.phase, run.started_at, run.line_seen = "prompted", now, now
+    engine.save(run)  # before the record is read, so a fault there or a killed tick leaves the turn to be looked at
     path = engine.store.files(run) / _review_files(step)[1]
     saved = json.loads(path.read_text(encoding="utf-8"))
     side, _, name = phase.removeprefix("proof-old-").partition("-")
@@ -267,10 +271,6 @@ def ran(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
     tested = next(d for d in reversed(saved) if "test" in d and not d["problem"] and side_of(record_key(step, d["id"])) == name)
     tested[side] = {"result": result, "cannot": "" if result == "0" else cannot_run(result, output), "report": engine._run_report(run, phase.removeprefix("proof-"), result, "Where the branch began" if side == "base" else "The branch")}
     path.write_text(json.dumps(saved), encoding="utf-8")
-    now = engine.clock()
-    run.deadline_from += now - since if run.deadline_from else 0  # the tests' time isn't the agent's
-    run.phase, run.started_at, run.line_seen = "prompted", now, now
-    engine.save(run)  # before a model or a tracker is asked, so a tick killed there goes on from here
     return True
 
 

@@ -80,6 +80,8 @@ Workshop looks at what a read-only step changed before it starts another agent. 
 - The checkout has gone. Workshop reads the branch instead, and a new commit stops the run.
 - You or the Principal set the run going. Workshop doesn't look. A new agent takes the worktree as it is, so check it first.
 
+A prompt to a read-only step can fail to send. A retry then sends the full prompt again. If the retry has a note, workshop adds it to that prompt.
+
 ### Chores the Operator does alone
 
 `act` under `[lead]` lists the chores the tick does for you. Only a fix at [the review cap](#the-review-cap) makes a model call. The words are `fix`, `install`, `land`, `merge`, `resume` and `tickets`. The list is empty by default. Any other word stops each command at startup. Each `fix`, `merge` and `resume` logs a `lead_acted` event with its PR or step. The log of the board shows those events.
