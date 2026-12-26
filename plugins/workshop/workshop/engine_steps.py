@@ -450,7 +450,7 @@ class Steps:
             return
         run.stalled = False
         if status == "blocked":
-            if self._on_limit(run) and self._waits_for_limit(run, step, agent):  # the limit menu, which waits as an idle agent does
+            if self._on_limit(run) and self._waits_for_limit(run, step, agent, at_menu=True):  # the limit menu, which waits as an idle agent does
                 return
             # herdr reads blocked off the screen, so a pane that still moves isn't at a prompt.
             if self._moved(run):
@@ -550,10 +550,11 @@ class Steps:
         marks = [f"{path.relative_to(files)}={hashlib.sha256(path.read_bytes()).hexdigest()}" for path in page]
         return "".join(f":{mark}" for mark in [hashlib.sha256(report.read_bytes()).hexdigest(), *marks]) if report.exists() else ""
 
-    def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
-        """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
+    def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str, at_menu: bool = False) -> bool:
+        """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with. An agent at the limit menu is still in its turn, so what it has written ends no wait."""
         report = self._report(run, step)
-        if self._asks(run) or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+        written = self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step)))
+        if self._asks(run) or written and not at_menu:
             self._end_wait(run)
             return False
         if run.resumes_at:
