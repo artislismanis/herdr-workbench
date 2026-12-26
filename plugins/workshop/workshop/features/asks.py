@@ -48,7 +48,7 @@ TO_DO = {  # by the word of a PR's row: the kind, what is asked, and the key or 
     "review": ("review", "Review #{number}, {title}?", "Press a on it on the board, or run `workshop pr {url}`."),
     "draft": ("ready", "Take #{number}, {title}, out of draft?", "Run `gh pr ready {url}`."),
 }
-DRAFT = {"number": int} | dict.fromkeys(("state", "repo", "key", "title", "problem", "fix"), str)
+FOLLOW_UP = {"number": int} | dict.fromkeys(("state", "repo", "key", "title", "problem", "fix"), str)
 CARD = {"ask": str, "why_now": list, "options": list, "picked": (int, type(None)), "why": str, "holds_up": str}
 
 
@@ -314,10 +314,10 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
         advised = bool(head) and not (barred or url in left or url in dropped)
         options = [(1, "Merge it", "merge", head)] if head else []
         found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if advised else None, why=why if advised else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
-    drafts = followups.drafts_of(read_state(engine.store, followups.STATE))
-    for draft in (d for d in (drafts if isinstance(drafts, list) else []) if sound(d, DRAFT) and d["state"] == "waiting"):
-        ref = f"{draft['repo']}/{draft['key']}"
-        found.append(Found(f"follow|{draft['number']}", "draft", f"{FOLLOW_ASK}{draft['title']}?", ref=ref, why_now=[draft["problem"], f"Fix: {draft['fix']}"], options=[(1, "File it", "file", str(draft["number"])), (2, "Skip it", "skip", str(draft["number"]))], holds_up="Only this draft waits.", order=(False, rank("check")), repo=draft["repo"], key=draft["key"]))
+    follow_ups = followups.follow_ups_of(read_state(engine.store, followups.STATE))
+    for one in (d for d in (follow_ups if isinstance(follow_ups, list) else []) if sound(d, FOLLOW_UP) and d["state"] == "waiting"):
+        ref = f"{one['repo']}/{one['key']}"
+        found.append(Found(f"follow|{one['number']}", "draft", f"{FOLLOW_ASK}{one['title']}?", ref=ref, why_now=[one["problem"], f"Fix: {one['fix']}"], options=[(1, "File it", "file", str(one["number"])), (2, "Skip it", "skip", str(one["number"]))], holds_up="Only this follow-up work item waits.", order=(False, rank("check")), repo=one["repo"], key=one["key"]))
     return found
 
 

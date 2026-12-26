@@ -13,9 +13,9 @@ from workshop import reconcile  # noqa: E402
 from workshop.sources import WorkItem, noted  # noqa: E402
 
 
-class PartPrepBriefApplied(Reconcile):
+class PartPrepWorkItemApplied(Reconcile):
     def test_a_note_applied_to_a_part_whose_only_run_is_prep_reaches_the_next_look(self):
-        # A part planned in a `prep-` run, with no build run yet, is judged by that run's brief.
+        # A part planned in a `prep-` run, with no build run yet, is judged by the `work-item.md` of that run.
         # Once you apply a card, the note is on its work item, and the next look must see it there, as the base did when it read the body.
         self.tracker.bodies["DE-2"] = "See the design."
         both = mock.patch.object(self.source, "get", lambda key: WorkItem(key, "Title", self.tracker.bodies[key.removeprefix("prep-")]))  # the engine's tracker and reconcile's hold one body
@@ -33,7 +33,7 @@ class PartPrepBriefApplied(Reconcile):
 
 
 def load_tests(loader, tests, pattern):  # only the new test, not every test of the class it reuses
-    return unittest.TestSuite([PartPrepBriefApplied("test_a_note_applied_to_a_part_whose_only_run_is_prep_reaches_the_next_look")])
+    return unittest.TestSuite([PartPrepWorkItemApplied("test_a_note_applied_to_a_part_whose_only_run_is_prep_reaches_the_next_look")])
 
 
 if __name__ == "__main__":

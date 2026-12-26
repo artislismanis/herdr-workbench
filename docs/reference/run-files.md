@@ -71,7 +71,7 @@ Each rename adds a row to `ROWS` in that file. A row holds the file, the saved n
 - `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` is a key deep in a state file. The path has the saved names, and `*` stands for each item.
 - `read_only=True` marks an old name that workshop reads and never writes. Where two old names become one, give each a row and mark all but one.
 
-Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
+Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py`, `followups.py` and `otel.py` do. `old-faults.json` holds a list, and its row starts with `*`.
 
 ## Moving saved runs to the new names
 
@@ -182,6 +182,8 @@ These have not ended, so the field is empty:
 - A run whose checks you dropped after the merge, until workshop next follows its PR
 
 `Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`.
+
+`workshop stats` and the dashboards count a merge from its `merged` event, never from `outcome`. Workshop logs that event when it first finds the PR merged. A delivery bound for prod has no `outcome` until it gets there.
 
 Workshop fills an empty or missing `outcome` of an ended run from its older fields. It does so as it loads or saves the run.
 

@@ -111,7 +111,7 @@ from .without_me import by_person, label_guard, off_list, start_check
 
 # Commands here that print JSON on --json. Only these, and a feature command with `json=True`, take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
 JSON_COMMANDS = {"needs-you", "explain", "list", "follow-ups"}
-WORDED_COMMANDS = {"note", "override", "answer", "retry", "rethink", "send-to"}
+WORDED_COMMANDS = {"approve", "note", "override", "answer", "retry", "rethink", "send-to"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.

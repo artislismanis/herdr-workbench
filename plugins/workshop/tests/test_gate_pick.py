@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_engine_dropping as dropping  # noqa: E402
-from workshop import stopcards  # noqa: E402
+from workshop import answers, stopcards  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.card import EFFECTS, bare, parse  # noqa: E402
 from workshop.features import asks, gate_pick, question_guard  # noqa: E402
@@ -193,6 +193,13 @@ class Next(Gate):
     def test_the_test_writer_and_the_builder_of_a_rework_are_told_too(self):
         for name in ("acceptance-tests.md", "build.md", "reply-rework.md"):
             self.assertRegex(contract_text(name), r"An answer there to (a|the) question on the card of the plan is settled")
+
+    def test_the_log_keeps_each_question_with_the_words_picked(self):
+        run = self.waits(card(), SECOND)
+        self.act(*self.board(run, "Agree", "Keep"))
+        kept = [(e["act"], e["question"], e["answer"], e["by"]) for e in answers.entries(self.engine.store)]
+        self.assertEqual(kept, [("approve", "Which table?", "Use the old one. Quick, but mixed.", "person"), ("approve", "Keep the name?", "Keep it. No work.", "person")])
+        self.assertEqual([e["what"] for e in self.engine.store.events(run) if e["type"] == "intervened"], ["approve"])
 
     def test_killed_after_the_save_the_same_pick_starts_one_build_with_one_answer(self):
         run = self.waits(card())

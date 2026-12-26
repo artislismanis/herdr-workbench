@@ -113,17 +113,17 @@ A build whose work item is in a workstream (a split design, or a stack) is asked
 
 ### Follow-up work items
 
-When a run merges, the next `tick` makes one model call about its findings, and drafts a work item for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. A `pre-existing` finding that [the check of its label](../../plugins/workshop/workshop/features/pre_existing.md) turned `blocking` gets no draft. Nor does one that workshop filed or linked a work item for during the run. The call reads the findings, the review reports and the open work items of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open work item it repeats.
+When a run merges, the next `tick` makes one model call about its findings, and drafts a work item for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. A `pre-existing` finding that [the check of its label](../../plugins/workshop/workshop/features/pre_existing.md) turned `blocking` gets no follow-up work item. Nor does one that workshop filed or linked a work item for during the run. The call reads the findings, the review reports and the open work items of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open work item it repeats.
 
-- A draft that repeats an open work item is left out. A key that names no open work item changes nothing, so the draft stays.
-- Nothing is drafted for a repo while any of its work item sources can't be read. A finding gets one draft.
+- A follow-up work item that repeats an open work item is left out. A key that names no open work item changes nothing, so the follow-up work item stays.
+- Nothing is drafted for a repo while any of its work item sources can't be read. A finding gets one follow-up work item.
 - Only a merge after the feature first ran counts. The first `tick` marks the start.
-- `workshop follow-ups` lists the drafts that wait, and `--json` lists every draft with its `state`: `waiting`, `filed`, `skipped` or `refused`, with `ticket` or `why`. `workshop status` counts the waiting ones.
+- `workshop follow-ups` lists the follow-up work items that wait, and `--json` lists every one with its `state`: `waiting`, `filed`, `skipped` or `refused`, with `work_item` or `why`. They are under the key `drafts` there. `workshop status` counts the waiting ones.
 - You get a notice when workshop drafts them.
 - `file <number>...` files each pick like the work item of its run, but never with the delivery label and never queued. A Markdown inbox gets the file in `held/`. Filing a number twice files one work item.
-- On a public repo, a draft that holds a secret, a path under the home folder or an email address is never filed. Its state is `refused` and `why` says what it held.
-- With no live run, the Principal asks about drafts. It asks one multi-select question for each run. It then runs `file` for the picks. While a run is live, it names them in its reply.
-- Drafts are in `follow-ups.json` in the state folder. The spend is logged as `operator`, so `[lead] daily_usd` caps it and `[lead] enabled = false` turns it off.
+- On a public repo, a follow-up work item that holds a secret, a path under the home folder or an email address is never filed. Its state is `refused` and `why` says what it held.
+- With no live run, the Principal asks about follow-up work items. It asks one multi-select question for each run. It then runs `file` for the picks. While a run is live, it names them in its reply.
+- Follow-up work items are in `follow-ups.json` in the state folder. The spend is logged as `operator`, so `[lead] daily_usd` caps it and `[lead] enabled = false` turns it off.
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
 

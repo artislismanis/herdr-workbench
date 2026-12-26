@@ -30,6 +30,8 @@ Workshop saves each question and the words of your pick in `answers.md`. It does
 
 `workshop approve <key> <words>` takes only the words of the built-on option on the card as it stands. A pick from an old card starts no build.
 
+Workshop also saves each pick in `answers.jsonl` in its state folder. Each entry has the question and who sent the pick. The [second check](second_check.md#the-answers-a-check-reads) reads your picks there.
+
 ## A work item that is being planned
 
 A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/work-items.md#backlog). There the pick settles the plan and never queues the work item. A yes to a design is no yes to a build.
