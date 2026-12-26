@@ -8,8 +8,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 review=$here/../../ai-review/fixture
 
 case "${1:-}" in
-  clear|vague|saved-file) step=tasks brief=$here/../$1/work-item.md ;;
-  interview-work-item|interview-work-item-requirements) step=$1 brief=$here/prepare.md ;;
+  clear|vague|saved-file) step=tasks work_item=$here/../$1/work-item.md ;;
+  interview-work-item|interview-work-item-requirements) step=$1 work_item=$here/prepare.md ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac
 
@@ -28,5 +28,5 @@ git add -- workshop tests README.md
 git commit -qm base
 
 mkdir -p run
-cp "$brief" run/work-item.md
+cp "$work_item" run/work-item.md
 python3 -B "$here/../../render.py" "$step" "$PWD/run" "$(git rev-parse HEAD)"
