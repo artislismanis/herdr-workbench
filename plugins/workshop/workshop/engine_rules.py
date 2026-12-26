@@ -85,6 +85,8 @@ class Rules:
         # A stopped command may clean up until it's killed, which mustn't meet the next one.
         wait = 2 * KILL_GRACE if rule == TIME and step["kind"] == "command" else rule.wait
         run.wake_at = max(self.clock() + wait if wait else 0.0, run.resumes_at)
+        if run.resumes_at:  # an early reset ends this wait too
+            self._cut(run)["wake"] = run.resumes_at
         self._end_wait(run)
         if rule in (TIME, DIED, MISSING):
             run.restarted = [step["id"], rule.name, reason]
@@ -101,7 +103,9 @@ class Rules:
             self.store.event(run, "rule_retried", step=at, rule=name, reason=reason, until=0.0)
 
     def _restart_told(self, run: Run, step: dict[str, Any]) -> str:
-        """What a new agent hears of the one a rule replaced."""
+        """What a new agent hears of the one a rule or the usage limit's menu replaced."""
+        if run.limit_cut.get("replace") == step["id"]:
+            return "\n\nThe usage limit cut off the last session on this step. Its commits and edits are in the worktree. Keep them and carry on from there."
         rule = run.restarted[1] if run.restarted[:1] == [step["id"]] else ""
         if rule == MISSING.name:
             return f"\n\nThe last agent on this step ended without writing its report. The missing file is `{self._report(run, step)}`. Write it before you end your turn."

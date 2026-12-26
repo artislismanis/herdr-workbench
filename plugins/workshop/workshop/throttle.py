@@ -21,6 +21,7 @@ from .usage import recent
 WEEK = 7 * 24 * 60 * 60
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 STALE_AFTER = 30 * 60
+NEAR_LIMIT = 90  # the least a window has used when it cuts a step off, whatever the figure read then
 BURN_OVER = 30 * 60  # how far back the 5h window's burn rate looks
 BURN_LEAST = 10 * 60  # a shorter stretch gives no rate, as one point of rounding over a minute would hold everything
 DEFAULTS = {"hold_new_at": 80, "hold_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "reserve": 10, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
@@ -153,6 +154,8 @@ class Throttle:
         self.path, self.limits, self.clock = path, DEFAULTS | settings, clock
         self.root = root  # where the usage samples are. Without it there's no burn rate
         self.hours = hours_of(settings)
+        self.live: dict[str, dict[str, float]] = {}  # the last /usage reading of this process, which the status line can't write
+        self.live_at = 0.0
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -161,7 +164,8 @@ class Throttle:
             return {}
 
     def update(self, text: str) -> None:
-        if windows := live_windows(text, self.clock()):
+        self.live, self.live_at = live_windows(text, self.clock()), self.clock()
+        if windows := self.live:
             fresh = self.path.with_suffix(f".{os.getpid()}.tmp")  # the tick and the board both write it, at times together
             fresh.write_text(json.dumps(self._read() | windows | {"at": self.clock()}), encoding="utf-8")
             fresh.replace(self.path)
@@ -169,6 +173,16 @@ class Throttle:
     def _used(self, data: dict[str, Any], window: str) -> float:
         found = data.get(window) or {}
         return found.get("used_percentage", 0) if found.get("resets_at", 0) > self.clock() else 0
+
+    def used_now(self, window: str) -> float:
+        """What a window reads as a cut-off is seen, or 100 where nothing current says. A low figure is an old one, or from after a reset, so it counts as NEAR_LIMIT."""
+        found = self.live.get(window) or self._read().get(window) or {}
+        return max(found.get("used_percentage", 100), NEAR_LIMIT) if found.get("resets_at", 0) > self.clock() else 100
+
+    def fallen(self, cut: dict[str, Any]) -> bool:
+        """Whether a live reading since the cut-off has its window back under the limit, as after an early reset."""
+        found = self.live.get(cut.get("window", ""))
+        return found is not None and self.live_at > cut["at"] and found["used_percentage"] < min(cut["used"], 100)
 
     def snapshot(self) -> dict[str, float]:
         data = self._read()
