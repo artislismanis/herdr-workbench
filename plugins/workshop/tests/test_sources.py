@@ -610,6 +610,13 @@ class WorkItemEdits(unittest.TestCase):
         self.assertEqual(run.call_args_list[0].args, ("gh", "issue", "edit", "3", "--body", "New"))
         self.assertEqual(run.call_args_list[-1].args, ("gh", "issue", "edit", "3", "--add-label", "planned"))
 
+    def test_a_github_claim_takes_off_the_label_the_issue_has_and_no_other(self):
+        for labels, removal in ((["size-s", "risk-low"], ()), (["AI", "size-s"], ("--remove-label", "AI"))):
+            source = GitHubSource(Path("/repo"), "ai")
+            with self.subTest(labels=labels), mock.patch.object(source, "labels", return_value=labels), mock.patch("workshop.sources.run") as run:
+                source.claim("3")
+                self.assertEqual(run.call_args.args, ("gh", "issue", "edit", "3", "--add-label", "ai-claimed", *removal))
+
     def test_github_reads_the_body_alone(self):
         with mock.patch("workshop.sources.run_json", return_value={"body": "Just this"}), mock.patch("workshop.etags.read", return_value={"labels": [{"name": "x"}]}):
             source = GitHubSource(Path("/repo"), "ai")
