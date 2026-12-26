@@ -3,15 +3,15 @@
 import json
 from typing import Any
 
-from .said import PRINCIPAL, said_by
+from .said import PERSON, PRINCIPAL, said_by
 from .store import Run, Store, now, read_jsonl
 
 LOG = "answers.jsonl"
 
 
-def record(store: Store, run: Run, act: str, answer: str, by: str = "") -> None:
-    """Called before the run moves on, while its reason is still the question you were answering."""
-    entry = {"id": len(entries(store)) + 1, "at": now(), "repo": run.repo, "key": run.key, "path": run.repo_path, "act": act, "question": run.reason, "answer": answer, "by": by}
+def record(store: Store, run: Run, act: str, answer: str, by: str = "", question: str = "", asked: bool = False) -> None:
+    """Called before the run moves on, while its reason is still the question you were answering, unless `question` gives it. `asked` says the stop put a question to the person."""
+    entry = {"id": len(entries(store)) + 1, "at": now(), "repo": run.repo, "key": run.key, "path": run.repo_path, "act": act, "question": question or run.reason, "answer": answer, "by": by, "asked": asked}
     with (store.root / LOG).open("a", encoding="utf-8") as log:
         log.write(json.dumps(entry) + "\n")
 
@@ -23,6 +23,19 @@ def entries(store: Store) -> list[dict[str, Any]]:
 def not_principals(store: Store) -> list[dict[str, Any]]:
     """What the Principal said settles nothing for you. An old entry has no sender, and stays in."""
     return [e for e in entries(store) if e.get("by") != PRINCIPAL]
+
+
+def settled(store: Store, run: Run) -> list[tuple[str, str]]:
+    """Each question the person answered on this work item, with their words, the last one at the end. An entry that lacks a field or holds a wrong type is nobody's answer."""
+    found: dict[tuple[str, str], None] = {}
+    for e in entries(store):
+        if not isinstance(e, dict) or e.get("by") != PERSON or e.get("asked") is not True or (e.get("repo"), e.get("key")) != (run.repo, run.key):
+            continue
+        question, words = e.get("question"), e.get("answer")
+        if isinstance(question, str) and isinstance(words, str) and words.strip() and words != e.get("act"):  # a bare act holds no words
+            found.pop((question, words), None)  # one sent again after a kill
+            found[question, words] = None
+    return list(found)
 
 
 def listing(store: Store) -> str:

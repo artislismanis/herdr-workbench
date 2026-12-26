@@ -191,10 +191,13 @@ class Interventions:
         """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
         return run.stands == "stop" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and moved(run))
 
-    def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "", who: str = "") -> None:
-        """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals."""
+    def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "", who: str = "", picks: list[tuple[str, str]] | None = None) -> None:
+        """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals and the second check. `picks` gives the ask and the words of each card instead."""
         if said is not None:
-            answers.record(self.store, run, act or what, said, who or self._by())
+            from .features import gate_pick  # here, as `workshop update` loads no feature file
+
+            for question, words in picks or [(gate_pick.ask_of(self, run, said), said)]:
+                answers.record(self.store, run, act or what, words, who or self._by(), question, gate_pick.asks_person(run))
         self.store.event(run, "intervened", what=what, step=step if step is not None else run.current["id"] if run.current else "")
 
     def _fresh_rounds(self, run: Run) -> None:
@@ -601,7 +604,7 @@ class Interventions:
         from .features import gate_pick  # here, as `workshop update` loads no feature file
 
         step = self._at_gate(run)
-        answer = gate_pick.settled(self, run, places)
+        picks = gate_pick.settled(self, run, places)
         run.on_data = False
         if step["kind"] == "ci":
             self._log_answer(run, "approved")
@@ -645,13 +648,13 @@ class Interventions:
             self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         if "section" in step:
             self._sign_off(run, step)
-        self._intervened(run, "approve", said=None if step.get("proposals") else "approve")
+        self._intervened(run, "approve", said=None if step.get("proposals") else "approve", picks=picks)
         if step.get("proposals"):
             if (found := self._proposals(run)[run.sent])["action"] == "decision":
                 run.agreed.append(_agreed_as(found))
             return self._decided(run, "do")
         self._post(run, "Approved.")
-        said = self.store.files(run) / "answers.md"
+        said, answer = self.store.files(run) / "answers.md", "\n\n".join(f"Q: {ask}\n\nA: {words}" for ask, words in picks)
         if answer and not (said.exists() and said.read_text(encoding="utf-8").endswith(f"{answer}\n\n")):
             self._note(run, "answers.md", answer)  # before the run moves on, so a kill between them loses nothing: features/gate_pick.md
         run.stands, run.reason = "working", ""
