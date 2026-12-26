@@ -891,7 +891,7 @@ def _searched_texts(command: str) -> tuple[list[str], list[str]]:
             line = spacing.fold(part).strip(" \n;&|")
             words = (word.translate(spacing.SHOW) for word in line[found.end():].split(" ")) if (found := SEARCH.match(line)) else ()
             for word in takewhile(ARGUMENT.fullmatch, words):  # a redirect ends them, as it takes the word after it
-                texts += re.findall(QUOTED, word, re.DOTALL)
+                texts += [one for one in re.findall(rf"\\.|{QUOTED}", word, re.DOTALL) if one[0] != "\\"]
     except ValueError:  # it can't be read for sure, so all of it stays hidden
         return [], []
     return texts, parts
