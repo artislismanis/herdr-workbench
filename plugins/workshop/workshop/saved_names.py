@@ -6,6 +6,7 @@ from functools import lru_cache
 from typing import Any, NamedTuple
 
 RUNS, EVENTS, OLD_FAULTS = "runs/*.json", "events.jsonl", "runs/*/old-faults.json"
+RECORD = "workstreams/*/record.json"
 
 
 class Row(NamedTuple):
@@ -14,7 +15,7 @@ class Row(NamedTuple):
     `*` is each item of a list, or each key that no other row names.
     """
 
-    file: str  # RUNS, EVENTS, OLD_FAULTS or a pattern for a path in the state folder. The decision log goes by EVENTS
+    file: str  # RUNS, EVENTS, OLD_FAULTS, RECORD or a pattern for a path in the state folder. The decision log goes by EVENTS
     saved: str
     code: str  # the key or value in the code, never a path
     read_only: bool = False  # an old name that is never written, so another row has the same `code` and is written
@@ -24,6 +25,9 @@ ROWS: tuple[Row, ...] = (
     Row(RUNS, "plan_clash.open.*.ticket", "work_item"),
     Row("follow-ups.json", "drafts.*.ticket", "work_item"),
     Row(OLD_FAULTS, "*.ticket", "work_item"),
+    Row(RECORD, "tickets", "work_items"),
+    Row(RECORD, "tickets.*.ticket", "work_item"),
+    Row(RECORD, "log.*.ticket", "work_item"),
 )
 
 

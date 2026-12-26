@@ -110,7 +110,7 @@ class Reconcile(Case):
     def test_a_deviation_is_logged_and_only_the_sibling_that_quotes_it_gets_a_card(self):
         self.merge()
         self.look(DEVIATION)
-        self.assertEqual([(e["ticket"], e["pr"], e["kind"], e["text"]) for e in self.log()], [("repo/DE-1", PR, "interface", "`Table.load` is now `Table.read`.")])
+        self.assertEqual([(e["work_item"], e["pr"], e["kind"], e["text"]) for e in self.log()], [("repo/DE-1", PR, "interface", "`Table.load` is now `Table.read`.")])
         self.assertEqual([(c["sibling"], c["entry"], c["state"]) for c in self.cards()], [("repo/DE-2", 0, "pending")])
         self.assertIn("Part three builds the screen.", self.tools.asked[0]["prompt"])
         self.assertEqual(self.tools.asked[0]["tools"], [])
@@ -341,7 +341,7 @@ class Restack(Reconcile):
         self.store.event(run, kind, onto=f"workshop/{below.lower()}", below=below, was=was, now=now, merged=merged, **fields)
 
     def moved_log(self):
-        return [(e["ticket"], e["kind"]) for e in self.log()]
+        return [(e["work_item"], e["kind"]) for e in self.log()]
 
     def test_a_restack_is_one_call_and_only_the_layer_that_quotes_something_wrong_gets_a_card(self):
         self.move()

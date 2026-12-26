@@ -61,7 +61,7 @@ def still(engine: Engine, event: dict[str, Any], status: str) -> bool:
 
 def names(engine: Engine, name: str) -> set[str]:
     """The runs and PRs of a workstream, as a line writes them."""
-    work_items = [t["ticket"].partition("/") for t in engine.store.read(f"{workstreams.FOLDER}/{name}/record.json")["tickets"]]
+    work_items = [t["work_item"].partition("/") for t in engine.store.read(f"{workstreams.FOLDER}/{name}/record.json")["work_items"]]
     runs = [(repo, f"{mark}{key}") for repo, _, key in work_items for mark in ("", "prep-", "check-")]
     saved: list[Run] = [engine.store.load(*run) for run in runs if engine.store.exists(*run)]
     return {f"{repo}/{key}" for repo, key in runs} | {run.pr for run in saved if run.pr}

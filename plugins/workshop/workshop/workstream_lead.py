@@ -41,7 +41,7 @@ def _ref(cfg: dict[str, Any], asked: str) -> str:
 
 
 def _parent(record: dict[str, Any]) -> tuple[str, str]:
-    repo, _, key = record["tickets"][0]["ticket"].partition("/")
+    repo, _, key = record["work_items"][0]["work_item"].partition("/")
     return repo, key
 
 
@@ -59,7 +59,7 @@ def collect(engine: Engine) -> None:
     """Logs each turn of every Lead session once, by its message id, which the record keeps. A closed session's last turns are logged on the next pass."""
     for path in sorted((engine.store.root / workstreams.FOLDER).glob("*/record.json")):
         name, record = path.parent.name, engine.store.read(f"{workstreams.FOLDER}/{path.parent.name}/record.json")
-        if not record.get("lead") or not record.get("tickets"):
+        if not record.get("lead") or not record.get("work_items"):
             continue
         since, until = record["lead"].get("logged_at", 0), engine.clock()
         seen = set(record["lead"].get("seen", []))
@@ -88,9 +88,9 @@ def briefing(engine: Engine, cfg: dict[str, Any], name: str, record: dict[str, A
     """The prompt and the record as it is now: the design, each part's state, the work items in order and the log."""
     design = record.get("design", "").strip() or ("The design was left out, as it looked to hold a secret." if record.get("withheld") else "The record has no design.")
     parts = reconcile.others(engine, cfg, record, "")
-    order = "\n".join(f"- {t['ticket']}" + (f", after {t['after']}" if t.get("after") else "") for t in record["tickets"])
-    log = "\n".join(f"- {e.get('ticket', '')}, {e.get('kind', '')}: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") for e in record.get("log", []))
-    return f"{PROMPT}\n\nWorkstream {name}. Your wait is `workshop wait {record['tickets'][0]['ticket']}`. Your handover file is `{handover(name)}`.\n\n<design>\n{design}\n</design>\n\n<now>\n{reconcile.states(parts) or 'None.'}\n{len(record.get('log', []))} log entries.\n</now>\n\n<tickets>\n{order}\n</tickets>\n\n<log>\n{log or 'None.'}\n</log>\n"
+    order = "\n".join(f"- {t['work_item']}" + (f", after {t['after']}" if t.get("after") else "") for t in record["work_items"])
+    log = "\n".join(f"- {e.get('work_item', '')}, {e.get('kind', '')}: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") for e in record.get("log", []))
+    return f"{PROMPT}\n\nWorkstream {name}. Your wait is `workshop wait {record['work_items'][0]['work_item']}`. Your handover file is `{handover(name)}`.\n\n<design>\n{design}\n</design>\n\n<now>\n{reconcile.states(parts) or 'None.'}\n{len(record.get('log', []))} log entries.\n</now>\n\n<work_items>\n{order}\n</work_items>\n\n<log>\n{log or 'None.'}\n</log>\n"
 
 
 def open_session(engine: Engine, cfg: dict[str, Any], asked: str) -> str:

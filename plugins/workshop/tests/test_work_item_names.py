@@ -38,7 +38,8 @@ OTHER_MEANINGS = {"BRIEF", "BRIEF_ROWS", "BRIEF_LINE", "briefing", "_brief_lead"
 # A function and its name for a card or for the text of a chat.
 OTHER_ARGUMENTS = {("ask_again", "brief"), ("merge_listed", "brief"), ("open_workstream_lead", "brief"), ("_lead_tab", "brief")}
 # Saved names, config values, tags on spend and the pipeline, which stay until each has a move of its own.
-SAVED = {(name, "ticket") for name in ("board.py", "engine.py", "engine_premise.py", "engine_reviews.py", "engine_steps.py", "lead.py", "scoring.py", "tick.py", "hidden_check.py", "escaped.py")} | {("protected_edit.py", "tickets")}
+SAVED = {(name, "ticket") for name in ("board.py", "engine.py", "engine_premise.py", "engine_reviews.py", "engine_steps.py", "lead.py", "scoring.py", "tick.py", "hidden_check.py", "escaped.py")} | {("protected_edit.py", "tickets"), ("reconcile.py", "ticket")}
+RECORDS = [CODE / f"{name}.py" for name in ("workstreams", "reconcile", "workstream_lead", "features/lead_wait")]
 ROUNDS = 200
 
 
@@ -62,7 +63,7 @@ class Names(unittest.TestCase):
     def test_only_saved_names_and_config_values_are_the_old_words(self):
         found = {
             (path.name, node.value)
-            for path in [*FILES, CODE / "boardlog.py"]
+            for path in [*FILES, *RECORDS, CODE / "boardlog.py"]
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch("#?(brief|ticket)s?", node.value)
         }
@@ -102,8 +103,43 @@ def old_context(brief, width):
     return [plain("  The work item", "dim"), *(plain(f"  │ {text}", "dim") for text in parts[:WORK_ITEM_LINES]), *more, plain()]
 
 
+def old_records(store):
+    """Each record as its file holds it, so these copies read the old names whatever the table says."""
+    return {path.parent.name: json.loads(path.read_text(encoding="utf-8")) for path in sorted((store.root / workstreams.FOLDER).glob("*/record.json"))}
+
+
+def old_find(store, ref):
+    own = ref.replace("/", "--")
+    records = old_records(store)
+    for name in sorted(records, key=lambda name: (name != own, name)):
+        if any(t.get("ticket") == ref for t in records[name].get("tickets", [])):
+            return name, records[name]
+    return "", {}
+
+
+def old_after(store):
+    found = {}
+    for record in old_records(store).values():
+        for one in record.get("tickets", []):
+            if one.get("after") and one.get("ticket"):
+                found.setdefault(one["after"], []).append(one["ticket"])
+    return found
+
+
+def old_planned(store, repo, key):
+    return next((t["owns"] for t in old_find(store, f"{repo}/{key}")[1].get("tickets", []) if t.get("ticket") == f"{repo}/{key}" and t.get("owns")), None)
+
+
+def old_below(record, ref):
+    after = {t.get("ticket"): t.get("after", "") for t in record.get("tickets", [])}
+    found = []
+    while (ref := after.get(ref, "")) and ref not in found:
+        found.append(ref)
+    return found
+
+
 def old_for_brief(store, repo, key, body, upstream):
-    name, record = workstreams.find(store, f"{repo}/{key}")
+    name, record = old_find(store, f"{repo}/{key}")
     if not name:
         return "", upstream
     added = ""
@@ -116,7 +152,7 @@ def old_for_brief(store, repo, key, body, upstream):
             added = f"\n## The design this work item comes from\n\nThis work item builds one part of the design of {original}, as signed off.\n\n{design}\n"
     if entries := [e for e in record.get("log", []) if e.get("ticket") == f"{repo}/{key}"]:
         added += "\n## Changes since the design\n\n" + "".join(f"- {e.get('kind', '')}: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
-    lower = workstreams.below(record, f"{repo}/{key}")
+    lower = old_below(record, f"{repo}/{key}")
     if entries := [e for e in record.get("log", []) if e.get("ticket") in lower and e.get("kind") == "interface"]:
         added += "\n## Changes below it\n\nA part this work item builds on changed what this work item may rely on.\n\n" + "".join(f"- {e['ticket']}, interface: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
     return added, upstream
@@ -162,7 +198,7 @@ class Generated(unittest.TestCase):
             listed = self.random.sample(keys, self.random.randint(1, 4))
             entries = [{"ticket": f"r/{self.random.choice(keys)}", "kind": self.random.choice(workstreams.KINDS), "text": self.random.choice(("Renamed.", "Moved.")), "pr": self.random.choice(("", "https://example.test/pr/1"))} for _ in range(self.random.randint(0, 5))]
             chain = [{"ticket": f"r/{key}", "after": f"r/{self.random.choice(keys)}" if self.random.random() > 0.3 else ""} for key in listed]
-            self.store.write(f"{workstreams.FOLDER}/r--7/record.json", {"design": design, "tickets": chain, "log": entries})
+            write_json(self.store.root / workstreams.FOLDER / "r--7" / "record.json", {"design": design, "tickets": chain, "log": entries})
             upstream = [(key, f"{self.random.choice(('Step one.', ''))}\n{design}") for key in self.random.sample(keys, 2)]
             given = (self.store, "r", self.random.choice(keys), self.random.choice(("Body", f"Body\n{design}")), upstream)
             new = workstreams.for_work_item(*given)
