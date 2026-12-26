@@ -648,6 +648,8 @@ class Steps:
             if kept := self._keep_earlier(report):
                 text = f"{text}\n\nWorkshop set your report aside as `{kept}`. Write `{report}` again in full, whatever is asked above."
         (send or self.tools.prompt)(agent, text)
+        if run.current and run.current.get("read_only"):
+            run.read_for = run.current["id"]  # the same agent, so it still answers for what it did before your go
 
     def _fail_step(self, run: Run, step: dict[str, Any], text: str) -> Path:
         """Ends the step FAILED with this as its report, for the caller to route."""
@@ -908,6 +910,8 @@ class Steps:
                 self._guard_pane(run, run.pane)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
+        if step.get("read_only") and run.read_for == step["id"] and self._kept_edits(run, step):  # its last agent's, which a new start would take as there before
+            raise Park(f"{step['id']} is read-only but changed files.", "rule")
         if ladder.stops(self, run, step):
             return
         climbed = run.rungs.get(step["id"], {}).get("stale")  # a new rung needs a new agent, where the step keeps one
@@ -944,6 +948,7 @@ class Steps:
             self._commit_adrs(run)  # before the step's own commits are told apart
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
+        run.read_for = step["id"] if step.get("read_only") else ""
         if run.independent and (due := next((r.review_head for r in self.store.all() if r.repo == run.repo and r.of_reply and r.reviewed_by == run.key), "")) and run.read_head != due:
             raise Park(f"Its checkout is at {run.read_head[:7]}, not {due[:7]}, the head a reply run pushed, so it gives no verdict.", "changed")
         run.unvetted = run.unvetted or step["id"]  # before the agent can commit, so only a clean end or your answer lets `restack` go on

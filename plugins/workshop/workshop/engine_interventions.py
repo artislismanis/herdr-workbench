@@ -306,6 +306,7 @@ class Interventions:
         self._rearm(run)
         if person:
             self._intervened(run, "retry", said=note or "retry")
+            run.read_for = ""
             if run.fixing:  # you've looked, so its issue gets its pushes back
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
@@ -575,6 +576,8 @@ class Interventions:
             alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
         except Unanswered:  # no answer isn't a death: the step goes on from where it was, and advance asks again
             alive = True
+        if person and not alive:
+            run.read_for = ""
         blocked = bool(run.blocked_at)
         run.stands, run.reason, run.phase, run.blocked_at = "working", "", run.phase if alive or run.phase == "finished" else "", 0.0
         run.cut_step = ""  # you stepped in, so a later cut-off gets its wait again
@@ -889,7 +892,7 @@ class Interventions:
             run.hold_back("")
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
-        run.stands, run.reason, run.step, run.phase, run.wake_at = "working", "", at, "", 0.0
+        run.stands, run.reason, run.step, run.phase, run.wake_at, run.read_for = "working", "", at, "", 0.0, ""
         self._end_github_wait(run)
         run.sent_to(at)
         from .features import ladder  # here, as `workshop update` loads no feature file
@@ -941,6 +944,8 @@ class Interventions:
             return self._check_again(run, "answer" if person else "")
         if run.stands == "stop":
             self._lose_go(run, "was answered and is back at work")
+            if who == "A person":  # a comment on the work item is one, and the Operator's note isn't
+                run.read_for = ""
         run.passed.pop(step["id"], None)  # or a step that starts again could pass unread
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")

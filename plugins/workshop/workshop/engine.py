@@ -397,7 +397,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
-        run.proof_laid = False  # the base's files went with the folder
+        run.proof_laid, run.baseline = False, []  # the base's files went with the folder, and so did any change in it
         if run.phase.startswith("proof-"):  # the test runs in a folder that's gone
             if run.command_pid:
                 self.tools.stop_command(run.command_pid)

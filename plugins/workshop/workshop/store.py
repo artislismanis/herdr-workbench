@@ -69,6 +69,7 @@ class Run:
     launched_at: float = 0.0  # when an agent started that no spent line has counted yet, so its first turn is told from a resumed one's
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
+    read_for: str = ""  # the read-only step that `baseline` and `read_head` belong to, until it ends or a person sets the stopped run going
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
     unvetted: str = ""  # the step whose agent started, until the looks for secrets and the diff rules let it go on, so its branch stays put
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last held on
@@ -495,7 +496,7 @@ class Run:
 
     def ended(self, step: str, result: str) -> None:
         """A step's end, wherever the engine takes it: a verdict, a pass by hand, a rejection or a settled decision. For where.md."""
-        self.last = [step, result]
+        self.last, self.read_for = [step, result], ""
         self.ran = self.kept()
         if step not in self.ran:
             self.ran.append(step)
