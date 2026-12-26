@@ -210,7 +210,7 @@ def _guarded(engine: Engine, run: Run, step: dict[str, Any], act: Callable[[], N
     try:
         engine._guarded(run, act)
     except (Park, *STOPS) as stop:
-        if run.proof_laid or not step.get("read_only") or not engine._kept_edits(run, step):  # with the base's files still there, nothing can be told apart
+        if not step.get("read_only") or not engine._kept_edits(run, step):
             raise
         raise Park(f"{step['id']} is read-only but changed files. {stop}", "rule") from stop
 

@@ -1070,7 +1070,12 @@ class Steps:
         first, _, rest = text.partition("\n")
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
-        self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        try:
+            self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        except STOPS:
+            if step.get("read_only") and not step.get("interactive"):  # it can have arrived: docs/reference/operator.md, "Changes left by a read-only step"
+                run.phase, run.started_at = "prompted", self.clock()
+            raise
         step.pop("answered", None)  # only once sent, so a prompt that fails keeps your answer
         guidance.got(run, step, text)
         ladder.prompted(self, run, step)
@@ -1217,24 +1222,26 @@ class Steps:
         raise Park(" ".join(said), "rule")
 
     def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
-        """Whether a read-only step left changes behind. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""
+        """Whether a read-only step left changes behind, or the look for them failed. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""
         work = Path(run.worktree)
-        if run.read_head and self.tools.head(work) != run.read_head:
-            return True
-        now = self.tools.changes(work)
-        if now == run.baseline:
-            return False
-        before = {line[3:] for line in run.baseline}
-        stray = [line[3:] for line in now if line not in run.baseline]
-        if not self._owned(run) or set(run.baseline) - set(now) or before & set(stray):  # a PR's checkout, or a change already there, may be yours
-            return True
         try:
+            if run.read_head and self.tools.head(work) != run.read_head:
+                return True
+            if run.proof_laid:  # with the base's files still there, only a commit can be told apart
+                return False
+            now = self.tools.changes(work)
+            if now == run.baseline:
+                return False
+            before = {line[3:] for line in run.baseline}
+            stray = [line[3:] for line in now if line not in run.baseline]
+            if not self._owned(run) or set(run.baseline) - set(now) or before & set(stray):  # a PR's checkout, or a change already there, may be yours
+                return True
             self.tools.discard(work, stray)
+            self.store.event(run, "discarded", step=step["id"], paths=stray)
+            return self.tools.changes(work) != run.baseline
         except (ToolError, OSError) as failed:
-            self.store.event(run, "check_failed", reason=f"putting back what {step['id']} changed: {failed}")
+            self.store.event(run, "check_failed", reason=f"looking at what {step['id']} changed: {failed}")
             return True
-        self.store.event(run, "discarded", step=step["id"], paths=stray)
-        return self.tools.changes(work) != run.baseline
 
     def _changed_unseen(self, run: Run, step: dict[str, Any] | None) -> bool:
         """Whether a read-only step changed something in a turn that nothing has looked at yet. It puts nothing back, as a person can have been in the worktree since: docs/reference/operator.md, "Changes left by a read-only step"."""
@@ -1256,9 +1263,9 @@ class Steps:
                 if not self._kept_edits(run, step):
                     return False
             self._park(run, f"{step['id']} is read-only but changed files.{why and ' ' + why}", "rule")
-        except Park as stop:
+            run.phase = ""
+        except Park as stop:  # nothing has looked yet, so `run.phase` stays for the next start to
             self._park(run, str(stop), stop.reason_code)
-        run.phase = ""
         self.save(run)
         return True
 
@@ -1344,7 +1351,12 @@ class Steps:
             run.edit_told = ""
         denied = bool(run.denied_step.pop(step["id"], None))
         if step["id"] == app_evidence.STEP:
-            self._check_left(run, step)
+            try:
+                self._check_left(run, step)
+            except STOPS as failed:
+                if self._kept_edits(run, step):  # `_agent_finished` won't get to its look
+                    raise Park(f"{step['id']} is read-only but changed files.", "rule", denied=denied) from failed
+                raise
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             try:
                 self._let_go_of_step(run)
