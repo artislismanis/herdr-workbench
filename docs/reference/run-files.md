@@ -83,7 +83,7 @@ A saved run can hold an agent step named `requirements`, `design`, `grill-plan` 
 - Where the run has the new step too, the old one keeps its name.
 - A gate or command under an old name stays as it is.
 
-Events keep their names. The next save of the run writes the new step names, with no move script.
+Events keep their names. The next save of the run writes the new step names, with no move script. Workshop counts a sign-off made under the old name. A retry adds a second comment only if the report changed.
 
 ## Moving saved runs to the new names
 
