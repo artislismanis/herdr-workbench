@@ -63,7 +63,7 @@ class Kept(Case):
             self.assert_kept(SEARCH.replace(PHRASE, words), words)
 
     def test_common_ways_to_write_a_search(self):
-        for command in (f"cat x | {SEARCH} | head -5", f"{SEARCH} 2>/dev/null; {SEARCH}", SEARCH.replace("grep ", "grep --include=*.{md,txt} \\\n  "), SEARCH.replace("bridge", "bridge$"), SEARCH.replace("notes.txt", '"$HOME/x"')):
+        for command in (f"cat x | {SEARCH} | head -5", f"{SEARCH} 2>/dev/null; {SEARCH}", SEARCH.replace("grep ", "grep --include=*.{md,txt} \\\n  "), SEARCH.replace("bridge", "bridge$"), SEARCH.replace("notes.txt", '"$HOME/x"'), f"{SEARCH} {'$(' * 5}x{')' * 5}"):
             self.assert_kept(command)
 
     def test_words_that_a_second_denied_search_takes_too(self):

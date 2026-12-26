@@ -869,6 +869,7 @@ SEARCH = re.compile(r"(?:(?:sudo|\w+=[^ ]*) )*+(?:[ef]?grep|rg|git grep) ")
 BUILTINS = frozenset("alias bg bind builtin caller cd command compgen complete declare dirs disown enable eval exec exit export fc fg getopts hash help history jobs let local logout mapfile popd pushd read readarray readonly set shift shopt source suspend trap type typeset ulimit umask unalias unset wait".split())
 
 MOST_PHRASES = 500  # to look up on the `PATH`, as thousands take seconds. With more, all stays hidden
+MOST_COPIES = 10  # of a command, as `spacing` gives its text again for each level of brackets. With more, all stays hidden
 
 
 def _searched_texts(command: str) -> tuple[list[str], list[str]]:
@@ -877,9 +878,12 @@ def _searched_texts(command: str) -> tuple[list[str], list[str]]:
         return [], []
     texts: list[str] = []
     parts: list[str] = []
-    last = ""
+    last, size = "", 0
     try:
         for part in spacing._parts(command, closed=True):
+            size += len(part)
+            if size > MOST_COPIES * len(command):
+                return [], []
             before, last = last, part.translate(spacing.SHOW)
             if before.endswith(last) and before[: -len(last)].endswith((")", "]]")):  # `spacing` gives a part again from such a bracket on
                 continue

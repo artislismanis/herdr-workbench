@@ -51,7 +51,7 @@ Say a denied search is for `"amber lamp|quiet harbour|stone bridge"`. An agent c
 - Its first word is no program on the `PATH` and no command of the shell itself.
 - No denied command has the same words outside the quoted text of a search, such as in a password or a comment.
 
-Workshop cuts the part where it can't read the command for sure. An open quote is one case. Workshop also cuts the part where the search is inside brackets or other quotes. One case is `bash -c '...'`.
+Workshop cuts the part where it can't read the command for sure. An open quote is one case. A long text inside about ten levels of brackets or more is another. Workshop also cuts the part where the search is inside brackets or other quotes. One case is `bash -c '...'`.
 
 A password made of plain words alone can get out this way. It does if it was in a denied search and an agent writes it in its own text.
 
