@@ -173,7 +173,7 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
     """Whether the run is at the stop a look was made at: you may have answered meanwhile."""
     if "stop" in seen:
         return capped(engine, run) == seen["question"] and stop_count(engine, run) == seen["stop"]
-    return stopped(run) == seen["question"] and stop_count(engine, run) == seen["park"] and not engine._asks(run)
+    return stopped(run) == seen["question"] and stop_count(engine, run) == seen["park"]
 
 
 def set_aside(engine: Engine, run: Run) -> bool:
@@ -268,12 +268,12 @@ def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 
 def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, Any] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
-    if set_aside(engine, run):
+    if set_aside(engine, run) or engine._asks(run):  # `act` would drop a retry from this look
         return None
     if capped(engine, run):
         return consult_capped(engine, run, settings)
     reason = stopped(run)
-    if not reason or settings.get("enabled") is False or engine._asks(run) or resume_at(engine, run):
+    if not reason or settings.get("enabled") is False or resume_at(engine, run):
         return None
     files = engine.store.files(run)
     step = run.current["id"] if run.current else ""
@@ -357,8 +357,8 @@ def _stopped_at_menu(engine: Engine, run: Run) -> bool:
 
 
 def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
-    """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none, or a question is open, as the retry would answer it."""
-    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or engine._asks(run) or not (stopped(run) or _stopped_at_menu(engine, run)):
+    """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none."""
+    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or not (stopped(run) or _stopped_at_menu(engine, run)):
         return {}
     work, seen = Path(run.worktree), seen_of(engine.store.files(run))
     held = seen.get("resume", {})
@@ -374,6 +374,20 @@ def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
     return {} if not held["at"] or held["at"] in seen.get("resumed", []) else held
 
 
+def act(engine: Engine, run: Run, marks: dict[str, Any], logged: list[tuple[str, dict[str, Any]]], said: str, name: str, **how: Any) -> Run:
+    """The one way the Operator sets a stopped run going, called under the lock. A retry would answer an open question, so that run stays yours and nothing is marked as done."""
+    if engine._asks(run):
+        return run
+    write(engine.store.files(run), marks)
+    for kind, facts in logged:
+        engine.store.event(run, kind, **facts)
+    try:
+        return engine.retry(run, said, person=False, **how)
+    except STOPS as failed:  # one run's retry never stops the tick for the rest
+        engine.store.event(run, "check_failed", reason=f"{name}: {failed}")
+        return engine.store.load(run.repo, run.key)
+
+
 def resume(engine: Engine, run: Run) -> Run:
     """Runs the step again once its reset has passed, or came early, and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
     if set_aside(engine, run) or not (held := _held_reset(engine, run)):
@@ -385,13 +399,9 @@ def resume(engine: Engine, run: Run) -> Run:
     if early and (seen.get("early") == run.started_at or not engine.throttle.fallen(held["cut"])) or engine.throttle.hold_steps():
         return run
     # An early start has a mark of its own, so it doesn't use up the planned reset.
-    write(files, seen_of(files) | ({"early": run.started_at} if early else {"resumed": [*seen.get("resumed", []), at]}))
-    engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
-    try:
-        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False, who="Workshop")
-    except STOPS as failed:  # one run's resume never stops the tick for the rest
-        engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
-        return engine.store.load(run.repo, run.key)
+    marks = seen_of(files) | ({"early": run.started_at} if early else {"resumed": [*seen.get("resumed", []), at]})
+    logged = [("lead_acted", {"act": "resume", "step": run.current["id"] if run.current else ""})]
+    return act(engine, run, marks, logged, "The usage limit has reset, so the step runs again.", "lead resume", attempt=False, who="Workshop")
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
@@ -407,19 +417,14 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
         write(files, seen)
         engine.store.event(run, "lead_left", suggest=seen["suggest"])
         return run
-    at_cap = "stop" in seen
-    write(files, seen | ({"capped": seen_of(files).get("capped", 0) + 1} if at_cap else {"also_retried": [f"{step}:{learn._kind(run.reason, own_code(run))}"]}))
-    engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
-    if at_cap:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
-        engine.store.event(run, "lead_acted", act="fix", step=step)
-        said = f"The Operator: {note}"
+    logged = [("lead_retried", {"step": step, "why": seen["suggest"]})]
+    if "stop" in seen:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
+        marks, said = {"capped": seen_of(files).get("capped", 0) + 1}, f"The Operator: {note}"
+        logged.append(("lead_acted", {"act": "fix", "step": step}))
     else:
+        marks = {"also_retried": [f"{step}:{learn._kind(run.reason, own_code(run))}"]}
         said = " ".join(part for part in (f"The Operator: {seen['suggest']}", note) if part)
-    try:
-        return engine.retry(run, said, person=False, posted=found.get("posted"), who="The Operator")
-    except STOPS as failed:  # one run's retry never stops the tick for the rest
-        engine.store.event(run, "check_failed", reason=f"Operator retry: {failed}")
-        return engine.store.load(run.repo, run.key)
+    return act(engine, run, seen | marks, logged, said, "Operator retry", posted=found.get("posted"), who="The Operator")
 
 
 def look(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
