@@ -17,7 +17,7 @@ Four faults always block and need none of the three. The body then has the line 
 - `data`: lost or corrupt data.
 - `empty test`: a test that tests nothing.
 
-The second check has one exception to `done line`. Where [your answer to the run](second_check.md#the-answers-a-check-reads) goes against that line, the finding is a `note`.
+The second check has one exception. Where a done line goes against [your answer to the run](second_check.md#the-answers-a-check-reads), a miss of that line is a `note`. The other three still block, unless your answer settles that same point.
 
 The prompts ask for the value alone. Workshop also takes it with other words, as in `Always blocks: security (path traversal)`. An `Always blocks:` line with none of these values counts for nothing. A line can be bold or a bullet. One in a code block doesn't count.
 

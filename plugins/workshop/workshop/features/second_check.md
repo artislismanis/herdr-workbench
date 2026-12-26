@@ -19,20 +19,20 @@ It works in a checkout of its own, which goes when it ends. Where `read_only_tok
 
 ### The answers a check reads
 
-The run that built the change can have asked you things. The prompt holds each question with your answer. Your answer counts above a line of the work item. A finding that goes against it is a `note` that quotes it. A fault that no answer speaks of keeps its kind.
+The prompt holds each question you answered for the run that built the change, with your answer. Your answer beats a line of the work item. The checker files a finding against your answer as a `note`, which quotes you. A fault that no answer speaks of keeps its kind.
 
 These count as an answer:
 
 - Your pick or your words at the gate of a plan.
-- Your words where an agent, a review or an unclear work item asks you. A comment on the work item counts there too.
+- Your words where an agent or a review asks you, or the work item is unclear. A comment on the work item counts there too.
 
-A bare `approve`, `retry` or `override` does not count. Nor do words at a step that failed, or one out of rounds or budget.
+A bare `approve`, `retry` or `override` does not count. Your words at a failed step don't count either. The same goes for a step with no rounds or budget left.
 
-Workshop reads them from `answers.jsonl` in its state folder. Each entry there has its sender in `by`, and `asked` is true where the stop asked you something. An entry needs `person` and true to count. Text of the Principal, the Operator, workshop or an agent never counts.
+Workshop reads them from `answers.jsonl` in its state folder. An entry counts where `by` is `person` and `asked` is true. `asked` says the stop asked you something. Text of the Principal, the Operator, workshop or an agent never counts.
 
 - Answers from before a restart still count.
 - Where you answered one question twice, the last answer counts.
-- A question that names a hidden test gives way to a fixed line.
+- Where a question names a hidden test, workshop puts a fixed line in its place.
 - With no such answer, the prompt has no extra text.
 - Where workshop can't read the file, the check starts with no answers and logs `check_failed`.
 

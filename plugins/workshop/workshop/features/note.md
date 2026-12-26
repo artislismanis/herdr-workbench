@@ -49,7 +49,7 @@ Workshop treats this as a stop you made. It starts no agent and retries nothing.
 
 ## `--stop` ends a check or a review
 
-`--stop` also ends a running [second check](second_check.md) or second AI review. No verdict is recorded and nothing goes on the work item or PR. No agent gets your text. A check reads only [your answers to the run it checks](second_check.md#the-answers-a-check-reads).
+`--stop` also ends a running [second check](second_check.md) or second AI review. No verdict is recorded and nothing goes on the work item or PR. No agent gets your text. Of your words, a check gets only [your answers to the run it checks](second_check.md#the-answers-a-check-reads).
 
 `workshop retry` starts it again and `workshop drop` ends it. A dropped check starts none on that commit, but a new commit gets one. A dropped review gets no new one. A merge that waited for a check or review still waits for you.
 

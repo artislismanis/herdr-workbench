@@ -30,7 +30,7 @@ Workshop saves each question and the words of your pick in `answers.md`. It does
 
 `workshop approve <key> <words>` takes only the words of the built-on option on the card as it stands. A pick from an old card starts no build.
 
-Workshop also saves each question, your pick and who sent it in `answers.jsonl`, in its state folder. The [second check](second_check.md#the-answers-a-check-reads) reads your picks there.
+Workshop also saves each pick in `answers.jsonl` in its state folder. Each entry has the question and who sent the pick. The [second check](second_check.md#the-answers-a-check-reads) reads your picks there.
 
 ## A work item that is being planned
 
