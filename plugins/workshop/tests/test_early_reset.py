@@ -1,6 +1,7 @@
 """A usage limit reset early brings back what it cut off, and nothing reaches a pane at the limit menu."""
 
 import isolation  # noqa: F401
+import json
 import random
 import time
 import unittest
@@ -10,9 +11,11 @@ import test_lead_act_done
 from fakes import to_draft
 from workshop import launch, lead
 from workshop.engine_base import CUT_OFF, RETRY_AFTER
+from workshop.engine_steps import Steps
 from workshop.shell import Unanswered
 from workshop.throttle import Throttle
 
+ASK = "Ask: Which one?\nWhy now: It matters.\nOption 1: This. Fine.\nRecommendation: 1, as it is fine.\n"
 MONDAY, SECOND = 3 * 86400.0, 4 * 86400.0  # weekly resets the refusals give, days after the cut-off
 CUT_SAID, AGENT = "The usage limit cut off the last session on this step.", "ws-fd420d-de-1"
 
@@ -144,6 +147,20 @@ class TheLimitMenu(EarlyReset):
                 self.assertEqual((agent != menu[0], run.stands, run.phase, self.cut_prompts()), (fresh, "working", "prompted", []))
                 self.assertIn(CUT_SAID, prompt)
 
+    def test_a_verdict_or_a_premise_written_in_an_open_turn_ends_no_wait(self):
+        for name, text in (("tasks.md", "VERDICT: READY\n"), ("premise.md", "PREMISE: It rounds down.\n")):
+            with self.subTest(name=name):
+                self.setUp()
+                run = self.start()
+                run.diagnosis = {"tasks": "asked"} if name == "premise.md" else {}
+                (self.kept() / name).write_text(text, encoding="utf-8")
+                self.cut("blocked", run=run)
+                menu = self.at_menu()
+                self.assertEqual(self.beat(100, minutes=30).resumes_at, MONDAY + RETRY_AFTER)
+                run = self.beat(0)
+                self.assert_untouched(menu)
+                self.assertEqual((run.stands, run.current["id"], run.phase), ("working", "tasks", "prompted"), run.reason)
+
     def test_an_option_you_picked_leaves_the_agent_alone(self):
         for looks in (1, 2):  # picked before the wait ends, or as the session is to close
             with self.subTest(looks=looks):
@@ -226,6 +243,26 @@ class AStoppedRun(EarlyReset):
         lead.write(self.engine.store.files(run), {"resume": {"since": run.started_at, "at": SECOND + RETRY_AFTER}})
         self.assertEqual(self.beat(20, ["resume"]).stands, "working")
 
+    def test_a_resume_you_made_after_the_reset_waits_for_no_other(self):
+        self.stop_on_second_cut("blocked")
+        menu = self.at_menu()
+        self.engine.resume(self.beat(0), person=True)
+        self.beat(1)
+        run = self.beat(2)
+        self.assert_untouched(menu)
+        self.assertEqual((run.stands, run.phase, run.resumes_at), ("working", "prompted", 0.0), run.reason)
+        self.assertIn(CUT_SAID, self.tools.prompts[-1][1])
+
+    def test_a_stop_first_looked_at_after_the_reset_waits_for_no_other(self):
+        run = self.stop_on_second_cut()
+        run.hold_reason = "Not yet."
+        self.engine.save(run)
+        run = self.beat(0, ["resume"])
+        run.hold_reason = ""
+        self.engine.save(run)
+        self.beat(1, ["resume"])
+        self.assertEqual(self.beat(2, ["resume"]).stands, "working")
+
 
 class StaysWhereItIs(EarlyReset):
     """A stop for any other reason, a hold or no `resume`: it stays after usage falls."""
@@ -246,11 +283,25 @@ class StaysWhereItIs(EarlyReset):
 
     def test_a_question(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: This. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        (self.kept() / "ask.md").write_text(ASK, encoding="utf-8")
         self.tools.statuses[AGENT] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.stands, "wait", run.reason)
         self.assert_stays(run)
+
+    def test_a_question_left_open_at_the_limit_menu(self):
+        for planned, name in ((False, "ask.md"), (True, "ask.md"), (False, "protected-edit.md")):
+            with self.subTest(planned=planned, name=name):
+                self.setUp()
+                run = self.start()
+                (self.kept() / name).write_text(ASK, encoding="utf-8")
+                self.cut("blocked", run=run, act=["resume"])
+                run = self.beat(100, ["resume"], minutes=11)
+                self.assertEqual(run.stands, "stop", run.reason)
+                if planned:
+                    self.now = MONDAY + RETRY_AFTER
+                self.assert_stays(run)
+                self.assertEqual((self.kept() / name).read_text(encoding="utf-8"), ASK)
 
     def test_a_failed_test(self):
         pipeline = to_draft()
@@ -320,6 +371,101 @@ class Properties(EarlyReset):
                     else:
                         self.engine.retry(run, "Carry on." if op == "note" else "")
                     self.assert_untouched(*menus)
+
+    def look(self, run):
+        """What a person sees of the run, and all it sent, with nothing that differs by folder."""
+        seen = (run.stands, run.phase, run.step, run.reason, run.held, run.resumes_at, run.wake_at, self.log, self.tools.prompts, len(self.resumes()))
+        return json.dumps(seen).replace(str(self.root), "")
+
+    def twice(self, walk):
+        """The same walk by this code and by the code before it, where no live reading ends a wait and no pane is at the limit menu."""
+        self.setUp()
+        new = walk()
+        self.setUp()
+        with mock.patch.object(Throttle, "fallen", lambda *_: False), mock.patch.object(Steps, "_on_limit", lambda *_: False):
+            old = walk()
+        for place, (one, other) in enumerate(zip(new, old, strict=True)):
+            self.assertEqual(one, other, f"at look {place}")
+        return new
+
+    def no_limit(self, rng):
+        """Ticks and commands on a run whose agent talks of the limit and never meets it."""
+        looks, run = [], self.start()
+        for _ in range(12):
+            agent, step = run.step_agent or run.agent, run.current
+            op = rng.choice(["beat"] * 5 + ["status"] * 4 + ["said", "ask", "report", "retry", "note", "resume"])
+            if op == "status":
+                self.tools.statuses[agent] = rng.choice(["idle", "blocked", "blocked", "working", "gone", "unknown"])
+            elif op == "said":
+                self.transcript(notice=False)
+            elif op == "ask":
+                (self.kept() / "ask.md").write_text(ASK, encoding="utf-8")
+            elif op == "report" and step["kind"] == "agent":
+                (self.kept() / f"{step['id']}.md").write_text(rng.choice(["Half of it.\n", "VERDICT: READY\n"]), encoding="utf-8")
+            elif op in ("retry", "note") and run.stands == "stop":
+                self.engine.retry(run, "Carry on." if op == "note" else "")
+            elif op == "resume" and run.stands == "stop":
+                self.engine.resume(run, person=True)
+            run = self.beat(rng.choice([None, 0, 50, 99, 100]), rng.choice([(), ("resume",)]), minutes=rng.choice([1, 11, 40]), five=rng.choice([None, 10, 95]))
+            looks.append(self.look(run))
+        return looks
+
+    def test_a_run_with_no_limit_in_its_transcript_goes_as_it_did_before(self):
+        stands = set()
+        for seed in range(40):
+            with self.subTest(seed=seed):
+                stands |= {json.loads(look)[0] for look in self.twice(lambda: self.no_limit(random.Random(seed)))}
+                self.assertEqual(self.resumes(), [])
+        self.assertLessEqual({"working", "stop", "wait"}, stands)
+
+    def planned(self, rng, path):
+        """A cut-off with no reading below its figure. The run goes on at the planned reset and no sooner."""
+        figure, at = rng.choice([0, 60, 90, 95, 99, 100]), MONDAY + RETRY_AFTER
+        if path == "stopped":
+            self.stop_on_second_cut(act=["resume"])
+            figure, at = 100, 5 * 86400 + 3600 + RETRY_AFTER  # at 100% the reset /usage gives, Jan 6, is the later one
+        else:
+            self.cut("blocked" if path == "blocked" else "idle", week=figure)
+        if path == "gone":
+            self.tools.statuses[AGENT] = "gone"
+        looks, sent = [], len(self.sent())
+        for _ in range(rng.randint(1, 5)):
+            week = rng.choice([None, *(week for week in (90, 95, 99, 100) if week >= figure)])
+            looks.append(self.look(self.beat(week, ["resume"], minutes=rng.choice([1, 11, 200]), five=rng.choice([None, 10, 95]))))
+        for now, went in ((at - 1, False), (at, True)):
+            self.now = now
+            self.usage()
+            looks.append(self.look(self.beat(None, ["resume"], minutes=0)))
+            self.assertEqual(len(self.sent()) > sent, went, f"at {now}")
+        return looks
+
+    def test_with_no_early_reset_a_run_goes_on_at_the_planned_one(self):
+        for seed in range(40):
+            path = ("idle", "gone", "stopped", "blocked")[seed % 4]
+            with self.subTest(seed=seed, path=path):
+                if path == "blocked":  # the code before stopped at the menu
+                    self.setUp()
+                    self.planned(random.Random(seed), path)
+                else:
+                    self.twice(lambda: self.planned(random.Random(seed), path))
+
+    def test_without_resume_in_act_a_stopped_run_stays_with_you(self):
+        for seed in range(40):
+            rng = random.Random(seed)
+            act = rng.sample(["fix", "land", "merge", "tickets"], rng.randint(0, 4))
+            with self.subTest(seed=seed, act=act):
+                self.setUp()
+                status = rng.choice(["idle", "blocked"])
+                self.stop_on_second_cut(status, act)
+                sent = len(self.sent())
+                for _ in range(8):
+                    if status == "idle":  # a pane that leaves the menu is one you answered
+                        self.tools.statuses[AGENT] = rng.choice(["idle", "blocked", "gone", "unknown"])
+                    if rng.random() < 0.2:
+                        self.now = max(self.now, SECOND + RETRY_AFTER)
+                        self.usage()
+                    run = self.beat(rng.choice([None, 0, 50, 99, 100]), act, minutes=rng.choice([1, 11, 600]), five=rng.choice([None, 10, 95]))
+                    self.assertEqual((run.stands, len(self.sent()), self.resumes()), ("stop", sent, []), run.reason)
 
 
 if __name__ == "__main__":

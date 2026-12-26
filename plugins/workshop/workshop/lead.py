@@ -352,8 +352,8 @@ def resume_at(engine: Engine, run: Run) -> float:
 
 
 def _stopped_at_menu(engine: Engine, run: Run) -> bool:
-    """A second cut-off at the limit menu stops as a prompt does, which `stopped` leaves to you."""
-    return run.stands == "stop" and WAITING in run.reason and not run.current.get("interactive") and engine._at_limit_menu(run, run.step_agent or run.agent)
+    """A second cut-off at the limit menu stops as a prompt does, which `stopped` leaves to you. An open question stays yours, as a retry here would answer it."""
+    return run.stands == "stop" and WAITING in run.reason and not run.current.get("interactive") and not engine._asks(run) and engine._at_limit_menu(run, run.step_agent or run.agent)
 
 
 def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
