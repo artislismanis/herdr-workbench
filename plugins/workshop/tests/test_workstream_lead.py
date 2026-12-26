@@ -101,18 +101,20 @@ class Briefing(Lead):
         return self.opened[-1][1]
 
     def test_holds_the_design_now_the_order_and_the_log(self):
-        workstreams.append(self.store, self.name, [{"ticket": "repo/DE-1", "kind": "interface", "text": "Table.load is now Table.read.", "pr": "pr1"}])
+        workstreams.append(self.store, self.name, [{"work_item": "repo/DE-1", "kind": "interface", "text": "Table.load is now Table.read.", "pr": "pr1"}])
         brief = self.brief()
         self.assertIn("The design.", brief)
         self.assertIn("- repo/DE-2: not started, planned after repo/DE-1", brief)
-        self.assertIn("- repo/DE-2, after repo/DE-1", brief)
+        self.assertIn("<work_items>\n- repo/DE-1\n- repo/DE-2, after repo/DE-1\n", brief)
+        self.assertIn("\n</work_items>\n", brief)
+        self.assertNotIn("tickets>", brief)
         self.assertIn("repo/DE-1, interface: Table.load is now Table.read. (pr1)", brief)
 
     def test_a_later_start_shows_a_new_entry_and_a_merged_part(self):
         self.on()
         self.open()
         self.alive["p1"] = False
-        workstreams.append(self.store, self.name, [{"ticket": "repo/DE-1", "kind": "scope", "text": "Moved to DE-2."}])
+        workstreams.append(self.store, self.name, [{"work_item": "repo/DE-1", "kind": "scope", "text": "Moved to DE-2."}])
         self.store.save(Run(repo="repo", key="DE-2", repo_path=str(self.root), base="main", pipeline={}, pr="pr2", merged_by="me"))
         self.open()
         later = self.opened[-1][1]

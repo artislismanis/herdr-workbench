@@ -110,7 +110,7 @@ class Reconcile(Case):
     def test_a_deviation_is_logged_and_only_the_sibling_that_quotes_it_gets_a_card(self):
         self.merge()
         self.look(DEVIATION)
-        self.assertEqual([(e["ticket"], e["pr"], e["kind"], e["text"]) for e in self.log()], [("repo/DE-1", PR, "interface", "`Table.load` is now `Table.read`.")])
+        self.assertEqual([(e["work_item"], e["pr"], e["kind"], e["text"]) for e in self.log()], [("repo/DE-1", PR, "interface", "`Table.load` is now `Table.read`.")])
         self.assertEqual([(c["sibling"], c["entry"], c["state"]) for c in self.cards()], [("repo/DE-2", 0, "pending")])
         self.assertIn("Part three builds the screen.", self.tools.asked[0]["prompt"])
         self.assertEqual(self.tools.asked[0]["tools"], [])
@@ -281,7 +281,7 @@ class Reconcile(Case):
         self.assertEqual((key, origin), ("DE-2", "repo/DE-1"))
         for part in ("repo/DE-1", PR, f"> {OLD}", "Call `Table.read`."):
             self.assertIn(part, text)
-        self.assertIn("brief is written again", said)
+        self.assertIn("`work-item.md` is written again", said)
         self.assertTrue(self.store.load("repo", "DE-2").work_item_changed)
         self.assertEqual(self.cards()[0]["state"], "applied")
         self.assertEqual(len(self.log()), 1)  # the entry itself is not edited
@@ -292,7 +292,7 @@ class Reconcile(Case):
         run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
         run.stands = "finished"
         self.engine.save(run)
-        self.assertIn("brief is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
+        self.assertIn("`work-item.md` is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
         self.assertTrue(self.store.load("repo", "DE-2").work_item_changed)
         again = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source, restart=True)
         self.assertIn("work-item.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets
@@ -341,7 +341,7 @@ class Restack(Reconcile):
         self.store.event(run, kind, onto=f"workshop/{below.lower()}", below=below, was=was, now=now, merged=merged, **fields)
 
     def moved_log(self):
-        return [(e["ticket"], e["kind"]) for e in self.log()]
+        return [(e["work_item"], e["kind"]) for e in self.log()]
 
     def test_a_restack_is_one_call_and_only_the_layer_that_quotes_something_wrong_gets_a_card(self):
         self.move()

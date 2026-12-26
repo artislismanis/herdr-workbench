@@ -191,12 +191,12 @@ class Case:
 
     def seed(self, seed: dict[str, Any]) -> None:
         """A workstream whose first part has merged, or whose lower layer has new work, as the engine would have left it: the record, a run for each work item and the merged or restacked event. The pass has been running since long ago."""
-        self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['tickets'][0][0]}"
-        workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["tickets"]], seed["design"])
+        self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['work_items'][0][0]}"
+        workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["work_items"]], seed["design"])
         reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
         moved = seed.get("moved")  # the PR of a layer got new work, and the layer above moved onto it
         landed = seed.get("merged") or moved["layer"]
-        for key, _ in seed["tickets"]:
+        for key, _ in seed["work_items"]:
             self.sources[key] = self.board
             run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == landed else "", below=moved["layer"] if moved and key == moved["above"] else "")
             if key == landed:

@@ -58,10 +58,10 @@ These make the finding `blocking`, and `check_failed` says why:
 
 - The repo is public, and the finding or its test holds a secret, a home folder path or an email address
 - Workshop can't file with the tracker or read its open work items
-- The draft of the work item can't be used
+- The text the model wrote for the work item can't be used
 - The run is on a PR, and workshop can't trace it to a single delivery run
 
-Workshop tries once a round. The PR text lists each work item under `## Old faults`. The handover gives it beside the finding. After the merge, that finding gets no draft.
+Workshop tries once a round. The PR text lists each work item under `## Old faults`. The handover gives it beside the finding. After the merge, that finding gets no follow-up work item.
 
 In a public repo, the PR text leaves out the title of a linked work item. The tracker can be private. A GitHub issue keeps its title.
 
@@ -98,9 +98,9 @@ A line with no file belongs to the last file given with a line. If the same sent
 
 | Lines | What happens |
 |---|---|
-| all unchanged since that commit, `old` | The finding keeps its label. After the merge it gets [a draft work item](../../../../docs/reference/operator.md#follow-up-work-items) |
+| all unchanged since that commit, `old` | The finding keeps its label. After the merge it gets [a follow-up work item](../../../../docs/reference/operator.md#follow-up-work-items) |
 | one or more changed since, `touched` | The finding becomes `blocking`. Its text names the first changed line of each place |
-| not checked, `unchecked` | The finding keeps its label, and gets a draft as an `old` one does. The handover says workshop could not check it |
+| not checked, `unchecked` | The finding keeps its label, and gets a follow-up work item as an `old` finding does. The handover says workshop could not check it |
 
 One changed line is enough to block, even where workshop can't check another. Lines in a new file are `touched`. Moved lines can be too. Renaming a whole file leaves its lines `old`.
 

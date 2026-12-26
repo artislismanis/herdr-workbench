@@ -162,11 +162,11 @@ Each call reads this whole chat again, so a long chat costs more for the same wo
 
 ## Follow-up work items
 
-- Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts follow-up work items. Use the drafts whose `state` is `waiting`.
-- With no live run, ask about the drafts of each run in one multi-select question, with the draft you recommend first. A tool takes four options to a question and four questions to a call, so split a run of more than four drafts. A run with one draft is a plain yes or no.
-- While a run is live, open no dialog for them. The drafts are already on the list of `workshop needs-you`. Name them in your reply, with the one you recommend first.
-- Run `workshop follow-ups file <number>...` for what they pick, and `workshop follow-ups skip <number>...` for the rest only when they say so. Never file a draft they didn't pick, and never add the delivery label.
-- A `refused` draft holds a private detail and the repo is public. Say why, and let the person edit it by hand.
+- Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts follow-up work items. Use the ones whose `state` is `waiting`.
+- With no live run, ask about the follow-up work items of each run in one multi-select question, with the one you recommend first. A tool takes four options to a question and four questions to a call, so split a run of more than four follow-up work items. A run with one follow-up work item is a plain yes or no.
+- While a run is live, open no dialog for them. They are already on the list of `workshop needs-you`. Name them in your reply, with the one you recommend first.
+- Run `workshop follow-ups file <number>...` for what they pick, and `workshop follow-ups skip <number>...` for the rest only when they say so. Never file one they didn't pick, and never add the delivery label.
+- A `refused` follow-up work item holds a private detail and the repo is public. Say why, and let the person edit it by hand.
 
 ## How to help
 

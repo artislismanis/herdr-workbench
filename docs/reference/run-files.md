@@ -73,7 +73,7 @@ Each rename adds a row to `ROWS` in that file. A row holds the file, the saved n
 
 `scripts/move_state.py` reads the same rows to move the files to format 3. A row for a file that it doesn't move fails `test_move_state_format_3.py`. Add the file to `STATES` in the script.
 
-Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
+Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py`, `followups.py` and `otel.py` do. `old-faults.json` holds a list, and its row starts with `*`.
 
 ## Moving saved runs to the new names
 
@@ -150,6 +150,7 @@ The step to format 3 takes the names of fields and values from `ROWS`. It takes 
 - Each run file, `events.jsonl`, `otel.json` and each `wait-*.json`
 - `ticket.json` in the folder of a run, which becomes `work-item.json`. Each path to it in a report changes too
 - `sizes.json`, `follow-ups.json`, `leftovers.json` and `landed.json`
+- `old-faults.json` in the folder of a run
 - `record.json` and `reconcile.json` of the workstreams
 
 `audit.jsonl` and `audit.json` stay as they are. Each entry holds the hash of the one before. A change would look like tampering.
@@ -226,6 +227,8 @@ These have not ended, so the field is empty:
 - A run whose checks you dropped after the merge, until workshop next follows its PR
 
 `Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`.
+
+`workshop stats` and the dashboards count a merge from its `merged` event, never from `outcome`. Workshop logs that event when it first finds the PR merged. A delivery bound for prod has no `outcome` until it gets there.
 
 Workshop fills an empty or missing `outcome` of an ended run from its older fields. It does so as it loads or saves the run.
 

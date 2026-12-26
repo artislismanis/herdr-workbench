@@ -301,7 +301,7 @@ class FileOne(FollowUps):
         self.assertEqual(len([t for t in self.work_items() if t not in before]), 1)
         by = {d["finding"]: d for d in self.drafts()}
         self.assertEqual(by["F1"]["state"], "filed")
-        self.assertTrue(by["F1"].get("ticket"))
+        self.assertTrue(by["F1"].get("work_item"))
         self.assertEqual(by["security:F1"]["state"], "waiting")
 
     def test_skipping_one_files_nothing_and_the_other_keeps_waiting(self):

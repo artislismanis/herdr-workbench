@@ -24,7 +24,7 @@ class OneName(unittest.TestCase):
             with self.subTest(prompt=name):
                 text = contract_text(name)
                 self.assertIn("work item", text)
-                self.assertNotRegex(text.replace("ticket.json", "").replace('{"ticket": ', ""), r"(?i)(?<![a-z])(ticket|brief)s?(?![a-z])")
+                self.assertNotRegex(text.replace("ticket.json", ""), r"(?i)(?<![a-z])(ticket|brief)s?(?![a-z])")
 
 
 if __name__ == "__main__":

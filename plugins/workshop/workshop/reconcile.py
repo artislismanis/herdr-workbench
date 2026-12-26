@@ -92,9 +92,9 @@ def reports_of(engine: Engine, run: Run, before: str, after: str, moved: bool) -
 def others(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], ref: str) -> list[tuple[dict[str, Any], Run | None]]:
     """Each other work item of the record, with its run where it has one. The one rule for open: no run that has merged. A part with no run, or a closed or dropped one, is open."""
     found = []
-    for work_item in record["tickets"]:
-        repo, _, key = work_item["ticket"].partition("/")
-        if work_item["ticket"] != ref and repo in cfg.get("repos", {}):
+    for work_item in record["work_items"]:
+        repo, _, key = work_item["work_item"].partition("/")
+        if work_item["work_item"] != ref and repo in cfg.get("repos", {}):
             found.append((work_item, engine.store.load(repo, key) if engine.store.exists(repo, key) else None))
     return found
 
@@ -108,11 +108,11 @@ def states(parts: list[tuple[dict[str, Any], Run | None]]) -> str:
     lines = []
     for work_item, run in parts:
         if not is_open(run):
-            lines.append(f"- {work_item['ticket']}: merged" + (f" ({run.pr})" if run.pr else ""))
+            lines.append(f"- {work_item['work_item']}: merged" + (f" ({run.pr})" if run.pr else ""))
         elif run:
-            lines.append(f"- {work_item['ticket']}: open" + (f", stacked on {run.repo}/{run.below}" if run.below else ""))
+            lines.append(f"- {work_item['work_item']}: open" + (f", stacked on {run.repo}/{run.below}" if run.below else ""))
         else:
-            lines.append(f"- {work_item['ticket']}: not started" + (f", planned after {work_item['after']}" if work_item.get("after") else ""))
+            lines.append(f"- {work_item['work_item']}: not started" + (f", planned after {work_item['after']}" if work_item.get("after") else ""))
     return "\n".join(lines)
 
 
@@ -126,17 +126,17 @@ DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*", re.MULTILINE | re.DOT
 
 
 def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
-    """A work item's brief where its run has one, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose brief predates sign-off, so it reads its body. What the work items before it agreed is cut, and so is the design unless the work item builds on the part that landed: the same design sentence would otherwise pass the quote guard for every sibling."""
+    """A work item's `work-item.md` where its run has one, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose `work-item.md` predates sign-off, so it reads its body. What the work items before it agreed is cut, and so is the design unless the work item builds on the part that landed: the same design sentence would otherwise pass the quote guard for every sibling."""
     text = ""
     for name in (key,) if original else (key, f"prep-{key}"):
-        if engine.store.exists(repo, name) and (brief := engine.store.files(engine.store.load(repo, name)) / "work-item.md").is_file():
-            text = brief.read_text(encoding="utf-8")
+        if engine.store.exists(repo, name) and (saved := engine.store.files(engine.store.load(repo, name)) / "work-item.md").is_file():
+            text = saved.read_text(encoding="utf-8")
             break
     else:
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.replace("\r\n", "\n")  # a web edit on GitHub hands the body back with CRLF
     attached = requirements = ""
-    if "\n## Design in full, from design.md\n" in text or "\n## Requirements in full, from requirements.md\n" in text:  # Jira attaches both to each part, so the brief has them though the record may not
+    if "\n## Design in full, from design.md\n" in text or "\n## Requirements in full, from requirements.md\n" in text:  # Jira attaches both to each part, so `work-item.md` has them though the record may not
         work_item = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).get(key)
         attached, requirements = work_item.design_file.replace("\r\n", "\n").strip(), work_item.requirements_file.replace("\r\n", "\n").strip()
     designs = list(dict.fromkeys(d for d in (record.get("design", "").strip(), *record.get("older", []), attached) if d))  # a second sign-off keeps the first in `older`
@@ -158,13 +158,13 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
 
 
 def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], landed: str, parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
-    """The text of each open part, as its brief holds it, else as its tracker holds it now. A merged part's text is never read."""
+    """The text of each open part, as its `work-item.md` holds it, else as its tracker holds it now. A merged part's text is never read."""
     found = {}
-    first = record["tickets"][0]["ticket"]
+    first = record["work_items"][0]["work_item"]
     for work_item, run in parts:
-        repo, _, key = work_item["ticket"].partition("/")
+        repo, _, key = work_item["work_item"].partition("/")
         if is_open(run):
-            found[work_item["ticket"]] = text_of(engine, cfg, repo, key, record, landed, original=work_item["ticket"] == first)[:PART]
+            found[work_item["work_item"]] = text_of(engine, cfg, repo, key, record, landed, original=work_item["work_item"] == first)[:PART]
     return found
 
 
@@ -189,7 +189,7 @@ def ask(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], how: str, n
     reply, failed = {"result": ""}, ""
     try:
         holds = "\n".join(f'<sibling ref="{r}">\n{text}\n</sibling>' for r, text in shown.items())
-        logged = "\n".join(f"- {e['kind']}: {e['text']}" for e in record.get("log", []) if e.get("ticket") == ref)
+        logged = "\n".join(f"- {e['kind']}: {e['text']}" for e in record.get("log", []) if e.get("work_item") == ref)
         prompt = LOOK.format(intro=INTRO[how], design=record.get("design") or "None.", logged=logged or "None.", states=states(parts) or "None.", landed=ref, pr=run.pr, reports=reports_of(engine, run, before, after, how == "moved"), siblings=holds or "None.")
         reply = engine.tools.claude(prompt, settings.get("model", MODEL), [], tags={"repo": run.repo, "ticket": run.key, "step": "reconcile"})
         engine.store.event(run, "spent", step="reconcile", **{k: v for k, v in reply.items() if k != "result"})
@@ -267,7 +267,7 @@ def judged(found: dict[str, Any], log: list[dict[str, Any]]) -> tuple[list[dict[
         said = lead.loads(found["reply"])
         raw, proposals = said.get("entries") or [], [one for one in said.get("proposals") or [] if isinstance(one, dict)]
         entries, numbers, reason = [], {}, ""
-        held = [(e.get("ticket"), e.get("kind"), e.get("text")) for e in log]  # a position here is a position in the log
+        held = [(e.get("work_item"), e.get("kind"), e.get("text")) for e in log]  # a position here is a position in the log
         for n, one in enumerate(raw, 1):
             text = str(one.get("text") or "").strip()
             if kind := unsafe(text):
@@ -275,7 +275,7 @@ def judged(found: dict[str, Any], log: list[dict[str, Any]]) -> tuple[list[dict[
             elif text and one.get("kind") in workstreams.KINDS:
                 same = (found["landed"], one["kind"], text)
                 if same not in held:
-                    entries.append({"ticket": found["landed"], "pr": found["pr"], "kind": one["kind"], "text": text, "at": now()})
+                    entries.append({"work_item": found["landed"], "pr": found["pr"], "kind": one["kind"], "text": text, "at": now()})
                     held.append(same)
                 numbers[n] = held.index(same)
         return entries, numbers, proposals, reason
@@ -288,22 +288,22 @@ def dropped(engine: Engine, state: dict[str, Any], found: dict[str, Any]) -> Non
     write_state(engine, state | {"looked": [*state.get("looked", []), found["id"]]})
     log = engine.store.read(f"{workstreams.FOLDER}/{found['name']}/record.json").get("log", [])
     text = f"The PR for {found['landed'].partition('/')[2]} was {found['closed']}, so that part's work was dropped."
-    if not any((e.get("ticket"), e.get("text")) == (found["landed"], text) for e in log):
-        workstreams.append(engine.store, found["name"], [{"ticket": found["landed"], "pr": found["pr"], "kind": "scope", "text": text, "at": now()}])
+    if not any((e.get("work_item"), e.get("text")) == (found["landed"], text) for e in log):
+        workstreams.append(engine.store, found["name"], [{"work_item": found["landed"], "pr": found["pr"], "kind": "scope", "text": text, "at": now()}])
 
 
 def rewrite_above(engine: Engine, found: dict[str, Any]) -> None:
-    """A logged `interface` entry reaches the brief of each open work item that builds on the landed one, so its next prompt says it changed. The merge's restack may have written that brief before the entry existed."""
+    """A logged `interface` entry reaches the `work-item.md` of each open work item that builds on the landed one, so its next prompt says it changed. The merge's restack may have written that file before the entry existed."""
     record = engine.store.read(f"{workstreams.FOLDER}/{found['name']}/record.json")
-    for work_item in record.get("tickets", []):
-        if found["landed"] not in workstreams.below(record, work_item["ticket"]):
+    for work_item in record.get("work_items", []):
+        if found["landed"] not in workstreams.below(record, work_item["work_item"]):
             continue
-        repo, _, key = work_item["ticket"].partition("/")
+        repo, _, key = work_item["work_item"].partition("/")
         if (run := run_of(engine, repo, key)) and not run.landed:
             try:
                 engine._write_work_item(run)
-            except STOPS as failed:  # the look stands, and the other briefs are still written
-                engine.store.note(run.repo, run.key, "check_failed", reason=f"reconcile: the brief after an interface change: {failed}")
+            except STOPS as failed:  # the look stands, and the others are still written
+                engine.store.note(run.repo, run.key, "check_failed", reason=f"reconcile: `work-item.md` after an interface change: {failed}")
                 continue
             run.work_item_changed = True
             engine.save(run)
@@ -385,7 +385,7 @@ def cards(engine: Engine) -> str:
 
 
 def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
-    """Your apply or skip. Only an apply writes outside the state folder: the note on the work item, and a new brief for a sibling that hasn't landed."""
+    """Your apply or skip. Only an apply writes outside the state folder: the note on the work item, and a new `work-item.md` for a sibling that hasn't landed."""
     state = read_state(engine)
     card = next((card for card in state.get("cards", []) if str(card["id"]) == number and card["state"] == "pending"), None)
     if card is None or word not in ("apply", "skip"):
@@ -401,13 +401,13 @@ def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
             raise ToolError(f"{repo}'s work items can't take a note, so add it by hand, or skip.")
         note(key, card["landed"] if happened(card) == "merged" else f"{card['landed']}, card {card['id']}", text)  # a note replaces one from the same origin, so a card of a layer that changed again has its own
         said = f"Added the note to {card['sibling']}."
-        run = run_of(engine, repo, key)  # a part with no build run yet is judged by its `prep-` run's brief
+        run = run_of(engine, repo, key)  # a part with no build run yet is judged by the `work-item.md` of its `prep-` run
         if run and not run.landed:
             work_item_copy.save(engine.store, run, work_item_copy.live(engine.source_for(run), run.key))  # the note went on after the copy was made
             engine._write_work_item(run)  # a running step carries on as it was, and only its next prompt says it changed
             run.work_item_changed = True
             engine.save(run)
-            said += " Its brief is written again."
+            said += " Its `work-item.md` is written again."
     card["state"] = "applied" if word == "apply" else "skipped"
     write_state(engine, state)
     engine.store.note(repo, key, "reconcile_answered", card=card["id"], state=card["state"])

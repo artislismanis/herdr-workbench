@@ -4,7 +4,7 @@
     {
       "seed": {
         "design": "Part 1 builds `Table.load`. Part 2 reads it. Part 3 builds the screen.",
-        "tickets": [["DE-1", ""], ["DE-2", "DE-1"], ["DE-3", ""]],
+        "work_items": [["DE-1", ""], ["DE-2", "DE-1"], ["DE-3", ""]],
         "bodies": {
           "DE-1": "Build the table.",
           "DE-2": "Read the table. Call `Table.load` to read it.",

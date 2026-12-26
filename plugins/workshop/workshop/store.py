@@ -139,6 +139,7 @@ class Run:
     wake_at: float = 0.0  # a step that said LATER runs again from then
     queued_at: float = 0.0  # when you answered with every slot full: the run takes no slot until a tick resumes it
     queued_prompt: str = ""  # what its agent is told when it resumes
+    queued_question: str = ""  # what that answer settles, as new words sent before then settle it too
     stalled: bool = False  # a working agent with no new commit for stall_minutes
     stall_head: str = ""  # the commit the stall clock last saw
     stall_since: float = 0.0  # when that commit was first seen
