@@ -173,7 +173,7 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
     """Whether the run is at the stop a look was made at: you may have answered meanwhile."""
     if "stop" in seen:
         return capped(engine, run) == seen["question"] and stop_count(engine, run) == seen["stop"]
-    return stopped(run) == seen["question"] and stop_count(engine, run) == seen["park"]
+    return stopped(run) == seen["question"] and stop_count(engine, run) == seen["park"] and not engine._asks(run)
 
 
 def set_aside(engine: Engine, run: Run) -> bool:
