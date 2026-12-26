@@ -176,6 +176,26 @@ class GateCommands(test_send_to.Sends):
             self.gate("analysis")
             self.assertIn(f"Run `workshop approve repo/DE-1{fit}`", self.refused("send-to", "write-up", said))
 
+    def test_a_yes_with_no_step_or_quotes_names_the_approve_at_every_gate(self):
+        for name, label in YES.items():
+            says = [(label, ""), (label.upper(), "")]
+            says += [(DATA_WAIT, f' "{DATA_WAIT}"')] * (name in ("release", "after-merge-by-hand"))
+            says += [("places: none", ' "places: none"'), ("Places: wiki: Ops", ' "Places: wiki: Ops"')] * (name == "analysis")
+            for said, fit in says:
+                for words in ([said], said.split()):
+                    with self.subTest(name=name, words=words):
+                        self.gate(name)
+                        self.assertIn(f"Run `workshop approve repo/DE-1{fit}`", self.refused("send-to", *words))
+
+    def test_a_label_with_a_space_too_many_is_still_that_label(self):
+        self.gate("proposal")
+        self.assertIn('Run `workshop send-to repo/DE-1 "n"`', self.refused("approve", "Skip  it"))
+        self.sends("send-to", "Skip  it")
+        self.assertEqual(self.run_now().decided, {"1": "skip"})
+        self.gate("release")
+        self.sends("approve", "Waiting  on data")
+        self.assertEqual((self.run_now().stands, self.run_now().on_data), ("wait", True))
+
     def test_no_words_or_the_name_of_a_step_asks_for_the_note(self):
         for name in OPEN:
             run = self.gate(name)

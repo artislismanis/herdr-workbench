@@ -129,7 +129,7 @@ def option(engine: Any, run: Run, text: str) -> tuple[str, str] | None:
     from .features.asks import choices_of, plain  # here, as `workshop update` loads no feature file
     from .stopcards import cards  # it imports this file
 
-    said = plain(text)
+    said = plain(" ".join(text.split()))
     if said == plain(DATA_WAIT) and run.current["id"] in DATA_GATES:  # no option once the run waits on data
         return "approve", DATA_WAIT
     if takes_places(run) and text.strip().lower().startswith(PLACES_ANSWER):
@@ -165,8 +165,9 @@ def agreed(engine: Any, run: Run, text: str) -> str:
 def change(engine: Any, run: Run, to: str, note: str) -> tuple[str, str]:
     """The step and the note of a `send-to`. A gate that names no step takes a note alone, which comes where the step would. Refuses the words of a yes, before anything changed."""
     alone = kind(run) == OPEN_GATE and not note.strip()
-    text = to if alone else note
-    if alone and (not text.strip() or text.strip().lower() in [step["id"] for step in run.pipeline["steps"]]):
+    names_step = to.strip().lower() in [step["id"] for step in run.pipeline["steps"]]
+    text = note if names_step else to if alone else f"{to} {note}".strip()
+    if alone and not text.strip():
         raise Refused(f"Say what to change: {ways(engine, run, but=('approve',))}. Nothing was done.")
     if not at_gate(run) or not text.strip():
         return to, note
