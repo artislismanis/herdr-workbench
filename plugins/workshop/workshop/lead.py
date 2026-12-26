@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -374,13 +375,12 @@ def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
     return {} if not held["at"] or held["at"] in seen.get("resumed", []) else held
 
 
-def act(engine: Engine, run: Run, marks: dict[str, Any], logged: list[tuple[str, dict[str, Any]]], said: str, name: str, **how: Any) -> Run:
+def act(engine: Engine, run: Run, marks: dict[str, Any], log: Callable[[], None], said: str, name: str, **how: Any) -> Run:
     """The one way the Operator sets a stopped run going, called under the lock. A retry would answer an open question, so that run stays yours and nothing is marked as done."""
     if engine._asks(run):
         return run
     write(engine.store.files(run), marks)
-    for kind, facts in logged:
-        engine.store.event(run, kind, **facts)
+    log()
     try:
         return engine.retry(run, said, person=False, **how)
     except STOPS as failed:  # one run's retry never stops the tick for the rest
@@ -390,18 +390,21 @@ def act(engine: Engine, run: Run, marks: dict[str, Any], logged: list[tuple[str,
 
 def resume(engine: Engine, run: Run) -> Run:
     """Runs the step again once its reset has passed, or came early, and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
-    if set_aside(engine, run) or not (held := _held_reset(engine, run)):
+    if set_aside(engine, run) or not (at := resume_at(engine, run)):
         return run
     files = engine.store.files(run)
-    seen, at = seen_of(files), held["at"]
+    seen, held = seen_of(files), _held_reset(engine, run) | {"since": run.started_at, "at": at}
     write(files, seen | {"resume": held})
     early = engine.clock() < at
-    if early and (seen.get("early") == run.started_at or not engine.throttle.fallen(held["cut"])) or engine.throttle.hold_steps():
+    if early and (seen.get("early") == run.started_at or not engine.throttle.fallen(held.get("cut", {}))) or engine.throttle.hold_steps():
         return run
     # An early start has a mark of its own, so it doesn't use up the planned reset.
     marks = seen_of(files) | ({"early": run.started_at} if early else {"resumed": [*seen.get("resumed", []), at]})
-    logged = [("lead_acted", {"act": "resume", "step": run.current["id"] if run.current else ""})]
-    return act(engine, run, marks, logged, "The usage limit has reset, so the step runs again.", "lead resume", attempt=False, who="Workshop")
+
+    def log() -> None:
+        engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
+
+    return act(engine, run, marks, log, "The usage limit has reset, so the step runs again.", "lead resume", attempt=False, who="Workshop")
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
@@ -417,14 +420,19 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
         write(files, seen)
         engine.store.event(run, "lead_left", suggest=seen["suggest"])
         return run
-    logged = [("lead_retried", {"step": step, "why": seen["suggest"]})]
-    if "stop" in seen:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
+    at_cap = "stop" in seen
+
+    def log() -> None:
+        engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
+        if at_cap:
+            engine.store.event(run, "lead_acted", act="fix", step=step)
+
+    if at_cap:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
         marks, said = {"capped": seen_of(files).get("capped", 0) + 1}, f"The Operator: {note}"
-        logged.append(("lead_acted", {"act": "fix", "step": step}))
     else:
         marks = {"also_retried": [f"{step}:{learn._kind(run.reason, own_code(run))}"]}
         said = " ".join(part for part in (f"The Operator: {seen['suggest']}", note) if part)
-    return act(engine, run, seen | marks, logged, said, "Operator retry", posted=found.get("posted"), who="The Operator")
+    return act(engine, run, seen | marks, log, said, "Operator retry", posted=found.get("posted"), who="The Operator")
 
 
 def look(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
