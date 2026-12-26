@@ -31,7 +31,7 @@ A bare `approve`, `retry` or `override` does not count. Your words at a failed s
 Workshop reads them from `answers.jsonl` in its state folder. An entry counts where `by` is `person` and `asked` is true. `asked` says the stop asked you something. Text of the Principal, the Operator, workshop or an agent never counts.
 
 - Answers from before a restart still count.
-- Where you answered one question twice, the last answer counts.
+- Where you answered one question twice, the last answer counts. Your words with `retry` or `send-to` count as one while your first answer waits for a free slot.
 - Where a question names a hidden test, workshop puts a fixed line in its place.
 - With no such answer, the prompt has no extra text.
 - Where workshop can't read the file, the check starts with no answers and logs `check_failed`.

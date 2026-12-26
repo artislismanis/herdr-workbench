@@ -6,6 +6,7 @@ import random
 import re
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -137,6 +138,64 @@ class Counts(Answered):
         self.engine.retry(run, "Waive it")
         self.assertEqual([e["asked"] for e in answers.entries(self.engine.store)], [False])
         self.assertEqual(self.prompt(), self.todays())
+
+    def queued(self, stop, act):
+        """The run with these words waiting for a free slot, then the question of its stop."""
+        run = stop()
+        run.step, question = 1, run.reason
+        self.engine.save(run)
+        self.engine.full = lambda: True
+        self.tools.statuses[run.step_agent or run.agent] = "gone"
+        act(run)
+        run = self.run_()
+        self.assertTrue(run.queued_at)
+        self.assertEqual((run.stands, run.reason), ("working", ""))
+        return run, question
+
+    def test_new_words_while_an_answer_waits_for_a_slot_answer_its_question(self):
+        def answer(run):
+            self.engine.answer(run, "v2")
+
+        def principal(run):
+            self.engine.principal = True
+            answer(run)
+            self.engine.principal = False
+
+        def again(run):
+            self.engine.retry(run, "No: v3")
+            self.assertTrue(self.run_().queued_at)
+            self.engine.retry(self.run_(), "No: v4")
+
+        review = partial(self.stopped, "The AI review needs your call.", "question")
+        for name, stop, first, act, words in (
+            ("retry twice", self.asked, answer, again, ["v2", "No: v3", "No: v4"]),
+            ("send-to", self.asked, answer, lambda run: self.engine.send_to(run, "tasks", "No: v3"), ["v2", "No: v3"]),
+            ("after words with retry", review, lambda run: self.engine.retry(run, "v2"), lambda run: self.engine.retry(run, "No: v3"), ["v2", "No: v3"]),
+            ("after the Principal", self.asked, principal, lambda run: self.engine.retry(run, "No: v3"), ["No: v3"]),
+            ("a bare retry", self.asked, answer, lambda run: self.engine.retry(run), ["v2"]),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                run, question = self.queued(stop, first)
+                act(run)
+                self.assertEqual(pairs(self.prompt()), [(question, said) for said in words])
+
+    def test_new_words_while_words_that_answered_nothing_wait_for_a_slot_dont_count(self):
+        def old_budget():
+            """As a run saved before stops had a reason code."""
+            run = self.start()
+            run.over_budget = True
+            self.engine._wait(run, "It has spent $5.00 of its $5.00 budget: build $5.00.", "budget")
+            run.reason_code = ""
+            return run
+
+        for name, stop in (("a failure", lambda: self.stopped("qa failed.", "failed")), ("an old budget stop", old_budget)):
+            with self.subTest(name):
+                self.setUp()
+                run, _ = self.queued(stop, lambda run: self.engine.retry(run, "Waive it"))
+                self.engine.retry(run, "Waive it all")
+                self.assertEqual([e["asked"] for e in answers.entries(self.engine.store)], [False, False])
+                self.assertEqual(self.prompt(), self.todays())
 
     def test_a_question_answered_twice_has_both_in_order_and_one_sent_again_shows_once(self):
         run = self.gate()

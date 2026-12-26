@@ -79,8 +79,6 @@ def asks_person(run: Run) -> bool:
     kind = stops.kind(run)
     if kind in (stops.GATE, stops.OPEN_GATE):
         return counts(run, run.current)
-    if not run.reason.strip():  # an answer that waits for a free slot has cleared it
-        return False
     return kind in (stops.QUESTION, stops.REVIEW_QUESTION) or kind == stops.STEP_QUESTION and kind_of(run.reason, own_code(run)) == "question"
 
 
