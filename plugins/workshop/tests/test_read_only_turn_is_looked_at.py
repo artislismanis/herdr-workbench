@@ -1,4 +1,4 @@
-"""A read-only step's turn never ends with nothing looking at what it changed, however it ends."""
+"""The restarts that look at what a read-only step changed, and those by a person, which don't."""
 
 import isolation  # noqa: F401
 import shutil
