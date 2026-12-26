@@ -37,6 +37,7 @@ RUNS = "runs/*.json"
 STATES = ("sizes.json", "follow-ups.json", "leftovers.json", "landed.json", "workstreams/*/record.json", "workstreams/reconcile.json")
 EVENTS, LIST, MOVED, BACKUP, SPARE = "events.jsonl", "list.json", "moved.json", "before-move-", ".move-tmp"
 OTEL, PLACES = "otel.json", ("start", "live", "past")
+WAITS = "wait-*.json"  # each has a count of the events that a wait of a lead has read
 UNDO, UNDONE, AFTER, NEW_LINES = "undo.json", "undone.json", "after-move-", "new-events.jsonl"
 UNWRITTEN = "Nothing is written."
 
@@ -397,6 +398,29 @@ def shifted(data, was, now, turn=lambda lines: lines):
     return data if new == state else json.dumps(new, indent=2).encode()
 
 
+def reads(data):
+    """The state in a `wait-*.json`, or None where it has no count of the events read."""
+    try:
+        state = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    return state if isinstance(state, dict) and type(state.get("read")) is int and state["read"] >= 0 else None
+
+
+def recounted(data, log, merged, is_undo=False):
+    """The content of a `wait-*.json` once these pairs of the old `log` are merged, or taken apart again. As `Log.read` in store.py, it counts no blank line."""
+    if not (state := reads(data)):
+        return data
+    read, left = state["read"], set(survivors(log.count(b"\n") + 1, merged))
+    lines = [at for at, line in enumerate(log.split(b"\n")) if line.strip()]
+    if is_undo:
+        olds = [number for number, at in enumerate(lines, 1) if at in left]  # the old count for each new one
+        new = len(lines) if read >= len(olds) else olds[read - 1] if read else 0
+    else:
+        new = read - sum(at not in left for at in lines[:read])
+    return data if new == read else json.dumps(state | {"read": new}, indent=2).encode()
+
+
 def values(value, at=""):
     if isinstance(value, (dict, list)) and value:
         for key, item in value.items() if isinstance(value, dict) else enumerate(value):
@@ -475,10 +499,21 @@ def plan(root, names):
             differences(OTEL, sent, new)
     except Fault as fault:
         faults += fault.args
+    for path in matching(root, [WAITS]):
+        try:
+            old = plain(root, path.name)
+        except Fault as fault:
+            faults += fault.args
+            continue
+        if reads(old) is None:
+            say(f"Left as it is: {path.name}: it has no count of the events read")
+            continue
+        entries.append(listed(path.name, path.name, old, new := recounted(old, log[0], merged)))
+        differences(path.name, old, new)
     faults += [f"{to}: two files take this name" for to, count in Counter(entry["new"] for entry in entries).items() if count > 1]
     if faults:
         raise Fault(*faults, UNWRITTEN)
-    return {"format": NEW_FORMAT, "from": start, "merged": merged, "files": entries}
+    return {"format": NEW_FORMAT, "from": start, "merged": merged, "others": [*names.others.values()], "files": entries}
 
 
 def running(root):
@@ -572,7 +607,8 @@ def back_up(root, backup, found):
     os.sync()
     size = next((entry["new_size"] for entry in entries if entry["old"] == EVENTS), 0)
     moving = {entry["old"] for entry in entries}
-    kept = [name for path in saved(root) if (name := str(path.relative_to(root))) not in moving]  # an undo tells these from the reports made since
+    here = [*saved(root), *matching(root, [f"runs/*/{new}" for new in found["others"]])]
+    kept = [name for path in here if (name := str(path.relative_to(root))) not in moving]  # an undo tells these from the files made since
     put(backup / LIST, json.dumps(found | {"events_size": size, "kept": kept, "moved_sha256": "" if last is None else digest(last)}, indent=2).encode())
     os.sync()
 
@@ -593,6 +629,8 @@ def finish(root, backup, names):
             if entry["old"] == OTEL:
                 log = (backup / EVENTS).read_bytes()
                 new = shifted(data, log, names.moved(EVENTS, log, found["from"], merged), forward(len(line_ends(log)) - 1, merged))
+            elif same(entry["old"], WAITS):
+                new = recounted(data, (backup / EVENTS).read_bytes(), merged)
             else:
                 new = names.moved(entry["old"], data, entry["format"], merged)
             if digest(data) != entry["old_sha256"] or digest(new) != entry["new_sha256"]:
@@ -695,7 +733,7 @@ def locks():
     found = [] if here == NEW_FORMAT else [f"  {store} has {f'format {here}' if here else 'no format'}. Once it has merged, run `workshop update`."]
     clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        asked = subprocess.run(["git", "-C", str(CHECKOUT), "show", f"origin/main:{CODE}/store.py"], capture_output=True, encoding="utf-8", errors="replace", env=clean, timeout=30)
+        asked = subprocess.run(["git", "-C", str(CHECKOUT), "show", f"refs/remotes/origin/main:{CODE}/store.py"], capture_output=True, encoding="utf-8", errors="replace", env=clean, timeout=30)
         there, error = number(asked.stdout) if not asked.returncode else None, asked.stderr.strip()
     except (OSError, subprocess.TimeoutExpired) as failed:
         there, error = None, str(failed)
@@ -758,15 +796,15 @@ def typed(where, found, /, **kinds):
 
 def is_ours(name):
     """Whether a move writes to such a path, so that no list leads out of the state folder."""
-    known = any(same(name, pattern) for pattern in (RUNS, "runs/*/*.md", "runs/*/*.json", *STATES, EVENTS, OTEL))
+    known = any(same(name, pattern) for pattern in (RUNS, "runs/*/*.md", "runs/*/*.json", *STATES, EVENTS, OTEL, WAITS))
     return known and str(PurePath(name)) == name and ".." not in PurePath(name).parts and "\0" not in name
 
 
 def read_list(backup):
-    """The list of a move. That of the first move has no format, no pairs and no copy of an older `moved.json`."""
+    """The list of a move. That of the first move has no format, no pairs, no new names of other files and no copy of an older `moved.json`."""
     at = backup / LIST
-    first = {"format": MID_FORMAT, "from": OLD_FORMAT, "merged": [], "moved_sha256": ""}
-    found = typed(at, first | typed(at, parsed(at)), events_size=int, files=list, kept=list, merged=list, moved_sha256=str, **{"format": int, "from": int})
+    first = {"format": MID_FORMAT, "from": OLD_FORMAT, "merged": [], "others": [], "moved_sha256": ""}
+    found = typed(at, first | typed(at, parsed(at)), events_size=int, files=list, kept=list, merged=list, others=list, moved_sha256=str, **{"format": int, "from": int})
     if not all(isinstance(pair, list) and len(pair) == 3 and all(type(line) is int for line in pair) and 0 <= pair[0] < pair[1] and pair[2] in pair[:2] for pair in found["merged"]):
         raise Fault(f"{at}: `merged` holds a wrong type", UNWRITTEN)
     for entry in found["files"]:
@@ -776,6 +814,8 @@ def read_list(backup):
             raise Fault(f"{at}: {old} -> {new} is no path that a move writes", UNWRITTEN)
     if not all(isinstance(name, str) for name in found["kept"]):
         raise Fault(f"{at}: `kept` holds a wrong type", UNWRITTEN)
+    if not all(isinstance(name, str) and re.fullmatch(r"[\w-]+\.json", name) for name in found["others"]):
+        raise Fault(f"{at}: `others` holds what is no name of a file", UNWRITTEN)
     if twice := [name for name, count in Counter(name for entry in found["files"] for name in {entry["old"], entry["new"]}).items() if count > 1]:
         raise Fault(f"{at}: {twice[0]} is there twice", UNWRITTEN)
     if found["events_size"] != next((entry["new_size"] for entry in found["files"] if entry["old"] == EVENTS), 0):
@@ -799,13 +839,13 @@ class Undo:
         self.after = root / backup.name.replace(BACKUP, AFTER, 1)
         self.entries, self.copies = {entry["old"]: entry for entry in self.listed["files"]}, {}
         self.saves, self.steps, self.said, self.count = [], [], [], 0
-        self.log, self.sends = None, (b"", b"")  # each before and after the undo
+        self.log, self.sends, self.waits = None, (b"", b""), {}  # each before and after the undo
         faults = [f"{self.after}: it's a link"] if self.after.is_symlink() else []
         last_moved(backup, self.listed)
         runs = [name for name in self.entries if same(name, RUNS)]
-        others = [name for name in self.entries if name not in (*runs, EVENTS, OTEL)]
+        others = [name for name in self.entries if name not in (*runs, EVENTS, OTEL) and not same(name, WAITS)]
         files = lambda names: [functools.partial(self.file, name) for name in names]
-        for parts in ([functools.partial(self.copy, name) for name in self.entries], [self.events, self.places, *files(others), self.since, *files(runs)]):
+        for parts in ([functools.partial(self.copy, name) for name in self.entries], [self.events, self.places, self.counts, *files(others), self.since, *files(runs)]):
             for part in parts:
                 try:
                     part()
@@ -915,10 +955,32 @@ class Undo:
         same_places = {name: old[name] for name in PLACES if new[name] == gave[name]}
         return json.dumps(sends(then) | same_places, indent=2).encode() if same_places else then
 
+    def counts(self):
+        """Each `wait-*.json` that is there stays, with its count corrected. One that hasn't changed since the move goes back as it was."""
+        if self.log is None:  # the log can't be read, which is named already
+            return
+        for path in matching(self.root, [WAITS]):
+            now, entry = plain(self.root, name := path.name), self.entries.get(name)
+            unused = entry and (digest(now) == entry["new_sha256"] or not self.whole and digest(now) == entry["old_sha256"])
+            marked = self.mark["waits"].get(name) if self.is_back(self.log[0]) else None
+            if marked and digest(now) == marked[0]:
+                then = marked[1].encode("utf-8", "surrogateescape")
+            elif unused:
+                then = self.copies[name]
+            else:
+                then = now if self.log[0] == self.log[1] else recounted(now, self.log[1], self.listed["merged"] if self.turn else [], True)
+            if then != now:
+                self.waits[name] = digest(now), then.decode("utf-8", "surrogateescape")
+                self.back(name)
+                if not unused:
+                    self.save(name, now, "made or changed since the move, so it stays, with its count of events corrected.")
+                self.step(name, now, then, (self.backup if unused else self.root) / name)
+
     def since(self):
         """What came after the move. The old workshop refuses a run in another format, so that one goes. It would misread any other state file with new names."""
         known = {*self.listed["kept"], *(name for entry in self.listed["files"] for name in (entry["old"], entry["new"])), EVENTS}
-        made = [*saved(self.root), *(matching(self.root, STATES) if self.listed["format"] == NEW_FORMAT else [])]
+        news = [*(f"runs/*/{new}" for new in self.listed["others"]), *STATES] if self.listed["format"] == NEW_FORMAT else []
+        made = [*saved(self.root), *matching(self.root, news)]
         for name in (name for path in made if (name := str(path.relative_to(self.root))) not in known):
             if name.endswith(".md"):
                 self.said.append(f"{name}: made since the move. It stays.")
@@ -940,7 +1002,7 @@ class Undo:
         if not self.is_back(self.log[0]):
             (before, after), (sent, then) = self.log, self.sends
             mark = {"backup": self.backup.name, "before_size": len(before), "before_sha256": digest(before), "after_size": len(after), "after_sha256": digest(after),
-                    "otel_sha256": digest(sent), "otel": then.decode("utf-8", "surrogateescape")}
+                    "otel_sha256": digest(sent), "otel": then.decode("utf-8", "surrogateescape"), "waits": self.waits}
             put(self.root / UNDO, json.dumps(mark, indent=2).encode())
             os.sync()
         if self.saves:
@@ -1017,8 +1079,8 @@ def undo(root, backup, apply):
         say("Stop these before --apply:", *(f"  {one}" for one in found))
         if apply:
             return 1
-    sums = {"before_size": int, "before_sha256": str, "after_size": int, "after_sha256": str, "otel_sha256": str, "otel": str}
-    mark = typed(root / UNDO, parsed(root / UNDO), **sums) if (root / UNDO).exists() else None
+    sums = {"before_size": int, "before_sha256": str, "after_size": int, "after_sha256": str, "otel_sha256": str, "otel": str, "waits": dict}
+    mark = typed(root / UNDO, {"waits": {}} | typed(root / UNDO, parsed(root / UNDO)), **sums) if (root / UNDO).exists() else None
     todo = None if mark and (backup / UNDONE).exists() else Undo(root, backup, mark)  # with both, each file is back, and only the marks are left
     say(*(todo.said if todo else ["Each file is back. Only the marks of the undo are left to clear."]))
     count = todo.count if todo else 0

@@ -7,6 +7,8 @@ import json
 import os
 import random
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,10 +20,10 @@ import test_otel
 from workshop import doctor, pipeline, saved_names
 from workshop.features import otel
 from workshop.saved_names import EVENTS, RUNS, Row
-from workshop.store import Store
+from workshop.store import Log, Store
 
 move_state, event = base.move_state, base.event
-LOCKS, SHIPPED = move_state.locks, saved_names.ROWS
+LOCKS, SHIPPED, GIT = move_state.locks, saved_names.ROWS, shutil.which("git")
 LOG, OTEL, MOVED, LIST, TICKET, RECORD = "events.jsonl", "otel.json", "moved.json", "list.json", "runs/shop--K-1/ticket.json", "workstreams/a/record.json"
 SAMPLE = (
     Row(RUNS, "told", "seen"),
@@ -64,6 +66,7 @@ class Format3(undone.Undo):
             self.write(name, content)
         self.write("runs/shop--K-1/answers.md", f"See {self.at('ticket.json')}, ticket.json and {self.at('ticket.json.bak')}\n")
         self.write(LOG, list(log or [event("ran", phase="phase"), NO, SENT]))
+        self.write("wait-lead.json", {"read": 3, "told": {}})
 
     def first_move(self):
         """Moves a state in format 1 to format 2, with the files that the script of the first move left."""
@@ -234,7 +237,80 @@ class Pairs(Format3):
         self.assertEqual({f"N-{n}": sent.count(f"N-{n}") for n in range(7)}, {"N-0": 1, "N-1": 1, "N-2": 2, "N-3": 1, "N-4": 1, "N-5": 1, "N-6": 1})  # the two of N-2 went out before they were merged
 
 
+class Waits(Format3):
+    """The count of events in each `wait-*.json`, which a merged pair makes too high."""
+
+    def test_a_wait_with_no_count_is_named_and_left(self):
+        for text in ("{", "[]", "{}", '{"read": true}', '{"read": -1}'):
+            self.fresh()
+            self.second()
+            self.write("wait-lead.json", text)
+            before = self.snap()
+            self.assertIn("Left as it is: wait-lead.json: it has no count of the events read", self.apply())
+            self.assertEqual((self.root / "wait-lead.json").read_text(), text)
+            self.undo()
+            self.assertEqual(self.snap(), before)
+
+    def test_an_undo_cut_off_at_any_write_corrects_a_count_used_since_once(self):
+        def start():
+            self.fresh()
+            self.second(event("ran"), NO, SENT, event("ran"), event("ran"))
+            self.apply()
+            self.write("wait-lead.json", {"read": 3, "told": {"x": 1}})  # the first `ran` after the pair
+            return str(self.last())
+
+        for stop in range(len(self.cut(None, "--undo", start(), "--apply"))):
+            backup = start()
+            self.assertIsNone(self.cut(stop, "--undo", backup, "--apply"))
+            self.undo(backup)
+            self.assertEqual(self.read("wait-lead.json"), {"read": 4, "told": {"x": 1}}, stop)
+            self.assertEqual({json.loads(path.read_text())["read"] for path in self.root.glob("after-move-*/wait-lead.json*")}, {3}, stop)
+
+    def test_an_undo_with_no_pair_takes_the_lines_gained_since_off_the_count(self):
+        self.second(event("ran"), event("ran"))
+        self.write("wait-lead.json", {"read": 2})
+        self.apply()
+        self.add(json.dumps(event("ran")).encode() + b"\n")
+        self.write("wait-lead.json", {"read": 3})
+        self.write("wait-a.json", {"read": 1})
+        self.undo()
+        self.assertEqual((self.read("wait-lead.json"), self.read("wait-a.json")), ({"read": 2}, {"read": 1}))
+
+
 class Undoes(Format3):
+    def test_a_work_item_from_before_the_move_stays_and_a_list_with_a_path_is_refused(self):
+        self.second()
+        self.write("runs/shop--K-2/work-item.json", {"title": "before"})
+        before = self.snap()
+        self.apply()
+        at = self.last() / LIST
+        whole = at.read_text()
+        for name in ("../work-item.json", "*.json", 1):
+            at.write_text(json.dumps(json.loads(whole) | {"others": [name]}))
+            self.stops("`others` holds what is no name of a file", "Nothing is written.")
+        at.write_text(whole)
+        self.undo()
+        self.assertEqual(self.snap(), before)
+
+    def test_an_undo_cut_off_by_the_script_of_the_first_move_can_be_finished(self):
+        self.small()
+        before = self.snap()
+        backup = self.first_move()
+        writes = self.cut(None, "--undo", str(backup), "--apply")
+        self.assertEqual(self.snap(), before)
+        for stop in range(1, len(writes)):
+            self.fresh()
+            self.small()
+            before = self.snap()
+            backup = self.first_move()
+            self.assertIsNone(self.cut(stop, "--undo", str(backup), "--apply"))
+            if (self.root / "undo.json").exists():
+                mark = self.read("undo.json")
+                del mark["waits"]
+                self.write("undo.json", mark)
+                self.undo(backup)
+                self.assertEqual({name: one for name, one in self.snap().items() if not name.endswith(move_state.SPARE)}, before, stop)
+
     def test_an_undo_gives_the_state_before_this_run_back_and_then_one_of_the_first_move_does(self):
         self.small()
         self.write(TICKET, OLD[TICKET])
@@ -374,6 +450,25 @@ class Refuses(Format3):
             self.undo()
 
 
+    def test_a_local_branch_or_tag_named_origin_main_never_opens_the_lock(self):
+        (self.bin / "git").symlink_to(GIT)
+        git = lambda *args: subprocess.run([GIT, "-C", str(self.temp), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+        store = self.temp / move_state.CODE / "store.py"
+        store.parent.mkdir(parents=True)
+        git("init", "-q")
+        for number in (2, 3):
+            store.write_text(f"FORMAT = {number}\n")
+            git("add", str(store))
+            git("commit", "-qm", str(number))
+        with mock.patch.object(move_state, "CHECKOUT", self.temp):
+            for kind in ("tag", "branch"):
+                git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+                git(kind, "origin/main")
+                self.assertIn("origin/main, as last fetched, has format 2", "\n".join(LOCKS()), kind)
+                git("update-ref", "refs/remotes/origin/main", "HEAD")
+                self.assertEqual(LOCKS(), [], kind)
+
+
 class Config(Format3):
     def edits(self, text, **tables):
         """What the dry run says of this config, after the path."""
@@ -511,6 +606,36 @@ class Rules(Format3):
                 state, ends = self.read(OTEL), move_state.line_ends((self.root / LOG).read_bytes())
                 found[-1][OTEL] = [ends.index(state[name]) for name in move_state.PLACES]
             self.assertEqual(*found, seed)
+
+    def test_a_wait_always_tells_each_event_once_over_a_move_and_an_undo(self):
+        def wait(end):
+            """Reads this far, or to the end, and tells what a Lead hears of. A no is in neither of its two forms."""
+            state, events = self.read("wait-lead.json"), Log(self.root / LOG).read()
+            end = min(max(end, state["read"]), len(events))
+            told.extend(one["n"] for one in events[state["read"]:end] if one["type"] == "ready")
+            self.write("wait-lead.json", state | {"read": end})
+
+        merged = 0
+        for seed in range(150):
+            self.start(seed, 2)
+            log = [one | {"type": "ready"} if one["type"] in ("ran", "went") else one for one in self.read(LOG)]
+            text = lambda lines: "".join("\n" * self.rand.choice([0, 0, 1]) + json.dumps(one) + "\n" for one in lines)
+            self.write(LOG, text(log))
+            self.sends(*sorted(self.rand.choices(range(len(log) + 1), k=3)))
+            self.write("wait-lead.json", {"read": 0})
+            told = []
+            wait(self.rand.randint(0, 16))
+            self.apply()
+            merged += len(json.loads((self.last() / LIST).read_text())["merged"])
+            if self.rand.random() < 0.5:
+                self.add(text([event("ready", n=99)]).encode())
+            wait(self.rand.randint(0, 17))
+            if self.rand.random() < 0.7:
+                self.undo()
+            wait(99)
+            self.assertEqual(sorted(n for n in told if n != 99), [one["n"] for one in log if one["type"] == "ready"], seed)
+            self.assertLessEqual(told.count(99), 1, seed)
+        self.assertGreater(merged, 100)
 
     def test_each_event_always_goes_out_once_over_a_move_and_an_undo(self):
         """An event in a merged line has gone out with it. One that went out before the merge can go out again in that line."""
