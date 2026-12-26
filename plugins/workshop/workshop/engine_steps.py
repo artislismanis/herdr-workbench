@@ -910,8 +910,6 @@ class Steps:
                 self._guard_pane(run, run.pane)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
-        if step.get("read_only") and run.read_for == step["id"] and self._kept_edits(run, step):  # its last agent's, which a new start would take as there before
-            raise Park(f"{step['id']} is read-only but changed files.", "rule")
         if ladder.stops(self, run, step):
             return
         climbed = run.rungs.get(step["id"], {}).get("stale")  # a new rung needs a new agent, where the step keeps one
@@ -1218,6 +1216,17 @@ class Steps:
         if running:
             said.append(f"{step['id']} left processes running. Stop them, then retry: {'; '.join(running)}")
         raise Park(" ".join(said), "rule")
+
+    def _look_first(self, run: Run, step: dict[str, Any]) -> None:
+        """Stops a run about to start a step, whichever it is, where the read-only step in `run.read_for` left a change nobody looked at. The mark goes without this look only where a person sets the run going, or workshop moves the checkout itself: docs/reference/operator.md, "Changes left by a read-only step"."""
+        if run.phase or not run.read_for:
+            return
+        self._guard_pane(run, run.step_pane)
+        self._guard_hooks(run)  # ahead of the look, which would put a changed hook back with nobody told
+        if self._kept_edits(run, {"id": run.read_for}):
+            raise Park(f"{run.read_for} is read-only but changed files.", "rule")
+        if step["id"] != run.read_for:
+            run.read_for = ""  # looked at, so what this step changes isn't put down to the last one
 
     def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether a read-only step left changes behind. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""

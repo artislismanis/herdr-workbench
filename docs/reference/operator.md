@@ -56,7 +56,7 @@ Two more bounds stop a run for you. An agent at a prompt in its pane stops the r
 Four more stops clear themselves, with no rule count and an event in the log:
 
 - A checkout removed under a run is made again from its branch, and logs `worktree_gone`. This covers a fix, reply or PR review run whose checkout its delivery also records, and a fix no longer takes a delivery's checkout that has gone. A branch that went with it stops the run, as its commits are lost.
-- A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still stops. Workshop checks for both before it starts the step again. While either is there, a retry by the Operator stops the run again, with no new agent. Set the run going yourself, and the step takes the worktree as it is.
+- A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still stops. [Changes left by a read-only step](#changes-left-by-a-read-only-step) says when workshop checks.
 - A run held on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`. An answer that waited for the prompt goes to the agent then.
 - A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule. A tick that finds `api.github.com` or the Jira host doesn't resolve does nothing at all, and logs `unresolved` once per outage, with the nameservers. It logs it again, with no reason, once names resolve.
 
@@ -70,6 +70,15 @@ Any other stop, or a second one that a rule has had its go at, stops the run and
 - One look per question, one for proposals when there are new answers, and no more of either once the day's spend reaches `daily_usd` under `[lead]`. Looks at stops have their own cap, `stops_usd`, 5 dollars by default. A look costs about a quarter of a dollar.
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
+
+### Changes left by a read-only step
+
+A read-only agent can be gone before workshop checks what it changed. Workshop then checks before the next step that isn't a gate, whichever step that is. It puts clean files back. A stop for any other change names the read-only step. Until that change is gone, a retry by the Operator stops there again, with no new agent.
+
+Workshop skips this check in two cases:
+
+- You or the Principal set the run going, at a stop or at a question. A new agent then takes the worktree as it is. If the same agent carries on, workshop still checks all it changed.
+- Workshop itself moved the checkout to the new head of a PR.
 
 ### Chores the Operator does alone
 

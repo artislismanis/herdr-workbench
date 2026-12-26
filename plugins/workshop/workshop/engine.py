@@ -257,6 +257,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
+                    self._look_first(run, step)
                 if run.phase == "" and (self._rewritten(run) or self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
                     pass  # the run is at a proof, a review or a build again, or stopped on one
                 elif step["kind"] == "agent":

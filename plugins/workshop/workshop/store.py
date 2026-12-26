@@ -69,7 +69,7 @@ class Run:
     launched_at: float = 0.0  # when an agent started that no spent line has counted yet, so its first turn is told from a resumed one's
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
-    read_for: str = ""  # the read-only step that `baseline` and `read_head` belong to, until it ends or a person sets the stopped run going
+    read_for: str = ""  # the read-only step that `baseline` and `read_head` belong to, whose agent may have left changes nobody looked at: `_look_first`
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
     unvetted: str = ""  # the step whose agent started, until the looks for secrets and the diff rules let it go on, so its branch stays put
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last held on

@@ -944,8 +944,8 @@ class Interventions:
             return self._check_again(run, "answer" if person else "")
         if run.stands == "stop":
             self._lose_go(run, "was answered and is back at work")
-            if who == "A person":  # a comment on the work item is one, and the Operator's note isn't
-                run.read_for = ""
+        if person or who == "A person":  # a comment on the work item is one, and the Operator's note isn't
+            run.read_for = ""  # an agent that lives on gets it back in `_new_turn`
         run.passed.pop(step["id"], None)  # or a step that starts again could pass unread
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")
