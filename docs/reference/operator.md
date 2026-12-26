@@ -80,6 +80,8 @@ Workshop skips this check in two cases:
 - You or the Principal set the run going, at a stop or at a question. A new agent then takes the worktree as it is. If the same agent carries on, workshop still checks all it changed.
 - Workshop itself moved the checkout to the new head of a PR.
 
+When the PR below a stacked branch changes, workshop moves that branch. The check doesn't count this move as a change by the agent. A commit the agent made before the move stops the run.
+
 ### Chores the Operator does alone
 
 `act` under `[lead]` lists the chores the tick does for you. Only a fix at [the review cap](#the-review-cap) makes a model call. The words are `fix`, `install`, `land`, `merge`, `resume` and `tickets`. The list is empty by default. Any other word stops each command at startup. Each `fix`, `merge` and `resume` logs a `lead_acted` event with its PR or step. The log of the board shows those events.

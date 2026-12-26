@@ -53,7 +53,11 @@ class Keeping:
             self._overwrites(run, work, there)  # before the move, so your merge of their commits moves with it
             self.save(run)
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
+                stood = self.tools.head(work)
                 self.tools.move_onto(work, onto, run.below_head)
+                if run.read_head == stood:  # else its agent committed: docs/reference/operator.md, "Changes left by a read-only step"
+                    run.read_head, run.seen = self.tools.head(work), ""  # with `seen` kept, a report already in would pass a commit nobody read
+                    self.save(run)  # now, as a push that fails ends this pass with the branch moved
             head = self.tools.head(work)
             if run.pr:
                 self._park_lost(run, work, there)
