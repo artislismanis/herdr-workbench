@@ -450,6 +450,8 @@ class Steps:
             return
         run.stalled = False
         if status == "blocked":
+            if self._on_limit(run) and self._waits_for_limit(run, step, agent):  # the limit menu, which waits as an idle agent does
+                return
             # herdr reads blocked off the screen, so a pane that still moves isn't at a prompt.
             if self._moved(run):
                 run.seen_since = self.clock()
@@ -528,7 +530,7 @@ class Steps:
         kept = _kept_verdict(step)
         if not kept or not step.get("read_only") or step.get("interactive"):
             return False
-        if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
+        if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt or run.limit_cut.get("replace"):
             return False
         work = Path(run.worktree)
         run.seen = tree = self.tools.snapshot(work) + (self._report_hash(run) if run.analysing else "")  # an analysis run's work is its report, not the checkout
@@ -555,13 +557,18 @@ class Steps:
             self._end_wait(run)
             return False
         if run.resumes_at:
-            if self.clock() < run.resumes_at:
+            if self.clock() < run.resumes_at and not self.throttle.fallen(self._cut(run)):
                 return True
             if held := self.throttle.hold_steps():
                 run.hold_back(held, "usage")
                 return True
+            status = self.tools.agent_status(agent)  # asked again, as you may have picked an option in the menu
+            menu = status == "blocked" and self._on_limit(run)
             self._end_wait(run)
-            self._new_turn(run, agent, CUT_OFF)
+            if menu:  # the menu takes no prompt, so the step starts again in a new session
+                run.limit_cut["replace"], run.phase = step["id"], ""
+            elif status != "working":
+                self._new_turn(run, agent, CUT_OFF)
             if run.deadline_from:
                 run.deadline_from += self.clock() - run.started_at  # set when the cut-off began
             run.started_at = self.clock()
@@ -569,12 +576,48 @@ class Steps:
         if run.cut_step == step["id"] or not (resets := self.tools.cut_off(Path(run.worktree), run.started_at)):
             return False
         self._log_spent(run, step)
+        window = self.tools.cut_window(Path(run.worktree), run.started_at)
+        run.limit_cut = {"since": run.started_at, "window": window, "used": self.throttle.used_now(window), "at": self.clock()}
         run.cut_step, run.resumes_at = step["id"], resets + RETRY_AFTER
         run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again
         resumes = datetime.fromtimestamp(run.resumes_at)
         day = "" if resumes.date() == datetime.fromtimestamp(self.clock()).date() else "%a "  # a weekly reset can be days off
         run.hold_back(f"The usage limit cut {step['id']} off, so it goes on after the reset, from {resumes.strftime(day + '%H:%M')}.", "usage")
         self.store.event(run, "limit", reason=run.held, reason_code=run.reason_code)
+        return True
+
+    def _cut(self, run: Run) -> dict[str, Any]:
+        """What the run keeps of its cut-off. A wait saved before workshop kept it has no figure, which counts as 100."""
+        if "used" not in run.limit_cut:
+            run.limit_cut |= {"since": 0.0, "window": self.tools.cut_window(Path(run.worktree), 0.0), "used": 100, "at": run.started_at}
+        return run.limit_cut
+
+    def _on_limit(self, run: Run) -> bool:
+        """Whether the step's transcript ends on the usage limit."""
+        since = self._cut(run)["since"] if run.resumes_at else run.limit_cut.get("since", run.started_at)
+        return self.tools.limited(Path(run.worktree), since)
+
+    def _at_limit_menu(self, run: Run, agent: str) -> bool:
+        """Whether its pane holds the limit menu, which takes no key and no prompt: docs/reference/safety.md."""
+        try:
+            return self._on_limit(run) and self.tools.agent_status(agent) == "blocked"
+        except Unanswered:  # no answer isn't a prompt
+            return False
+
+    def _close_menu(self, run: Run, step: dict[str, Any]) -> bool:
+        """Closes the session of a step left at the limit menu. False where it's at work again, so it's left to it."""
+        agent = run.step_agent if step.get("fresh") else run.agent
+        if agent and self.tools.agent_status(agent) == "working":
+            run.limit_cut.pop("replace", None)
+            run.phase = "prompted"
+            return False
+        if step.get("fresh"):
+            self._let_go_of_step(run)
+        elif self._pane_kept(run):
+            self._retire_agent(run, always=True)
+        run.agent_seen = ""  # so a prompt the new session shows gets its own prompt_minutes
+        if run.limit_cut.get("replace") == step["id"] and run.prompted_with:
+            self._as_before(run, step)
         return True
 
     def _end_wait(self, run: Run) -> None:
@@ -887,12 +930,15 @@ class Steps:
         from .features import diff_rules, ladder, note as guidance  # here, as `workshop update` loads no feature file
 
         work = Path(run.worktree)
+        closed = run.limit_cut.get("replace") == step["id"] or not step.get("fresh") and self._at_limit_menu(run, run.agent)
+        if closed and not self._close_menu(run, step):
+            return
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
         gone, status = False, ""
         if step.get("fresh"):
             self._guard_pane(run, run.step_pane)  # its pane is closed next
         else:
-            status = self.tools.agent_status(run.agent)
+            status = "gone" if closed else self.tools.agent_status(run.agent)
             gone = status == "gone"
             if gone:
                 self._guard_pane(run, run.pane)
@@ -1059,6 +1105,7 @@ class Steps:
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        run.limit_cut.pop("replace", None)
         step.pop("answered", None)  # only once sent, so a prompt that fails keeps your answer
         guidance.got(run, step, text)
         ladder.prompted(self, run, step)
@@ -1369,7 +1416,7 @@ class Steps:
         return {"peak_context": max(peaks)} if peaks else {}
 
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
-        run.cut_step, run.deadline_from = "", 0.0
+        run.cut_step, run.deadline_from, run.limit_cut = "", 0.0, {}
         if step["id"] == "live-check":
             self._live_done(run, step)  # the runs inside decide the verdict, not the agent
             return

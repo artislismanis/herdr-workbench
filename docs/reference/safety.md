@@ -282,4 +282,8 @@ The Usage tab shows how that went. It leads with charts: the 5h limit used and s
 
 An agent step the 5h or weekly limit cuts off before its report doesn't stop. The run shows why it's held, waits for the reset it names, which for the weekly limit can be days off, then tells the same agent to carry on, once. The wait doesn't count against the step's time limit, and typing in the agent's pane ends it. The cut-off is read from Claude Code's refusal record in the agent's transcript, or from its own "Usage limit reached" notice there when it wrote no refusal, never from the screen, the status line or what the agent says. A second cut-off of the step stops it. Talks with you aren't touched.
 
+An early reset ends the wait too. Only a reading the tick takes itself counts, never the saved figures. The window that cut the step off must read under 100%. It must also read lower than at the cut-off. A hold on new agent steps keeps the step waiting all the same.
+
+Claude Code can show a menu at the limit, and herdr calls that pane blocked. Where the transcript ends on the limit, workshop waits there too. `prompt_minutes` does not stop this first wait. Workshop sends the menu no key and no text. When the wait ends, it closes that session. It starts the step in a new one and tells the new agent why.
+
 Workshop also waits out [GitHub's hourly limit](../../plugins/workshop/workshop/features/github_limit.md) by itself.

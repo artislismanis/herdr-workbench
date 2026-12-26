@@ -257,7 +257,7 @@ def write(files: Path, seen: dict[str, Any]) -> None:
     """The steps and reasons it has retried, the retries at the cap and the resets a resume ran for outlast each look."""
     earlier = seen_of(files)
     retried = earlier.get("retried", []) + seen.pop("also_retried", [])
-    write_json(files / LEAD, {key: earlier[key] for key in ("resumed", "capped") if key in earlier} | seen | {"retried": retried})
+    write_json(files / LEAD, {key: earlier[key] for key in ("resumed", "early", "capped") if key in earlier} | seen | {"retried": retried})
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
@@ -348,29 +348,39 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
 
 def resume_at(engine: Engine, run: Run) -> float:
     """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one where the transcript ends on the limit and the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset."""
+    return _held_reset(engine, run).get("at", 0.0)
+
+
+def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
+    """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none."""
     if "resume" not in engine.acts or not stopped(run) or run.current is None or run.current["kind"] != "agent" or not run.worktree:
-        return 0.0
-    seen = seen_of(engine.store.files(run))
+        return {}
+    work, seen = Path(run.worktree), seen_of(engine.store.files(run))
     held = seen.get("resume", {})
-    if held.get("since") == run.started_at:
-        at = held["at"]
-    else:
-        work, (used, left) = Path(run.worktree), engine.throttle.pace()["7d"]
+    if held.get("since") != run.started_at:
+        used, left = engine.throttle.pace()["7d"]
         week = engine.clock() + left if used >= 100 and engine.tools.limited(work, run.started_at) else 0.0
-        reset = max(engine.tools.cut_off(work, run.started_at), week)
-        at = reset + RETRY_AFTER if reset else 0.0
-    return 0.0 if at in seen.get("resumed", []) else at
+        if not (reset := max(engine.tools.cut_off(work, run.started_at), week)):
+            return {}
+        window = "seven_day" if week else engine.tools.cut_window(work, run.started_at)
+        held = {"since": run.started_at, "at": reset + RETRY_AFTER, "cut": {"window": window, "used": engine.throttle.used_now(window), "at": engine.clock()}}
+    elif "cut" not in held:  # saved before workshop kept the figure, which counts as 100
+        held = held | {"cut": {"window": engine.tools.cut_window(work, run.started_at), "used": 100, "at": run.started_at}}
+    return {} if not held["at"] or held["at"] in seen.get("resumed", []) else held
 
 
 def resume(engine: Engine, run: Run) -> Run:
-    """Runs the step again once its reset has passed and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
-    if set_aside(engine, run) or not (at := resume_at(engine, run)):
+    """Runs the step again once its reset has passed, or came early, and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
+    if set_aside(engine, run) or not (held := _held_reset(engine, run)):
         return run
     files = engine.store.files(run)
-    write(files, seen_of(files) | {"resume": {"since": run.started_at, "at": at}})
-    if engine.clock() < at or engine.throttle.hold_steps():
+    seen, at = seen_of(files), held["at"]
+    write(files, seen | {"resume": held})
+    early = engine.clock() < at
+    if early and (seen.get("early") == run.started_at or not engine.throttle.fallen(held["cut"])) or engine.throttle.hold_steps():
         return run
-    write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
+    # An early start has a mark of its own, so it doesn't use up the planned reset.
+    write(files, seen_of(files) | ({"early": run.started_at} if early else {"resumed": [*seen.get("resumed", []), at]}))
     engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
     try:
         return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False, who="Workshop")

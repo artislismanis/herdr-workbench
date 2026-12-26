@@ -199,6 +199,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         while run.stands == "working":
             if run.check_of and run.stopped_at:  # a check that stopped never carries on: features/second_check.md
                 return self._check_again(run)
+            if run.wake_at > self.clock() and run.limit_cut.get("wake") == run.wake_at and not self.throttle.hold_steps() and self.throttle.fallen(run.limit_cut):
+                run.wake_at = 0.0  # a restart that waited on the limit, which was reset early
             if run.queued_at or run.wake_at > self.clock() or run.github_until > self.clock() and github_held():
                 break
             run.wake_at = 0.0

@@ -153,6 +153,8 @@ class Throttle:
         self.path, self.limits, self.clock = path, DEFAULTS | settings, clock
         self.root = root  # where the usage samples are. Without it there's no burn rate
         self.hours = hours_of(settings)
+        self.live: dict[str, dict[str, float]] = {}  # the last /usage reading of this process, which the status line can't write
+        self.live_at = 0.0
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -161,7 +163,8 @@ class Throttle:
             return {}
 
     def update(self, text: str) -> None:
-        if windows := live_windows(text, self.clock()):
+        self.live, self.live_at = live_windows(text, self.clock()), self.clock()
+        if windows := self.live:
             fresh = self.path.with_suffix(f".{os.getpid()}.tmp")  # the tick and the board both write it, at times together
             fresh.write_text(json.dumps(self._read() | windows | {"at": self.clock()}), encoding="utf-8")
             fresh.replace(self.path)
@@ -169,6 +172,16 @@ class Throttle:
     def _used(self, data: dict[str, Any], window: str) -> float:
         found = data.get(window) or {}
         return found.get("used_percentage", 0) if found.get("resets_at", 0) > self.clock() else 0
+
+    def used_now(self, window: str) -> float:
+        """What a window reads as a cut-off is seen, or 100 where nothing current says."""
+        found = self.live.get(window) or self._read().get(window) or {}
+        return found.get("used_percentage", 100) if found.get("resets_at", 0) > self.clock() else 100
+
+    def fallen(self, cut: dict[str, Any]) -> bool:
+        """Whether a live reading since the cut-off has its window back under the limit, as after an early reset."""
+        found = self.live.get(cut.get("window", ""))
+        return found is not None and self.live_at > cut["at"] and found["used_percentage"] < min(cut["used"], 100)
 
     def snapshot(self) -> dict[str, float]:
         data = self._read()
