@@ -67,10 +67,6 @@ class EarlyReset(test_lead_act_done.Limited):
         self.usage()
         return self.engine.advance(self.engine.store.find("DE-1"))
 
-    def park(self, run, reason):
-        self.engine._park(run, reason, "broken")
-        self.engine.save(run)
-
     def at_menu(self):
         run = self.engine.store.find("DE-1")
         agent, pane = run.step_agent or run.agent, run.step_pane or run.pane
@@ -184,16 +180,6 @@ class TheLimitMenu(EarlyReset):
                 self.assertIn(note, self.tools.prompts[-1][1])
                 self.assertIn(CUT_SAID, self.tools.prompts[-1][1])
 
-    def test_resume_in_act_replaces_a_session_at_the_menu_after_a_failed_retry(self):
-        run = self.start()  # stopped before any tick saw the cut-off, as a failed retry leaves it
-        self.transcript(weekly=MONDAY)
-        menu = self.at_menu()
-        self.park(run, "tasks failed: agent_blocked. Look in the agent's pane for what it shows.")
-        self.assertEqual(self.beat(100, ["resume"]).stands, "stop")
-        self.assertEqual(self.beat(0, ["resume"]).stands, "working")
-        self.assert_untouched(menu)
-        self.assertIn(CUT_SAID, self.tools.prompts[-1][1])
-
     def test_no_answer_from_herdr_is_no_menu(self):
         run = self.cut("blocked")
 
@@ -202,7 +188,6 @@ class TheLimitMenu(EarlyReset):
 
         self.tools.agent_status = silent
         self.assertFalse(self.engine._at_limit_menu(run, AGENT))
-
 
     def test_a_step_that_owes_a_new_session_never_passes_unread(self):
         run, step = self.start(), {"id": "review", "verdict": ["PASS"], "read_only": True}
@@ -213,18 +198,24 @@ class TheLimitMenu(EarlyReset):
 
 class AStoppedRun(EarlyReset):
     def test_resume_in_act_runs_it_again_once_with_the_reset_days_away(self):
-        self.stop_on_second_cut(act=["resume"])
-        self.assertEqual(self.beat(100, ["resume"]).stands, "stop")
-        self.assertEqual(self.beat(0, ["resume"]).stands, "working")
-        went = len(self.sent())
-        self.beat(0, ["resume"])
-        self.assertEqual((len(self.sent()), len(self.resumes())), (went, 1))
+        for status in ("idle", "blocked"):  # blocked is a second cut-off at the limit menu
+            with self.subTest(status=status):
+                self.setUp()
+                self.stop_on_second_cut(status, act=["resume"])
+                menus = [self.at_menu()] if status == "blocked" else []
+                self.assertEqual(self.beat(100, ["resume"]).stands, "stop")
+                self.assertEqual(self.beat(0, ["resume"]).stands, "working")
+                went = len(self.sent())
+                self.beat(0, ["resume"])
+                self.assertEqual((len(self.sent()), len(self.resumes())), (went, 1))
+                self.assert_untouched(*menus)
 
     def test_an_early_start_leaves_the_planned_reset_its_go(self):
         self.stop_on_second_cut(act=["resume"])
         run = self.beat(0, ["resume"])
         self.transcript(weekly=SECOND)
-        self.park(run, "tasks finished without writing tasks.md.")
+        self.engine._park(run, "tasks finished without writing tasks.md.", "report")
+        self.engine.save(run)
         self.assertEqual(self.beat(99, ["resume"]).stands, "stop")
         self.now = SECOND + RETRY_AFTER
         self.usage()

@@ -11,7 +11,7 @@ from . import answers, leaks, learn
 from .engine import STOPS, Engine
 from .learn import add_decision
 from .pipeline import workflow_files, workflow_source
-from .engine_base import RETRY_AFTER
+from .engine_base import RETRY_AFTER, WAITING
 from .reason_codes import PERSON, UNKNOWN, at_round_cap, own_code, refused
 from .review import finding_blocks, findings
 from .said import PERSON as BY_PERSON
@@ -351,9 +351,14 @@ def resume_at(engine: Engine, run: Run) -> float:
     return _held_reset(engine, run).get("at", 0.0)
 
 
+def _stopped_at_menu(engine: Engine, run: Run) -> bool:
+    """A second cut-off at the limit menu stops as a prompt does, which `stopped` leaves to you."""
+    return run.stands == "stop" and WAITING in run.reason and not run.current.get("interactive") and engine._at_limit_menu(run, run.step_agent or run.agent)
+
+
 def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
     """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none."""
-    if "resume" not in engine.acts or not stopped(run) or run.current is None or run.current["kind"] != "agent" or not run.worktree:
+    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or not (stopped(run) or _stopped_at_menu(engine, run)):
         return {}
     work, seen = Path(run.worktree), seen_of(engine.store.files(run))
     held = seen.get("resume", {})
