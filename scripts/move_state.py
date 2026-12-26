@@ -34,7 +34,7 @@ PROC = Path("/proc")
 TIMERS = ("workshop-tick.timer", "workshop-sample.timer")
 OLD_FORMAT, MID_FORMAT, NEW_FORMAT = 1, 2, 3
 RUNS = "runs/*.json"
-STATES = ("sizes.json", "follow-ups.json", "leftovers.json", "landed.json", "workstreams/*/record.json", "workstreams/reconcile.json")
+STATES = ("sizes.json", "follow-ups.json", "leftovers.json", "landed.json", "runs/*/old-faults.json", "workstreams/*/record.json", "workstreams/reconcile.json")
 EVENTS, LIST, MOVED, BACKUP, SPARE = "events.jsonl", "list.json", "moved.json", "before-move-", ".move-tmp"
 OTEL, PLACES = "otel.json", ("start", "live", "past")
 WAITS = "wait-*.json"  # each has a count of the events that a wait of a lead has read
@@ -311,7 +311,7 @@ class Names:
                 old = new = json.loads(data)
                 if same(name, RUNS):
                     new = (self.run(old) if run_format(old) == OLD_FORMAT else old) | {"format": NEW_FORMAT}
-                new = renamed(self.node(name), new) if isinstance(new, dict) else new
+                new = renamed(self.node(name), new) if isinstance(new, (dict, list)) else new
                 return data if new == old else json.dumps(new, indent=2).encode()
             text = data.decode("utf-8", "surrogateescape")
             text = self.other.sub(lambda found: found[1] + self.others[found[2]], self.paths(text) if number == OLD_FORMAT else text)

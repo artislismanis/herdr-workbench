@@ -144,6 +144,17 @@ class Moves(Format3):
         self.assertEqual([one.get("what") for one in self.moved_log(override)], ["override"])
         self.assertEqual([one.get("what") for one in self.moved_log(override, event("parked", reason="x"))], ["over-cap", None])
 
+    def test_a_state_file_that_holds_a_list_moves_and_undoes(self):
+        name = "runs/shop--K-1/old-faults.json"
+        self.run_2()
+        self.write(name, [{"ticket": "K-2"}])
+        before = self.snap()
+        with mock.patch.object(saved_names, "ROWS", SHIPPED):
+            self.apply()
+            self.assertEqual(self.read(name), [{"work_item": "K-2"}])
+            self.undo()
+        self.assertEqual(self.snap(), before)
+
     def lacks(self, row):
         """Whether the script leaves the name of this row in a file it fits."""
         self.fresh()
