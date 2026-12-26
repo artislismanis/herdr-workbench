@@ -69,7 +69,7 @@ class Clashes(Case):
         return self.ends(self.begin("DE-2"), plan(block(risk)))
 
     def says(self, **entry):
-        reply = {"ticket": "DE-1", "clash": True, "risk": "low", "pick": "DE-1", "why": "It is older", "done_line": 0, "new_line": ""} | entry
+        reply = {"work_item": "DE-1", "clash": True, "risk": "low", "pick": "DE-1", "why": "It is older", "done_line": 0, "new_line": ""} | entry
         self.tools.replies = [json.dumps({"clashes": [reply]})]
 
     def look(self, cfg=None):
@@ -630,7 +630,7 @@ class Rules(Clashes):
             fails = rand.random() < 0.1
             self.engine.risk_for = unread if fails else lambda run: self.risks[run.key]
             clash["risk"] = rand.choice(["low", "medium", "high"])
-            entry = {"ticket": "DE-1", "clash": rand.choice([True, False, None]), "risk": rand.choice(["low", "medium", "high", "", None, 3]), "pick": rand.choice(["DE-1", "DE-2", "DE-7", "", None]), "why": "x"}
+            entry = {"work_item": "DE-1", "clash": rand.choice([True, False, None]), "risk": rand.choice(["low", "medium", "high", "", None, 3]), "pick": rand.choice(["DE-1", "DE-2", "DE-7", "", None]), "why": "x"}
             made = plan_clash.ruling(self.engine, run, clash, {"said": {"DE-1": entry}})
             unsafe = fails or not set(self.risks.values()) <= {"low", "medium"} or "high" in (clash["risk"], entry["risk"])
             seen.add((unsafe, made["by"]))

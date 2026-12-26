@@ -71,7 +71,7 @@ Each rename adds a row to `ROWS` in that file. A row holds the file, the saved n
 - `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` is a key deep in a state file. The path has the saved names, and `*` stands for each item.
 - `read_only=True` marks an old name that workshop reads and never writes. Where two old names become one, give each a row and mark all but one.
 
-Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
+Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py`, `followups.py` and `otel.py` do. `old-faults.json` holds a list, and its row starts with `*`.
 
 ## Moving saved runs to the new names
 

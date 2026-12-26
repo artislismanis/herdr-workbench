@@ -281,7 +281,7 @@ class Reconcile(Case):
         self.assertEqual((key, origin), ("DE-2", "repo/DE-1"))
         for part in ("repo/DE-1", PR, f"> {OLD}", "Call `Table.read`."):
             self.assertIn(part, text)
-        self.assertIn("brief is written again", said)
+        self.assertIn("`work-item.md` is written again", said)
         self.assertTrue(self.store.load("repo", "DE-2").work_item_changed)
         self.assertEqual(self.cards()[0]["state"], "applied")
         self.assertEqual(len(self.log()), 1)  # the entry itself is not edited
@@ -292,7 +292,7 @@ class Reconcile(Case):
         run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
         run.stands = "finished"
         self.engine.save(run)
-        self.assertIn("brief is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
+        self.assertIn("`work-item.md` is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
         self.assertTrue(self.store.load("repo", "DE-2").work_item_changed)
         again = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source, restart=True)
         self.assertIn("work-item.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets

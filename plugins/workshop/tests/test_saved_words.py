@@ -324,7 +324,7 @@ class EachPlace(Sent):
 
     def settled(self, by):
         run = self.to_build(PLAIN)
-        run.plan_clash = {"asked": True, "by": by, "open": [{"id": "c1", "ticket": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
+        run.plan_clash = {"asked": True, "by": by, "open": [{"id": "c1", "work_item": "DE-2", "ours": "a", "theirs": "b", "ruling": {"risk": "low"}}]}
         plan_clash.by_person(self.engine, run, {})
         [logged] = [e for e in self.engine.store.history() if e["type"] == "plan_clash_settled"]
         self.assertEqual(logged["who"], by)
