@@ -1547,26 +1547,26 @@ class Prepare(unittest.TestCase):
         self.design(self.ALONE)
         record = self.record()
         self.assertEqual(record["design"], "### How\n\nIn three PRs.")
-        self.assertEqual(record["tickets"], [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": ""}])
+        self.assertEqual(record["work_items"], [{"work_item": "r/7", "after": ""}, {"work_item": "r/8", "after": "r/7"}, {"work_item": "r/9", "after": ""}])
         self.assertEqual(record["log"], [])
 
     def test_a_split_keeps_each_parts_files_and_a_part_with_none_gets_no_key(self):
         self.splitting()
         self.design(self.owning(["One", "Two", "Three"], "1 a.py b/", "3 c.py"))
-        self.assertEqual(self.record()["tickets"], [{"ticket": "r/7", "after": "", "owns": ["a.py", "b/"]}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": "r/8", "owns": ["c.py"]}])
+        self.assertEqual(self.record()["work_items"], [{"work_item": "r/7", "after": "", "owns": ["a.py", "b/"]}, {"work_item": "r/8", "after": "r/7"}, {"work_item": "r/9", "after": "r/8", "owns": ["c.py"]}])
 
     def test_a_later_talk_that_ends_in_one_pr_drops_the_files_the_split_kept(self):
         self.splitting()
         self.design(self.owning(["One", "Two"], "1 a.py", "2 b.py"))
-        self.assertEqual(len([t for t in self.record()["tickets"] if t.get("owns")]), 2)
+        self.assertEqual(len([t for t in self.record()["work_items"] if t.get("owns")]), 2)
         self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2, restart=True)), "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
-        self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [None, None])
+        self.assertEqual([t.get("owns") for t in self.record()["work_items"]], [None, None])
 
     def test_a_talk_that_asks_for_no_split_leaves_the_files_a_split_kept(self):
         self.splitting()
         self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
         self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=1, restart=True))  # the requirements talk
-        self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
+        self.assertEqual([t.get("owns") for t in self.record()["work_items"]], [["a.py"], ["b.py"], ["c.py"]])
 
     def test_a_record_that_cant_be_read_does_not_stop_a_sign_off_in_one_pr(self):
         run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2)
@@ -1582,28 +1582,28 @@ class Prepare(unittest.TestCase):
         self.splitting(fail_on=2)
         run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
         self.assertEqual(run.stands, "stop")
-        self.assertEqual(self.record().get("tickets"), None)
+        self.assertEqual(self.record().get("work_items"), None)
         self.work_item.add_part = lambda original, blocker, title, body: "9"
         self.engine.resume(run)
-        self.assertEqual([t["owns"] for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
+        self.assertEqual([t["owns"] for t in self.record()["work_items"]], [["a.py"], ["b.py"], ["c.py"]])
 
     def test_a_resumed_split_lists_each_work_item_once_and_keeps_the_log(self):
         self.splitting()
         self.work_item.retitle = mock.Mock(side_effect=[ToolError("Jira down"), None])
         run = self.design(self.ALONE)
         self.assertEqual(run.stands, "stop")
-        entry = {"ticket": "r/8", "kind": "order", "text": "Moved."}
+        entry = {"work_item": "r/8", "kind": "order", "text": "Moved."}
         self.engine.store.write("workstreams/r--7/record.json", self.record() | {"log": [entry], "budget": 1})
         self.engine.resume(run)
         record = self.record()
-        self.assertEqual(([t["ticket"] for t in record["tickets"]], record["log"], record["budget"]), (["r/7", "r/8", "r/9"], [entry], 1))
+        self.assertEqual(([t["work_item"] for t in record["work_items"]], record["log"], record["budget"]), (["r/7", "r/8", "r/9"], [entry], 1))
 
     def test_a_design_with_a_secret_is_published_but_not_recorded(self):
         filed, _ = self.splitting()
         token = "ghp_" + "a1B2" * 9
         self.design(self.ALONE.replace("In three PRs.", f"Use {token} to call it."))
         self.assertNotIn(token, self.work_item.text)
-        self.assertEqual((len(filed), self.record()["design"], len(self.record()["tickets"])), (2, "", 3))
+        self.assertEqual((len(filed), self.record()["design"], len(self.record()["work_items"])), (2, "", 3))
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
         self.assertIn("a GitHub token", failed[-1])
         self.assertNotIn(token, failed[-1])
@@ -1640,7 +1640,7 @@ class Prepare(unittest.TestCase):
     def test_a_brief_holds_only_its_own_work_items_log_entries(self):
         self.splitting()
         self.design(self.ALONE)
-        entries = [{"ticket": "r/8", "kind": "interface", "text": "Renamed it.", "pr": "https://example.test/pr/1"}, {"ticket": "r/9", "kind": "scope", "text": "Dropped."}]
+        entries = [{"work_item": "r/8", "kind": "interface", "text": "Renamed it.", "pr": "https://example.test/pr/1"}, {"work_item": "r/9", "kind": "scope", "text": "Dropped."}]
         self.engine.store.write("workstreams/r--7/record.json", self.record() | {"log": entries})
         brief = self.brief()
         self.assertIn("## Changes since the design\n\n- interface: Renamed it. (https://example.test/pr/1)\n", brief)
@@ -1649,9 +1649,9 @@ class Prepare(unittest.TestCase):
     def stack_of_three(self):
         self.splitting()
         self.design(self.ALONE)
-        work_items = [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": "r/8"}]
-        entries = [{"ticket": "r/8", "kind": "interface", "text": "`slug` is now `slugify`.", "pr": "https://example.test/pr/1"}, {"ticket": "r/8", "kind": "order", "text": "Land first."}, {"ticket": "r/8", "kind": "scope", "text": "Moved."}, {"ticket": "r/9", "kind": "interface", "text": "Own change."}]
-        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"tickets": work_items, "log": entries})
+        work_items = [{"work_item": "r/7", "after": ""}, {"work_item": "r/8", "after": "r/7"}, {"work_item": "r/9", "after": "r/8"}]
+        entries = [{"work_item": "r/8", "kind": "interface", "text": "`slug` is now `slugify`.", "pr": "https://example.test/pr/1"}, {"work_item": "r/8", "kind": "order", "text": "Land first."}, {"work_item": "r/8", "kind": "scope", "text": "Moved."}, {"work_item": "r/9", "kind": "interface", "text": "Own change."}]
+        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"work_items": work_items, "log": entries})
 
     def test_a_brief_lists_the_interface_entries_of_the_work_items_below_it_by_name(self):
         self.stack_of_three()
@@ -1670,7 +1670,7 @@ class Prepare(unittest.TestCase):
 
     def test_a_part_alone_in_its_workstream_gets_nothing_from_a_part_it_is_not_after(self):
         self.stack_of_three()
-        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"tickets": [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": ""}]})
+        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"work_items": [{"work_item": "r/7", "after": ""}, {"work_item": "r/8", "after": "r/7"}, {"work_item": "r/9", "after": ""}]})
         self.assertNotIn("Changes below it", self.brief("9"))
 
     def test_outside_a_workstream_the_brief_is_as_it_was(self):

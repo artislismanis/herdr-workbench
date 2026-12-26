@@ -5,7 +5,7 @@ from fnmatch import fnmatchcase
 from functools import lru_cache
 from typing import Any, NamedTuple
 
-RUNS, EVENTS = "runs/*.json", "events.jsonl"
+RUNS, EVENTS, RECORD = "runs/*.json", "events.jsonl", "workstreams/*/record.json"
 
 
 class Row(NamedTuple):
@@ -14,13 +14,17 @@ class Row(NamedTuple):
     `*` is each item of a list, or each key that no other row names.
     """
 
-    file: str  # RUNS, EVENTS or a pattern for a path in the state folder. The decision log goes by EVENTS
+    file: str  # RUNS, EVENTS, RECORD or a pattern for a path in the state folder. The decision log goes by EVENTS
     saved: str
     code: str  # the key or value in the code, never a path
     read_only: bool = False  # an old name that is never written, so another row has the same `code` and is written
 
 
-ROWS: tuple[Row, ...] = ()
+ROWS: tuple[Row, ...] = (
+    Row(RECORD, "tickets", "work_items"),
+    Row(RECORD, "tickets.*.ticket", "work_item"),
+    Row(RECORD, "log.*.ticket", "work_item"),
+)
 
 
 class _Node:
