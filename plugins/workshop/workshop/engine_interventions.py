@@ -593,9 +593,12 @@ class Interventions:
             self._intervened(run, "resume")
         # A live agent may already have finished its step, so check it before prompting again.
         try:
-            alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
+            status = self.tools.agent_status(run.step_agent or run.agent) if run.phase == "prompted" else "gone"
         except Unanswered:  # no answer isn't a death: the step goes on from where it was, and advance asks again
-            alive = True
+            status = ""
+        alive, step = status != "gone", run.current
+        if person and status in ("blocked", "") and step and step.get("read_only") and not self._asks(run) and self._on_limit(run):  # another wait would put your files back: docs/reference/operator.md, "Changes left by a read-only step"
+            run.limit_cut["replace"], alive = step["id"], False
         if not (person or alive) and self._stops_unseen(run):
             return run
         blocked = bool(run.blocked_at)

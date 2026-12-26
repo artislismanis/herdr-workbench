@@ -116,6 +116,40 @@ class SessionAtTheLimitMenu(test_lead_act_done.Limited):
         self.waited(run)
         self.assertEqual((self.tools.discarded, self.tools.changed), (["left.py"], []))
 
+    def resumed(self, run):
+        """A person adds a file at a stop, then resumes."""
+        self.engine._park(run, f"Agent {run.step_agent or run.agent} is waiting for an answer in its pane.", "question")
+        self.engine.save(run)
+        self.edit()
+        return self.engine.resume(run, person=True)
+
+    def test_a_resume_keeps_a_persons_file_where_herdr_gives_no_answer_at_first(self):
+        run = self.at_menu(half=True)
+        old = run.step_agent
+        self.tools.unanswered = {old}
+        run = self.resumed(run)
+        self.tools.unanswered = set()
+        run = self.engine.advance(run)
+        self.assertEqual((run.stands, run.phase, run.step_agent != old), ("working", "prompted", True), run.reason)
+        self.assertIn("?? left.py", self.tools.changed)
+
+    def test_a_resume_leaves_an_open_question_with_its_agent(self):
+        run = self.at_menu()
+        old = run.step_agent
+        (self.kept() / "ask.md").write_text("Which one?\n", encoding="utf-8")
+        run = self.resumed(run)
+        self.assertEqual((run.step_agent, self.engine._asks(run)), (old, True), run.reason)
+        self.assertIn("?? left.py", self.tools.changed)
+
+    def test_a_resume_of_a_step_that_writes_waits_with_the_same_agent(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.phase), ("build", "prompted"), run.reason)
+        self.transcript(weekly=self.now + MONDAY)
+        agent = run.step_agent or run.agent
+        self.tools.statuses[agent] = "blocked"
+        run = self.resumed(run)
+        self.assertEqual((run.stands, run.step_agent or run.agent, run.resumes_at > self.now), ("working", agent, True), run.reason)
+
 
 if __name__ == "__main__":
     unittest.main()
