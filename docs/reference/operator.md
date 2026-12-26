@@ -73,10 +73,12 @@ Any other stop, or a second one that a rule has had its go at, stops the run and
 
 ### Changes left by a read-only step
 
-Workshop looks at what a read-only step changed before it starts another agent. In a checkout workshop made, it puts clean files back. Any other change stops the run for you. An edit workshop can't put back stops it too. Where workshop can't read what changed, the run stops too. Four cases differ:
+Workshop looks at what a read-only step changed before some restarts. A rule, the Operator or a wait at the limit menu can cause one. So can a send-back by the second check or a lost checkout.
+
+In a checkout workshop made, it puts clean files back. Any other change stops the run for you. An edit workshop can't put back stops it too. Where workshop can't read what changed, the run stops too. Four cases differ:
 
 - Workshop cut the turn off itself. A changed hook then stops the run and stays in the worktree.
-- The Operator sets a stopped run going, and its agent has gone. A changed file can be yours, so workshop puts nothing back. Any change stops the run again.
+- The Operator sets a stopped run going. Its agent has gone or sits at the limit menu. A changed file can be yours, so workshop puts nothing back. Any change stops the run again.
 - The checkout has gone. Workshop reads the branch instead, and a new commit stops the run.
 - You or the Principal set the run going. Workshop doesn't look. A new agent takes the worktree as it is, so check it first.
 

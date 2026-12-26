@@ -567,6 +567,8 @@ class Steps:
                 return True
             status = self.tools.agent_status(agent)  # asked again, as you may have picked an option in the menu
             menu = status == "blocked" and self._on_limit(run)
+            if menu and self._stops_unseen(run, put_back=True):
+                return True
             self._end_wait(run)
             if menu:  # the menu takes no prompt, so the step starts again in a new session
                 run.limit_cut["replace"], run.phase = step["id"], ""
@@ -579,8 +581,11 @@ class Steps:
         resets = self.tools.cut_off(work, run.begun if silent else run.started_at)
         if not resets or again and not (silent and self.clock() < resets + RETRY_AFTER):
             return False
-        if begun and step.get("read_only") and self._kept_edits(run, step):  # `_agent_done` stops the run for it
-            return False
+        if begun and step.get("read_only") and self._kept_edits(run, step):
+            if not at_menu:  # `_agent_done` stops the run for it
+                return False
+            self._log_spent(run, step)
+            raise Park(f"{step['id']} is read-only but changed files. The usage limit cut it off with its report begun.", "rule", denied=self._attempt_over(run, step))
         self._log_spent(run, step)
         window = self.tools.cut_window(Path(run.worktree), run.started_at)
         run.limit_cut = {"since": run.started_at, "window": window, "used": self.throttle.used_now(window), "at": self.clock()}

@@ -1025,8 +1025,9 @@ class Interventions:
         step = run.current
         step["answered"] = "\n\n".join(filter(None, [step.get("answered"), prompt]))
         agent = run.step_agent or run.agent
-        if run.phase == "prompted" and self._at_limit_menu(run, agent):
-            run.limit_cut["replace"], run.phase = step["id"], ""
+        menu = run.phase == "prompted" and self._at_limit_menu(run, agent)
+        if menu:
+            run.limit_cut["replace"] = step["id"]
         elif run.phase == "prompted" and self.prompt_up(run):  # `answered_prompt` carries on from this stop
             self._park(run, f"Agent {agent} {WAITING}. The answer it was due goes to it once you have answered there.", "question")
             self.save(run)
@@ -1034,7 +1035,7 @@ class Interventions:
         self._move(run, "working")
         try:
             try:
-                again = run.phase != "prompted" or self.tools.agent_status(agent) == "gone"
+                again = menu or run.phase != "prompted" or self.tools.agent_status(agent) == "gone"
                 if not again:
                     # The answer goes in the message: auto mode trusts what it's told, not what a file says.
                     if run.talk_pane:  # the talk wrote its token over the agent's own settings
