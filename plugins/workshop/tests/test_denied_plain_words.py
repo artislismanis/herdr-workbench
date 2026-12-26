@@ -66,6 +66,10 @@ class Kept(Case):
         for command in (f"cat x | {SEARCH} | head -5", f"{SEARCH} 2>/dev/null; {SEARCH}", SEARCH.replace("grep ", "grep --include=*.{md,txt} \\\n  "), SEARCH.replace("bridge", "bridge$"), SEARCH.replace("notes.txt", '"$HOME/x"')):
             self.assert_kept(command)
 
+    def test_words_that_a_second_denied_search_takes_too(self):
+        for second in (SEARCH, f"rg '{PHRASE}|amber lamp' x", f"grep -F '{PHRASE}' x"):
+            self.assertEqual(scrubbed(PHRASE, {"a": SEARCH, "b": second}), PHRASE, second)
+
 
 class Cut(Case):
     def test_the_whole_command_and_each_line_outside_the_search(self):
@@ -90,6 +94,19 @@ class Cut(Case):
         for command in (f"{SEARCH}; {PHRASE}", f"{PHRASE}\n{SEARCH}", f"{SEARCH} # x; {PHRASE}", f"cat <<E-F\n{PHRASE}\nE-F\n{SEARCH}"):
             self.assert_cut(command)
         self.assertNotIn(PHRASE, scrubbed(PHRASE, {"a": SEARCH, "b": f"true; {PHRASE}"}))
+
+    def test_words_inside_a_longer_part_that_is_no_search(self):
+        for command in (
+            f'export PASS="{PHRASE}"; {SEARCH}', f"PGPASSWORD='{PHRASE}' psql -h h.invalid; {SEARCH}", f"tool login --password '{PHRASE}' && {SEARCH}", f"echo '{PHRASE}' | sudo -S true; {SEARCH}",
+            f"PASS='{PHRASE}' {SEARCH}", f"{SEARCH} # the pass is {PHRASE}", f"{SEARCH}\ncat <<E-F\npass: {PHRASE}\nE-F", f"sudo {PHRASE}; {SEARCH}", f"if {PHRASE}; then x; fi; {SEARCH}", f"{PHRASE} > out; {SEARCH}",
+        ):
+            self.assert_cut(command)
+            other = command.replace(SEARCH, "true")
+            self.assertEqual(scrubbed(PHRASE, {"a": SEARCH, "b": other}), DENIED_TEXT, other)
+
+    def test_words_that_a_shell_joins_in_another_way(self):
+        for words in ("quiet\\ harbour", "'quiet'\\ 'harbour'", '"quiet "harbour', "quiet' 'harbour", "qui'et harbour'", "'quiet \\\nharbour'"):
+            self.assert_cut(f"tool --password {words}; {SEARCH}")
 
     def test_words_that_are_no_argument_of_a_search(self):
         text = f"amber lamp|{PHRASE}|stone bridge"
@@ -140,19 +157,21 @@ class Always(Case):
         return quote + "".join(self.phrase(rng) + rng.choice(self.JOINS) for _ in range(rng.randint(0, 4))) + self.phrase(rng) + quote
 
     def made(self, rng, programs):
-        """A command, and the texts in it that a search takes."""
-        pieces, searched = [], []
+        """A command, and the same command less the texts that a search takes."""
+        pieces, outside = [], []
         for _ in range(rng.randint(1, 4)):
-            program, text = rng.choice(programs), self.quoted(rng)
-            shape = rng.choice(("{0} {1} x", "{2}", "{0} {1} x", "sudo {0} {1}", "{0} x # {2}", "$({0} {1})"))
-            pieces.append(shape.format(program, text, self.phrase(rng)))
-            searched += [text] if "{1}" in shape and shape[0] != "$" and program in ("grep -E", "rg", "git grep") else []
-        return "".join(itertools.chain.from_iterable(itertools.zip_longest(pieces, rng.choices(self.JOINS, k=len(pieces) - 1), fillvalue=""))) + rng.choice(("",) * 9 + (" 'open",)), searched
+            program, text, phrase = rng.choice(programs), self.quoted(rng), self.phrase(rng)
+            shape = rng.choice(("{0} {1} x", "{2}", "{0} {1} x", "sudo {0} {1}", "{0} x # {2}", "$({0} {1})", "{0} x ]] {0} {1}", 'export X="{2}"', "{0} {1} x # y; {2}; z"))
+            pieces.append(shape.format(program, text, phrase))
+            searched = shape[0] != "$" and program in ("grep -E", "rg", "git grep")
+            outside.append(shape.format(program, "''" if searched else text, phrase))
+        joins, end = rng.choices(self.JOINS, k=len(pieces) - 1), rng.choice(("",) * 9 + (" 'open",))
+        return tuple("".join(itertools.chain.from_iterable(itertools.zip_longest(some, joins, fillvalue=""))) + end for some in (pieces, outside))
 
     def test_each_part_that_was_cut_still_is_but_for_plain_words_of_a_search(self):
         rng, spared = random.Random(1260), 0
         for _ in range(4000):
-            command, searched = self.made(rng, ("grep -E", "rg", "git grep", "echo", "bash -c"))
+            command, outside = self.made(rng, ("grep -E", "rg", "git grep", "echo", "bash -c"))
             for part in {command, *command.split("\n"), *_parts(command)}:
                 old, new = (cut(part, {"a": command}) for cut in (old_scrubbed, scrubbed))
                 if old == new:
@@ -162,10 +181,7 @@ class Always(Case):
                 first, *rest = part.split()
                 self.assertIn(first, ("quiet", "harbour", "Stone", "лес"), command)
                 self.assertFalse({"/srv/x", "--all", "a7b", "hArbour"} & set(rest), (command, part))
-                outside = command
-                for text in searched:
-                    outside = outside.replace(text, "''")
-                self.assertNotIn(part, _parts(outside), command)
+                self.assertNotIn(part, outside, command)
         self.assertGreater(spared, 100)
 
     def test_old_and_new_agree_with_no_quoted_search(self):

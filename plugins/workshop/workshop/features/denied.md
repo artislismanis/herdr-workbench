@@ -49,7 +49,7 @@ Say a denied search is for `"amber lamp|quiet harbour|stone bridge"`. An agent c
 - It lies inside quotes, as an argument of `grep`, `egrep`, `fgrep`, `rg` or `git grep`. `sudo` or `NAME=value` can stand in front.
 - Its words are letters only, with a capital at the start at most.
 - Its first word is no program on the `PATH` and no command of the shell itself.
-- It stands only in searches, in each denied command.
+- No denied command has the same words outside the quoted text of a search, such as in a password or a comment.
 
 Workshop cuts the part where it can't read the command for sure. An open quote is one case. Workshop also cuts the part where the search is inside brackets or other quotes. One case is `bash -c '...'`.
 
