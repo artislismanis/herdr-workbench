@@ -273,7 +273,7 @@ class Names:
         return found
 
     def pairs(self, data, number, places):
-        """Each `rejected` line that its `sent_to` follows: docs/reference/run-files.md, Pairs of a no in a move."""
+        """Each `rejected` line that its `sent_to` follows: docs/reference/run-files.md, Two lines for one no in a move."""
         found, before = [], {}
         for at, (_, event) in self.parsed(data.split(b"\n"), number).items():
             whose = str((event.get("repo"), event.get("key")))
