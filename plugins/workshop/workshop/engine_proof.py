@@ -70,8 +70,6 @@ class Proof:
                     self.tools.stop_command(run.command_pid)
                     run.command_pid = 0
                 run.phase = ""
-                if run.read_for and self._owned(run) and self.tools.head(Path(run.worktree)) == run.read_head:
-                    run.read_for = ""  # looked at in `pre_existing.begins`, and the stop hands the worktree to a person
                 self._restore_proof(run, ended=True)
                 self._take_out_hidden(run)
             except STOPS as failed:

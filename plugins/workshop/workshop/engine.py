@@ -257,7 +257,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                    self._look_first(run, step)
                 if run.phase == "" and (self._rewritten(run) or self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
                     pass  # the run is at a proof, a review or a build again, or stopped on one
                 elif step["kind"] == "agent":
@@ -398,7 +397,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
-        run.proof_laid, run.baseline = False, []  # the base's files went with the folder, and so did any change in it
+        run.proof_laid = False  # the base's files went with the folder
         if run.phase.startswith("proof-"):  # the test runs in a folder that's gone
             if run.command_pid:
                 self.tools.stop_command(run.command_pid)

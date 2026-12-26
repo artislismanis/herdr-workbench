@@ -632,7 +632,6 @@ class Planning:
                 run.below_head = self.tools.fork_point(path, run.base)
             if run.reviewed and not run.merged_by:  # back for new commits: its branch may be an old local one. After the merge it's a new branch from the base
                 self.tools.follow_pr(path, run.branch, run.base)
-                run.read_for = ""  # the move is workshop's own, and took any commit of an agent with it
                 run.reviewed = run.reviewed if self.tools.contains(path, run.reviewed) else ""
             self._write_work_item(run)
             self.store.event(run, "worktree", path=run.worktree)
