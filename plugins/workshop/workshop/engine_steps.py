@@ -469,7 +469,7 @@ class Steps:
 
     def _in_background(self, run: Run, step: dict[str, Any], status: str) -> bool:
         """Whether it ended its turn to wait for its own background work, and wakes when that's done."""
-        return status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and bool(self.tools.background(Path(run.worktree), run.started_at))
+        return status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and bool(self.tools.background(Path(run.worktree), run.started_at)) and not self._half_written(run, step)
 
     def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str, seen: float) -> None:
         """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
@@ -569,7 +569,10 @@ class Steps:
                 run.deadline_from += self.clock() - run.started_at  # set when the cut-off began
             run.started_at = self.clock()
             return True
-        if run.cut_step == step["id"] or not (resets := self.tools.cut_off(Path(run.worktree), run.started_at)):
+        work, again = Path(run.worktree), run.cut_step == step["id"]
+        silent = self._half_written(run, step) and not self.tools.limited(work, run.started_at)  # a look found it at work, yet it has said nothing since the cut-off
+        resets = self.tools.cut_off(work, run.begun if silent else run.started_at)
+        if not resets or again and not (silent and self.clock() < resets + RETRY_AFTER):
             return False
         self._log_spent(run, step)
         run.cut_step, run.resumes_at = step["id"], resets + RETRY_AFTER
@@ -582,7 +585,7 @@ class Steps:
 
     def _half_written(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether the limit cut the agent off with a report begun that no verdict can show is whole: docs/reference/safety.md, Limits."""
-        return not step.get("verdict") and self._report(run, step).exists() and self.tools.limited(Path(run.worktree), run.started_at)
+        return not step.get("verdict") and self._report(run, step).exists() and self.tools.limited(Path(run.worktree), run.begun)
 
     def _end_wait(self, run: Run) -> None:
         """Only a step about to start looks at the throttle's hold again, so a wait clears its own."""
@@ -1259,7 +1262,10 @@ class Steps:
         if self._check_premise(run, step):
             return
         if self._half_written(run, step):  # the limit would refuse any new turn too
+            changed = step.get("read_only") and self._kept_edits(run, step)  # a retry would take what it left as there before it
             denied = self._attempt_over(run, step)
+            if changed:
+                raise Park(f"{step['id']} is read-only but changed files. The usage limit cut it off with its report begun.", "rule", denied=denied)
             raise Park(f"{step['id']} was cut off by the usage limit with its report begun, so {self._report(run, step).name} can be half done. Retry it after the reset.", "report", denied=denied)
         if pre_existing.begins(self, run, step):
             return

@@ -284,8 +284,9 @@ An agent step the 5h or weekly limit cuts off before its report doesn't stop. Th
 
 `build` has no verdict line to say its report is whole. A step of your own can lack one too. Cut off with its report begun, such a step isn't done:
 
-- It waits for the reset, as it does with no report.
+- It waits for the reset, as it does with no report. Where the agent starts work but never replies, the run waits again.
 - It stops where Claude Code gives no reset time to wait for. That reason, and the one at a second cut-off, say the report was begun.
 - It is done once a later turn ends without a cut-off. The report can stay as it was, and a turn you start in its pane counts.
+- A read-only step that stops here gets the files it changed put back. Workshop puts nothing back after a commit, or in the checkout of a PR. Nor does it after an edit to a file already changed. The stop then says the step changed files.
 
 Workshop also waits out [GitHub's hourly limit](../../plugins/workshop/workshop/features/github_limit.md) by itself.

@@ -2,11 +2,13 @@
 
 import isolation  # noqa: F401
 import json
+import os
 import random
 import time
 import unittest
 
 import test_lead_act_done
+from fakes import to_draft
 from workshop import transcripts
 from workshop.engine import RETRY_AFTER
 from workshop.engine_base import CUT_OFF
@@ -117,6 +119,49 @@ class ReportBegun(test_lead_act_done.Limited):
                 run = self.engine.advance(run)
                 self.assertEqual((run.current["id"], run.held, self.told()), ("ai-review", "", 0), run.reason)
 
+    def test_a_look_at_work_with_nothing_said_goes_back_to_the_wait(self):
+        run = self.cut()
+        self.now += DAY
+        self.tools.statuses[run.step_agent] = "working"
+        run = self.engine.advance(run)
+        self.assertEqual(run.resumes_at, 0.0)
+        self.idle(run)
+        self.now += 30
+        run = self.engine.advance(run)
+        self.assertEqual((run.current["id"], run.stands, run.resumes_at, self.told()), ("build", "working", self.reset + RETRY_AFTER, 0), run.reason)
+        self.now = self.reset + RETRY_AFTER
+        run = self.engine.advance(run)
+        self.assertEqual((run.resumes_at, self.told()), (0.0, 1))
+        self.idle(run)
+        run = self.engine.advance(run)  # told, and still nothing said
+        self.assertEqual((run.stands, run.reason, self.told()), ("stop", STOPPED, 1))
+
+    def test_background_work_still_going_does_not_end_the_wait(self):
+        run = self.cut()
+        self.now += DAY
+        self.says({"type": "user", "toolUseResult": {"backgroundTaskId": "server"}}, self.refusal(self.reset), self.notice())
+        os.utime(self.kept() / "build.md", (self.reset - 3 * DAY - 1,) * 2)  # on the test's clock, as a report written since the wait began hides the task
+        run = self.engine.advance(run)
+        self.assertEqual((run.current["id"], run.resumes_at), ("build", self.reset + RETRY_AFTER), run.reason)
+
+    def test_a_read_only_step_that_committed_stops_for_that_and_never_resumes_by_itself(self):
+        pipeline = to_draft()
+        next(step for step in pipeline["steps"] if step["id"] == "build")["read_only"] = True
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.current["id"], "build", run.reason)
+        (self.kept() / "build.md").write_text("Half of it.\n", encoding="utf-8")
+        self.idle(run)
+        run.cut_step, reset = "build", self.now + DAY  # it has had its one wait
+        self.says(self.refusal(reset), self.notice())
+        self.tools.heads[0] = "c0mm1t"
+        run = self.engine.advance(run)
+        self.assertEqual((run.stands, run.reason_code), ("stop", "rule"), run.reason)
+        self.assertIn("build is read-only but changed files.", run.reason)
+        self.assertIn("The usage limit cut it off", run.reason)
+        self.now = reset + RETRY_AFTER
+        self.assertEqual((self.tick(["resume"]).stands, self.resumes()), ("stop", []))
+
     def test_a_question_comes_before_the_wait(self):
         run = self.building()
         (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
@@ -139,6 +184,10 @@ class ReportBegun(test_lead_act_done.Limited):
                 self.says(*lines, *(dice.choice(([refused], [told], [refused, told])) if cut else [self.reply()]))
                 self.idle(run)
                 for _ in range(dice.randint(1, 3)):
+                    if dice.random() < 0.3:  # a look can find it at work, whatever its transcript says
+                        self.tools.statuses[run.step_agent] = "working"
+                        run = self.engine.advance(run)
+                        self.idle(run)
                     run = self.engine.advance(run)
                     if run.stands != "working" or run.current["id"] != "build":
                         break
