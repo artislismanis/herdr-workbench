@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Moves saved runs and events to the new names, by the `saved` tables in rename/. docs/reference/run-files.md says when to run it.
+"""Moves the saved files to format 3, by the `saved` tables in rename/ and the rows in saved_names.py. docs/reference/run-files.md says when to run it.
 
 Usage: move_state.py [--undo BACKUP] [--apply]
 
@@ -15,19 +15,26 @@ import itertools
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import time
 import tomllib
+from bisect import bisect_left
 from collections import Counter
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePath
 
 TABLES = Path(__file__).resolve().parent / "rename"
-SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "acts", "roles", "config")
+CHECKOUT, CODE = TABLES.parents[1], "plugins/workshop/workshop"
+SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "acts", "roles", "config",
+            "config_values", "config_files", "format_3_files")
 PROC = Path("/proc")
 TIMERS = ("workshop-tick.timer", "workshop-sample.timer")
-OLD_FORMAT, NEW_FORMAT = 1, 2
+OLD_FORMAT, MID_FORMAT, NEW_FORMAT = 1, 2, 3
+RUNS = "runs/*.json"
+STATES = ("sizes.json", "follow-ups.json", "leftovers.json", "landed.json", "workstreams/*/record.json", "workstreams/reconcile.json")
 EVENTS, LIST, MOVED, BACKUP, SPARE = "events.jsonl", "list.json", "moved.json", "before-move-", ".move-tmp"
 OTEL, PLACES = "otel.json", ("start", "live", "past")
 UNDO, UNDONE, AFTER, NEW_LINES = "undo.json", "undone.json", "after-move-", "new-events.jsonl"
@@ -97,11 +104,60 @@ def rekeyed(found, name):
     return new
 
 
+def same(name, pattern):
+    """Whether a path fits a pattern. The `*` of a plain match takes in a `/` too, so `runs/*.json` would fit a file in the folder of a run."""
+    return name.count("/") == pattern.count("/") and fnmatchcase(name, pattern)
+
+
+def shipped():
+    """What saved_names.py holds: the rows, and how it reads them."""
+    path = CHECKOUT / CODE / "saved_names.py"
+    if not path.is_file():
+        raise Fault(f"{path}: it isn't there, and it holds the names for format 3. Get it with the script", UNWRITTEN)
+    return runpy.run_path(str(path))
+
+
+def renamed(node, found):
+    """As `_mapped` in saved_names.py on a read, but two keys that would become one stop it."""
+    if node is None:
+        return found
+    if isinstance(found, dict):
+        return rekeyed({key: renamed(node.below.get(key, node.below.get("*")), value) for key, value in found.items()}, lambda key: node.keys[0].get(key, key))
+    if isinstance(found, list):
+        return [renamed(node.below.get("*"), value) for value in found]
+    return node.values[0].get(found, found) if isinstance(found, str) else found
+
+
+def survivors(count, merged):
+    """The old number of each line that is left once these pairs are merged. A pair is [first line, second line, the one whose place it takes]."""
+    gone = {first + second - at for first, second, at in merged}
+    return [number for number in range(count) if number not in gone]
+
+
+def forward(count, merged):
+    """From a count of lines in the old log to that in the new one. A place between the two lines of a pair goes ahead of the merged line."""
+    left = survivors(count, merged)
+    return lambda lines: bisect_left(left, lines) - any(at == first < lines <= second for first, second, at in merged)
+
+
+def backward(count, merged):
+    """From a count of lines in the new log to that in the old one."""
+    left, sent = survivors(count, merged), {second for first, second, at in merged if at == first}
+
+    def turn(lines):
+        old = 0 if not lines else count if lines > len(left) else left[lines - 1] + 1
+        while old in sent and lines:  # its merged line is before this place
+            old += 1
+        return old
+    return turn
+
+
 class Names:
-    """How saved content moves. It reads and writes no file."""
+    """How saved content moves. It writes no file."""
 
     def __init__(self, root, tables):
-        self.tables, self.steps = tables, tables["steps"]
+        self.tables, self.steps, self.saved = tables, tables["steps"], shipped()
+        self.others = tables["format_3_files"]
         stems = self.stems = self.steps | tables["files"]
         shape = rf"((?:stale-\d+\.)?(?:prompt-|premise-|held-)?)({either(stems)})((?:-(?:\d+|\*))?\.md)"
         self.file = re.compile(shape)
@@ -109,6 +165,11 @@ class Names:
         roots = {str(root), str(root.resolve())}
         roots |= {f"~/{PurePath(one).relative_to(Path.home())}" for one in roots if PurePath(one).is_relative_to(Path.home())}
         self.path = re.compile(rf"((?:{either(roots)})/runs/[^/\n]+/){shape}(?![\w-]|\.\w)")
+        self.other = re.compile(rf"((?:{either(roots)})/runs/[^/\n]+/)({either(self.others)})(?![\w-]|\.\w)")
+
+    def node(self, name):
+        """What the rows say of this file."""
+        return self.saved["_tree"](tuple(row for row in self.saved["ROWS"] if same(name, row.file)), name)
 
     def paths(self, text):
         return self.path.sub(lambda found: found[1] + found[2] + self.stems[found[3]] + found[4], text)
@@ -116,6 +177,12 @@ class Names:
     def file_name(self, name):
         found = self.file.fullmatch(name)
         return found[1] + self.stems[found[2]] + found[3] if found else name
+
+    def to(self, name, number):
+        """The new path of a file whose content has this format."""
+        path = PurePath(name)
+        new = self.file_name(path.name) if number == OLD_FORMAT else path.name
+        return str(path.with_name(self.others.get(new, new) if same(name, "runs/*/*") else new))
 
     def name(self, text):
         """The new name for a text that is a whole step id, file name or path."""
@@ -141,12 +208,8 @@ class Names:
         return leaves(value, self.name if key in IN_PIPELINE else self.paths)
 
     def run(self, old):
-        if not isinstance(old, dict):
-            raise Fault("it isn't a run")
-        if type(known := old.get("format", OLD_FORMAT)) is not int or known != OLD_FORMAT:
-            raise Fault(f"it has run format {known!r}, which this script doesn't know")
         (field,), fields = self.tables["state"], self.tables["state"] | self.tables["run_fields"]
-        new = {"format": NEW_FORMAT}
+        new = {"format": MID_FORMAT}
         for key, value in old.items():
             if key == "pipeline":
                 new[key] = self.pipeline(value)
@@ -196,39 +259,91 @@ class Names:
             new[mark] = self.tables["marks"][kind]
         return rekeyed(new, lambda key: self.tables["event_fields"].get(key, key))
 
-    def events(self, data):
-        lines = data.split(b"\n")
-        for number, line in enumerate(lines, 1):
-            if not line.strip():
-                continue
-            try:
-                old = json.loads(line)
-                if not isinstance(old, dict):
-                    raise Fault("it isn't an event")
-                new = self.event(old)
-            except (TypeError, ValueError, Fault) as error:
-                raise Fault(f"line {number}: {error}") from error
-            if new != old:
-                lines[number - 1] = json.dumps(new).encode()
-        return b"\n".join(lines)
+    def parsed(self, lines, number):
+        """Each line as saved, and as format 2 has it, by its place in the log."""
+        found = {}
+        for at, line in enumerate(lines):
+            if line.strip():
+                try:
+                    if not isinstance(old := json.loads(line), dict):
+                        raise Fault("it isn't an event")
+                    found[at] = old, self.event(old) if number == OLD_FORMAT else old
+                except (TypeError, ValueError, Fault) as error:
+                    raise Fault(f"line {at + 1}: {error}") from error
+        return found
 
-    def moved(self, name, data):
-        """The new content of the file with this path in the state folder."""
+    def pairs(self, data, number, places):
+        """Each `rejected` line that its `sent_to` follows: docs/reference/run-files.md, Pairs of a no in a move."""
+        found, before = [], {}
+        for at, (_, event) in self.parsed(data.split(b"\n"), number).items():
+            whose = str((event.get("repo"), event.get("key")))
+            if before.get(whose, ("", 0))[0] == "rejected" and (event.get("type"), event.get("verdict")) == ("sent_to", "REJECTED"):
+                first = before[whose][1]
+                found.append([first, at, at if any(first + 1 < place <= at for place in places) else first])
+            before[whose] = event.get("type"), at
+        return found
+
+    def events(self, data, number, merged):
+        lines, node = data.split(b"\n"), self.node(EVENTS)
+        found = self.parsed(lines, number)
+        for first, second, at in merged:
+            no, sent = found[first][1], found[second][1]
+            more = {"note": no["note"]} if "note" in no and not sent.get("note") else {}
+            if no.get("by") and not sent.get("who"):
+                more["who"] = no["by"]
+            found[at] = None, sent | more
+        for at, (old, event) in found.items():
+            try:
+                new = renamed(node, event)
+            except Fault as error:
+                raise Fault(f"line {at + 1}: {error}") from error
+            if new != old:
+                lines[at] = json.dumps(new).encode()
+        return b"\n".join(lines[at] for at in survivors(len(lines), merged))
+
+    def moved(self, name, data, number, merged=()):
+        """The new content of the file with this path in the state folder, from content in this format."""
         try:
             if name == EVENTS:
-                return self.events(data)
+                return self.events(data, number, merged)
             if name.endswith(".json"):
-                return json.dumps(self.run(json.loads(data)), indent=2).encode()
-            return self.paths(data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
-        except (TypeError, ValueError, Fault) as error:
+                old = new = json.loads(data)
+                if same(name, RUNS):
+                    new = (self.run(old) if run_format(old) == OLD_FORMAT else old) | {"format": NEW_FORMAT}
+                new = renamed(self.node(name), new) if isinstance(new, dict) else new
+                return data if new == old else json.dumps(new, indent=2).encode()
+            text = data.decode("utf-8", "surrogateescape")
+            text = self.other.sub(lambda found: found[1] + self.others[found[2]], self.paths(text) if number == OLD_FORMAT else text)
+            return text.encode("utf-8", "surrogateescape")
+        except (TypeError, ValueError, RecursionError, Fault) as error:
             raise Fault(f"{name}: can't be read: {error}") from error
+
+    def log_format(self, data):
+        """The format of a log with no run file to tell it. Only format 1 has these types and fields."""
+        for line in data.split(b"\n"):
+            with contextlib.suppress(ValueError, RecursionError):  # `parsed` names a line it can't read
+                if isinstance(event := json.loads(line), dict) and (event.keys() & self.tables["event_fields"].keys() or str(event.get("type")) in self.tables["events"]):
+                    return OLD_FORMAT
+        return MID_FORMAT
+
+
+def run_format(run):
+    if not isinstance(run, dict):
+        raise Fault("it isn't a run")
+    if type(known := run.get("format", OLD_FORMAT)) is not int or known not in (OLD_FORMAT, MID_FORMAT):
+        raise Fault(f"it has run format {known!r}, which this script doesn't know")
+    return known
 
 
 def saved(root):
-    """Each file the move can change. A run file goes first, as its new format stops an older workshop from running on a part of the move."""
+    """Each run, report and log. A run file goes first, as its new format stops an older workshop from running on a part of the move."""
     runs = root / "runs"
     reports = [path for folder in sorted(runs.glob("*")) if folder.is_dir() for path in sorted(folder.glob("*.md"))]
     return [*sorted(runs.glob("*.json")), *reports, *([root / EVENTS] if (root / EVENTS).exists() else [])]
+
+
+def matching(root, patterns):
+    return [path for pattern in patterns for path in sorted(root.glob(pattern))]
 
 
 def plain(root, name):
@@ -258,22 +373,27 @@ def is_sound(state):
     return all(type(one) is int and one >= 0 for one in numbers)
 
 
-def shifted(data, was, now):
-    """The content of `otel.json` for the log `now`, with as many lines before each place as it had in the log `was`."""
+def sends(data):
+    """The state in `otel.json`, or None where it's damaged or not there."""
+    try:
+        state = json.loads(data or b"")
+    except (ValueError, RecursionError):
+        return None
+    return state if is_sound(state) else None
+
+
+def shifted(data, was, now, turn=lambda lines: lines):
+    """The content of `otel.json` for the log `now`. `turn` gives the lines before a place there, from those before it in the log `was`."""
     if not data.strip():
         return data
-    try:
-        state = json.loads(data)
-    except (ValueError, RecursionError):
-        state = None
-    if not is_sound(state):
+    if not (state := sends(data)):
         say(f"Left as it is: {OTEL}: it's damaged, so workshop sends nothing from it")
         return data
     lines, ends = {end: number for number, end in enumerate(line_ends(was))}, line_ends(now)
     if wrong := [name for name in PLACES if state[name] not in lines]:
         raise Fault(f"{OTEL}: `{wrong[0]}` is {state[wrong[0]]}, which is inside a line of {EVENTS} or past its end. Put the old lines of {EVENTS} back ahead of the new ones.",
                     f"Or delete {OTEL} to send again from the end of {EVENTS}, and lose the events not sent yet. Don't run `workshop send-past` after that, as it can send events twice.")
-    new = state | {name: ends[min(lines[state[name]], len(ends) - 1)] for name in PLACES}
+    new = state | {name: ends[min(turn(lines[state[name]]), len(ends) - 1)] for name in PLACES}
     return data if new == state else json.dumps(new, indent=2).encode()
 
 
@@ -285,61 +405,80 @@ def values(value, at=""):
         yield f"{at}: {json.dumps(value)}"
 
 
-def differences(name, old, new):
-    """The lines that differ, or for JSON the fields."""
-    pairs = enumerate(zip(old.split(b"\n"), new.split(b"\n")), 1) if not name.endswith(".json") else [(0, (old, new))]
+def differences(name, old, new, merged=()):
+    """The lines that differ, or for JSON the fields. The line that a merged pair loses has no new one."""
+    news, gone = iter(new.split(b"\n")), {first + second - at for first, second, at in merged}
+    pairs = ((at + 1, (line, b"" if at in gone else next(news))) for at, line in enumerate(old.split(b"\n"))) if not name.endswith(".json") else [(0, (old, new))]
     for number, (was, now) in pairs:
         if was != now:
             say(f"{name}:{number}" if number else name)
-            before, after = ([line.decode("utf-8", "replace")] if name.endswith(".md") else list(values(json.loads(line))) for line in (was, now))
+            before, after = ([line.decode("utf-8", "replace")] if name.endswith(".md") else list(values(json.loads(line))) if line else [] for line in (was, now))
             held, holds = set(before), set(after)
             say(*(f"- {line}" for line in before if line not in holds), *(f"+ {line}" for line in after if line not in held))
 
 
-def listed(name, to, old, new):
-    return {"old": name, "new": to, "old_sha256": digest(old), "new_sha256": digest(new), "new_size": len(new)}
+def listed(name, to, old, new, number=NEW_FORMAT):
+    return {"old": name, "new": to, "old_sha256": digest(old), "new_sha256": digest(new), "new_size": len(new), "format": number}
 
 
 def changes(entry):
     return entry["old"] != entry["new"] or entry["old_sha256"] != entry["new_sha256"]
 
 
+def formats(root, names):
+    """The format of each run file it can read, and that of the log and of any file with no run."""
+    found = {}
+    for path in (root / "runs").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError, RecursionError, Fault):  # the plan stops on it, and names it
+            found[path.stem] = run_format(json.loads(path.read_bytes()))
+    if (root / MOVED).exists():
+        return found, MID_FORMAT
+    if len(known := set(found.values())) > 1:
+        raise Fault(f"Some run files have format 1 and some format 2, and there is no {MOVED} to say which the log has.",
+                    *(f"  runs/{name}.json has format {number}" for name, number in sorted(found.items())), UNWRITTEN)
+    return found, known.pop() if known else names.log_format(plain(root, EVENTS) or b"")
+
+
 def plan(root, names):
     """What to move, printed as it's found. Nothing is written, and one file it can't move stops it all."""
-    entries, faults, log = [], [], (b"", b"")
-    for path in saved(root):
+    entries, faults, log, merged, sent = [], [], (b"", b""), [], None
+    runs, start = formats(root, names)
+    try:
+        sent = plain(root, OTEL)
+    except Fault as fault:
+        faults += fault.args
+    for path in sorted([*saved(root), *matching(root, [*(f"runs/*/{old}" for old in names.others), *STATES])], key=lambda path: path.name == EVENTS):
         name = str(path.relative_to(root))
+        number = runs.get(PurePath(name).parts[1].removesuffix(".json"), start) if name.startswith("runs/") else start
         try:
-            if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-                raise Fault(f"{name}: can't be read: it or its folder is a link, or it's no plain file")
-            old = path.read_bytes()
-            new = names.moved(name, old)
-        except OSError as error:
-            faults.append(f"{name}: can't be read: {error.strerror}")
-            continue
+            old = plain(root, name)
+            if name == EVENTS:
+                state, ends = sends(sent), line_ends(old)
+                merged = names.pairs(old, number, [bisect_left(ends, state[place]) for place in PLACES] if state else [])
+            new = names.moved(name, old, number, merged)
         except Fault as fault:
-            faults.append(str(fault))
+            faults.append(str(fault) if str(fault).startswith(name) else f"{name}: can't be read: {fault}")
             continue
-        to = str(PurePath(name).with_name(names.file_name(path.name)))
+        to = names.to(name, number)
         if to != name and os.path.lexists(root / to):
             faults.append(f"{name} -> {to}: {to} is already there")
         if name == EVENTS:
             log = old, new
-        if to != name or new != old or name == EVENTS:  # an undo needs a copy of the log, changed or not
-            entries.append(listed(name, to, old, new))
-            differences(name, old, new)
+        if to != name or new != old or not name.endswith(".md"):  # an undo needs a copy of each file the new code writes to, changed or not
+            entries.append(listed(name, to, old, new, number))
+            differences(name, old, new, merged)
             if to != name:
                 say(f"{name} -> {to}")
     try:
-        if not faults and (old := plain(root, OTEL)) is not None and (new := shifted(old, *log)) != old:
-            entries.append(listed(OTEL, OTEL, old, new))
-            differences(OTEL, old, new)
+        if not faults and sent is not None and (new := shifted(sent, *log, forward(len(line_ends(log[0])) - 1, merged))) != sent:
+            entries.append(listed(OTEL, OTEL, sent, new))
+            differences(OTEL, sent, new)
     except Fault as fault:
         faults += fault.args
     faults += [f"{to}: two files take this name" for to, count in Counter(entry["new"] for entry in entries).items() if count > 1]
     if faults:
         raise Fault(*faults, UNWRITTEN)
-    return entries
+    return {"format": NEW_FORMAT, "from": start, "merged": merged, "files": entries}
 
 
 def running(root):
@@ -419,8 +558,11 @@ def put(path, data, like=None):
         raise Fault(f"{path}: can't be written: {error.strerror}") from error
 
 
-def back_up(root, backup, entries):
+def back_up(root, backup, found):
+    entries = found["files"]
     backup.mkdir(mode=0o700, exist_ok=True)
+    if (last := plain(root, MOVED)) is not None:
+        put(backup / MOVED, last, root / MOVED)
     for entry in entries:
         source = root / entry["old"]
         data = source.read_bytes()
@@ -431,13 +573,14 @@ def back_up(root, backup, entries):
     size = next((entry["new_size"] for entry in entries if entry["old"] == EVENTS), 0)
     moving = {entry["old"] for entry in entries}
     kept = [name for path in saved(root) if (name := str(path.relative_to(root))) not in moving]  # an undo tells these from the reports made since
-    put(backup / LIST, json.dumps({"events_size": size, "files": entries, "kept": kept}, indent=2).encode())
+    put(backup / LIST, json.dumps(found | {"events_size": size, "kept": kept, "moved_sha256": "" if last is None else digest(last)}, indent=2).encode())
     os.sync()
 
 
 def finish(root, backup, names):
     """Moves each file on the list that hasn't moved yet. It works from the copies, so a second run ends as one whole run does."""
-    entries = json.loads((backup / LIST).read_bytes())["files"]
+    found = json.loads((backup / LIST).read_bytes())
+    entries, merged = found["files"], found["merged"]
     for entry in entries:
         if not changes(entry) or entry["old"] == OTEL and not (root / OTEL).exists():  # one deleted since stays gone, as an old copy sends events twice
             continue
@@ -449,16 +592,16 @@ def finish(root, backup, names):
             data = copy.read_bytes()
             if entry["old"] == OTEL:
                 log = (backup / EVENTS).read_bytes()
-                new = shifted(data, log, names.moved(EVENTS, log))
+                new = shifted(data, log, names.moved(EVENTS, log, found["from"], merged), forward(len(line_ends(log)) - 1, merged))
             else:
-                new = names.moved(entry["old"], data)
+                new = names.moved(entry["old"], data, entry["format"], merged)
             if digest(data) != entry["old_sha256"] or digest(new) != entry["new_sha256"]:
                 raise Fault(f"{copy}: the copy or the tables changed since the move began")
             put(target, new, copy)
             if source != target:
                 source.unlink()
     os.sync()
-    put(root / MOVED, json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "backup": backup.name}, indent=2).encode())
+    put(root / MOVED, json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "backup": backup.name, "format": NEW_FORMAT}, indent=2).encode())
     os.sync()
     return sum(map(changes, entries))
 
@@ -471,55 +614,94 @@ def config_folders():
 
 
 def print_config(tables):
-    """Each old name in the config, for the person to change."""
+    """Each old name in the config, for the person to change. It prints only names from the tables, as any other word can be a token."""
     news = tables["config"] | tables["fields"] | tables["steps"]
     old = re.compile(rf"""(["'])({either(news)})(?:\.md)?\1|(?<![\w-])({either(news)})(?=\s*[\].=])""")
+    by_key = [(*pair.split("=", 1), new) for pair, new in tables["config_values"].items()]
+    setting = re.compile(rf"""(?<![\w-])["']?({either({key for key, _, _ in by_key})})["']?[ \t]*=[ \t]*(\[[^\]]*\]|"[^"\n]*"|'[^'\n]*')""")
+    pipelines = Path(os.environ.get("WORKSHOP_PIPELINES", "")).expanduser()
     for path in sorted({path for folder in config_folders() for path in folder.rglob("*") if path.suffix in (".toml", ".md") and path.is_file()}):
-        if path.stem in tables["steps"]:
-            say(f"Change by hand: {path}: its name becomes {tables['steps'][path.stem]}{path.suffix}")
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines() if path.suffix == ".toml" else [], 1):
-            if not line.lstrip().startswith("#"):
-                for word in dict.fromkeys(found[2] or found[3] for found in old.finditer(line)):
-                    say(f"Change by hand: {path}:{number}: `{word}` becomes `{news[word]}`")
+        files = tables["steps"] | (tables["config_files"] if path.suffix == ".toml" and (path.parent.name == "pipelines" or path.parent == pipelines) else {})
+        if path.stem in files:
+            say(f"Change by hand: {path}: its name becomes {files[path.stem]}{path.suffix}")
+        lines = ["" if line.lstrip().startswith("#") else line for line in path.read_text(encoding="utf-8", errors="replace").split("\n")] if path.suffix == ".toml" else []
+        found = [(number, f"`{word}` becomes `{news[word]}`") for number, line in enumerate(lines, 1) for word in dict.fromkeys(found[2] or found[3] for found in old.finditer(line))]
+        for one in setting.finditer(text := "\n".join(lines)):
+            found += [(text.count("\n", 0, one.start(2) + value.start()) + 1, f"`{was}` under `{key}` becomes `{new}`")
+                      for key, was, new in by_key if key == one[1] for value in re.finditer(rf"""(["']){re.escape(was)}\1""", one[2])]
+        for number, edit in dict.fromkeys(sorted(found, key=lambda one: one[0])):
+            say(f"Change by hand: {path}:{number}: {edit}")
 
 
-def print_others(root, names):
+def print_others(root, names, moving, start):
     """Each other state file that holds an old name, which stays as it is."""
     tables = names.tables
-    words = {old for section in ("state", "states", "events", "steps", "files", "run_fields", "event_fields") for old in tables[section]}
-    old = re.compile(rf'"(?:{either(words)})["#:|]')
+    words = {row.saved.replace("=", ".").split(".")[-1] for row in names.saved["ROWS"]} - {"*"}
+    if start == OLD_FORMAT:
+        words |= {old for section in ("state", "states", "events", "steps", "files", "run_fields", "event_fields") for old in tables[section]}
+    old = re.compile(rf'"(?:{either(words)})["#:|]' if words else r"(?!)")
     found = [path for path in root.rglob("*.json*") if path.relative_to(root).parts[0] != "runs" and not path.relative_to(root).parts[0].startswith((BACKUP, AFTER))]
-    tickets = 0
     for path in sorted([*found, *(root / "runs").glob("*/*.json*")]):
         name = str(path.relative_to(root))
-        if name in (EVENTS, MOVED) or not path.is_file():
+        if name in moving or name == MOVED or not path.is_file():
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as error:
             say(f"Left as it is: {name}: can't be read, so it can hold an old name: {error.strerror}")
             continue
-        if old.search(text) or names.path.search(text):
-            if path.name == "ticket.json" and name.startswith("runs/"):
-                tickets += 1
-            else:
-                say(f"Left as it is: {name}: it holds an old name")
-    if tickets:
-        say(f"Left as it is: runs/<key>/ticket.json: files that hold an old name: {tickets}")
+        if old.search(text) or names.path.search(text) or names.other.search(text):
+            say(f"Left as it is: {name}: it holds an old name")
+
+
+def finished(root):
+    """What `moved.json` says of the last move that ended, or nothing. The first move gave it no format."""
+    if not (root / MOVED).exists():
+        return {}
+    done = typed(root / MOVED, {"format": MID_FORMAT} | typed(root / MOVED, parsed(root / MOVED)), at=str, backup=str)
+    if type(done["format"]) is not int or done["format"] not in (MID_FORMAT, NEW_FORMAT):
+        raise Fault(f"{root / MOVED}: it has format {done['format']!r}, which this script doesn't know", UNWRITTEN)
+    return done
 
 
 def is_moved(root):
     if (root / UNDO).exists():
         raise Fault(f"An undo was cut off. Finish the undo first, with --undo {typed(root / UNDO, parsed(root / UNDO), backup=str)['backup']} --apply.")
-    if not (root / MOVED).exists():
-        return False
-    done = json.loads((root / MOVED).read_bytes())
-    say(f"Moved at {done['at']}, so nothing changes. The old files are in {root / done['backup']}.")
-    return True
+    if (done := finished(root)).get("format") == NEW_FORMAT:
+        say(f"Moved at {done['at']}, so nothing changes. The old files are in {root / done['backup']}.")
+        return True
+    for backup in unfinished(root):
+        if (at := backup / LIST).exists() and "format" not in typed(at, parsed(at)):
+            raise Fault(f"The move to format 2 was cut off, and it can't be finished as a move to format 3. Undo it first: python3 {Path(__file__).resolve()} --undo {backup.name} --apply", UNWRITTEN)
+    return False
 
 
 def not_undone(root):
     return [backup for backup in sorted(root.glob(f"{BACKUP}*")) if not (backup / UNDONE).exists()]
+
+
+def unfinished(root):
+    """The backup of a move that was cut off. The one that `moved.json` names is whole, and after the move to format 3 so is each."""
+    done = finished(root)
+    return [] if done.get("format") == NEW_FORMAT else [backup for backup in not_undone(root) if backup.name != done.get("backup")]
+
+
+def locks():
+    """Why --apply would refuse until the last rename has merged. The code beside the script has to read format 3, and so has the code on the main branch."""
+    wait = f"--apply waits until #1315 (Switch the saved files to the new names and drop the old) has merged and its code is here, with `FORMAT = {NEW_FORMAT}`."
+    number = lambda text: int(found[1]) if (found := re.search(r"^FORMAT = (\d+)", text, re.MULTILINE)) else None
+    store = CHECKOUT / CODE / "store.py"
+    here = number(store.read_text(encoding="utf-8")) if store.is_file() else None
+    found = [] if here == NEW_FORMAT else [f"  {store} has {f'format {here}' if here else 'no format'}. Once it has merged, run `workshop update`."]
+    clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    try:
+        asked = subprocess.run(["git", "-C", str(CHECKOUT), "show", f"origin/main:{CODE}/store.py"], capture_output=True, encoding="utf-8", errors="replace", env=clean, timeout=30)
+        there, error = number(asked.stdout) if not asked.returncode else None, asked.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as failed:
+        there, error = None, str(failed)
+    if there != NEW_FORMAT:
+        found.append(f"  origin/main, as last fetched, has format {there}. Once it has merged, run `git fetch origin main`." if there else f"  git can't say which format origin/main has: {error or 'no answer'}")
+    return [wait, *found] if found else []
 
 
 def new_backup(root):
@@ -528,8 +710,10 @@ def new_backup(root):
 
 
 def move(root, names, apply):
-    backup = next(iter(not_undone(root)), None) or new_backup(root)
+    backup = next(iter(unfinished(root)), None) or new_backup(root)
     begun = (backup / LIST).exists()
+    if not apply:
+        say(*(locks() or ["The code is ready, so the lock on --apply is off."]))
     if found := running(root):
         say("Stop these before --apply:", *(f"  {one}" for one in found))
         if apply:
@@ -538,14 +722,14 @@ def move(root, names, apply):
         say(f"A move was cut off. Run it again with --apply to finish it. The old files are in {backup}.")
         return 0
     if not begun:
-        entries = plan(root, names)
-        print_config(names.tables)
-        print_others(root, names)
+        print_config(names.tables)  # ahead of the plan, as a file that stops it hides no edit
+        found = plan(root, names)
+        print_others(root, names, {entry["old"] for entry in found["files"]}, found["from"])
         if not apply:
-            say(f"Would change {sum(map(changes, entries))} files.")
+            say(f"Would change {sum(map(changes, found['files']))} files.")
             return 0
         try:
-            back_up(root, backup, entries)
+            back_up(root, backup, found)
         except (OSError, Fault) as error:
             raise Fault(*said(error), "No old file has changed.") from error
     try:
@@ -563,25 +747,28 @@ def parsed(path):
         raise Fault(f"{path}: can't be read: {error}", UNWRITTEN) from error
 
 
-def typed(at, found, **kinds):
+def typed(where, found, /, **kinds):
     """The same dict, once each of these fields is there with its type."""
     if not isinstance(found, dict):
-        raise Fault(f"{at}: it holds a wrong type", UNWRITTEN)
+        raise Fault(f"{where}: it holds a wrong type", UNWRITTEN)
     if wrong := [name for name, kind in kinds.items() if type(found.get(name)) is not kind]:
-        raise Fault(f"{at}: `{wrong[0]}` is missing or has a wrong type, so it's no use for an undo", UNWRITTEN)
+        raise Fault(f"{where}: `{wrong[0]}` is missing or has a wrong type, so it's no use", UNWRITTEN)
     return found
 
 
 def is_ours(name):
     """Whether a move writes to such a path, so that no list leads out of the state folder."""
-    parts = PurePath(name).parts
-    in_runs = parts[:1] == ("runs",) and (len(parts) == 2 and name.endswith(".json") or len(parts) == 3 and name.endswith(".md"))
-    return (in_runs or name in (EVENTS, OTEL)) and str(PurePath(name)) == name and ".." not in parts and "\0" not in name
+    known = any(same(name, pattern) for pattern in (RUNS, "runs/*/*.md", "runs/*/*.json", *STATES, EVENTS, OTEL))
+    return known and str(PurePath(name)) == name and ".." not in PurePath(name).parts and "\0" not in name
 
 
 def read_list(backup):
+    """The list of a move. That of the first move has no format, no pairs and no copy of an older `moved.json`."""
     at = backup / LIST
-    found = typed(at, parsed(at), events_size=int, files=list, kept=list)
+    first = {"format": MID_FORMAT, "from": OLD_FORMAT, "merged": [], "moved_sha256": ""}
+    found = typed(at, first | typed(at, parsed(at)), events_size=int, files=list, kept=list, merged=list, moved_sha256=str, **{"format": int, "from": int})
+    if not all(isinstance(pair, list) and len(pair) == 3 and all(type(line) is int for line in pair) and 0 <= pair[0] < pair[1] and pair[2] in pair[:2] for pair in found["merged"]):
+        raise Fault(f"{at}: `merged` holds a wrong type", UNWRITTEN)
     for entry in found["files"]:
         typed(f"{at}: an entry of `files`", entry, old=str, new=str, old_sha256=str, new_sha256=str, new_size=int)
         old, new = entry["old"], entry["new"]
@@ -607,16 +794,18 @@ class Undo:
 
     def __init__(self, root, backup, mark):
         self.root, self.backup, self.mark, self.listed = root, backup, mark, read_list(backup)
-        self.whole = (root / MOVED).exists()  # False after a move that was cut off
+        self.whole = finished(root).get("backup") == backup.name  # False after a move that was cut off
+        self.turn = None  # how places move, where the undo takes merged pairs apart
         self.after = root / backup.name.replace(BACKUP, AFTER, 1)
         self.entries, self.copies = {entry["old"]: entry for entry in self.listed["files"]}, {}
         self.saves, self.steps, self.said, self.count = [], [], [], 0
         self.log, self.sends = None, (b"", b"")  # each before and after the undo
         faults = [f"{self.after}: it's a link"] if self.after.is_symlink() else []
-        runs = [name for name in self.entries if name.endswith(".json") and name != OTEL]
-        reports = [name for name in self.entries if name.endswith(".md")]
+        last_moved(backup, self.listed)
+        runs = [name for name in self.entries if same(name, RUNS)]
+        others = [name for name in self.entries if name not in (*runs, EVENTS, OTEL)]
         files = lambda names: [functools.partial(self.file, name) for name in names]
-        for parts in ([functools.partial(self.copy, name) for name in self.entries], [self.events, self.places, *files(reports), self.since, *files(runs)]):
+        for parts in ([functools.partial(self.copy, name) for name in self.entries], [self.events, self.places, *files(others), self.since, *files(runs)]):
             for part in parts:
                 try:
                     part()
@@ -682,6 +871,8 @@ class Undo:
         self.log = now or b"", then or b""
         if then == now:
             return
+        if moved and self.listed["merged"]:
+            self.turn = backward(len(line_ends(copy)) - 1, self.listed["merged"])
         self.back(EVENTS)
         gained = len(line_ends(now[size:] if moved else now or b"")) - (1 if moved else len(line_ends(copy)))
         if now is None:
@@ -707,7 +898,7 @@ class Undo:
         if self.is_back(self.log[0]) and digest(now) == self.mark["otel_sha256"]:
             then = self.mark["otel"].encode("utf-8", "surrogateescape")
         else:
-            then = self.copies[OTEL] if unsent else shifted(now, *self.log)
+            then = self.copies[OTEL] if unsent else self.unsent(now, shifted(now, *self.log, self.turn)) if self.turn else shifted(now, *self.log)
         self.sends = now, then
         if then != now:
             self.back(OTEL)
@@ -715,10 +906,20 @@ class Undo:
                 self.save(OTEL, now, "made or changed since the move, so it stays, with its places corrected.")
             self.step(OTEL, now, then, (self.backup if unsent else self.root) / OTEL)
 
+    def unsent(self, now, then):
+        """A place that hasn't moved since goes back to where it was. One between the lines of a pair can't be told from its place in the new log."""
+        old, new, log = sends(self.copies.get(OTEL)), sends(now), self.copies[EVENTS]
+        if not (old and new and old["id"] == new["id"]):
+            return then
+        gave = sends(shifted(self.copies[OTEL], log, self.log[0], forward(len(line_ends(log)) - 1, self.listed["merged"])))
+        same_places = {name: old[name] for name in PLACES if new[name] == gave[name]}
+        return json.dumps(sends(then) | same_places, indent=2).encode() if same_places else then
+
     def since(self):
-        """What came after the move. The old workshop refuses a run in another format, so that one goes."""
+        """What came after the move. The old workshop refuses a run in another format, so that one goes. It would misread any other state file with new names."""
         known = {*self.listed["kept"], *(name for entry in self.listed["files"] for name in (entry["old"], entry["new"])), EVENTS}
-        for name in (name for path in saved(self.root) if (name := str(path.relative_to(self.root))) not in known):
+        made = [*saved(self.root), *(matching(self.root, STATES) if self.listed["format"] == NEW_FORMAT else [])]
+        for name in (name for path in made if (name := str(path.relative_to(self.root))) not in known):
             if name.endswith(".md"):
                 self.said.append(f"{name}: made since the move. It stays.")
                 continue
@@ -727,8 +928,8 @@ class Undo:
                 run = json.loads(data)
             except (ValueError, RecursionError):  # the old workshop can't read it either
                 run = None
-            number = run.get("format", OLD_FORMAT) if isinstance(run, dict) else None
-            if type(number) is int and number == OLD_FORMAT:
+            number = run.get("format", OLD_FORMAT) if isinstance(run, dict) and same(name, RUNS) else None
+            if type(number) is int and number == self.listed["from"]:
                 self.said.append(f"{name}: made since the move, in the old format. It stays.")
             else:
                 self.save(name, data, "made since the move, and the old workshop can't read it, so it goes.")
@@ -759,16 +960,32 @@ class Undo:
         os.sync()
 
 
+def last_moved(backup, listed):
+    """The `moved.json` of the move before this one, or None where this was the first."""
+    if not listed["moved_sha256"]:
+        return None
+    data = plain(backup, MOVED)
+    if data is None or digest(data) != listed["moved_sha256"]:
+        raise Fault(f"{backup / MOVED}: the copy is {'missing' if data is None else 'damaged'}", UNWRITTEN)
+    return data
+
+
 def end_undo(root, backup):
     """The mark goes last, so that --apply refuses until then."""
-    for name in {MOVED, *(name for entry in read_list(backup)["files"] for name in (entry["old"], entry["new"]))}:
+    listed = read_list(backup)
+    last = last_moved(backup, listed)
+    for name in {MOVED, *(name for entry in listed["files"] for name in (entry["old"], entry["new"]))}:
         if os.path.lexists(spare := root / (name + SPARE)):  # a cut-off write left it
             spare.unlink()
     put(backup / UNDONE, json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=2).encode())
     os.sync()
-    for name in (MOVED, UNDO):
-        (root / name).unlink(missing_ok=True)
-        os.sync()
+    if last is None:
+        (root / MOVED).unlink(missing_ok=True)
+    else:
+        put(root / MOVED, last, backup / MOVED)
+    os.sync()
+    (root / UNDO).unlink(missing_ok=True)
+    os.sync()
 
 
 def chosen(root, given):
@@ -784,10 +1001,9 @@ def nothing_to_undo(root, backup):
         if (last := typed(root / UNDO, parsed(root / UNDO), backup=str)["backup"]) != backup.name:
             raise Fault(f"The undo of another backup was cut off. Finish the undo first, with --undo {last} --apply.")
         return False
-    if (root / MOVED).exists():
-        last = typed(root / MOVED, parsed(root / MOVED), backup=str)["backup"]
-    else:
-        last = next((one.name for one in not_undone(root) if (one / LIST).exists()), "")
+    cut = unfinished(root)
+    is_last = backup in cut or (backup / UNDONE).exists() and (backup / MOVED).exists() and plain(backup, MOVED) == plain(root, MOVED)
+    last = next((one.name for one in cut if (one / LIST).exists()), "") or ("" if is_last else finished(root).get("backup", ""))
     if last and last != backup.name:
         raise Fault(f"{backup.name}: it isn't from the last move, which is {last}", UNWRITTEN)
     if not last:
@@ -850,6 +1066,9 @@ def main(argv=None):
                 return 0 if nothing_to_undo(root, backup) else undo(root, backup, args.apply)
         if is_moved(root):  # ahead of the lock, which workshop takes again once it runs on the moved files
             return 0
+        if args.apply and (found := locks()):  # ahead of the lock file, as this writes nothing at all
+            say(*found, UNWRITTEN)
+            return 1
         names = Names(root, load(TABLES))
         if not args.apply:
             return move(root, names, False)

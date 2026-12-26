@@ -22,7 +22,7 @@ TABLES = Path(__file__).resolve().parent / "rename"
 KEPT = ("CHANGELOG.md", "docs/decisions/", "plugins/workshop/evals/free/recorded/gh.json",
         "scripts/rename_words.py", "scripts/rename/", "plugins/workshop/tests/test_rename_words.py",
         "scripts/move_state.py",
-        *(f"plugins/workshop/tests/test_move_state{one}.py" for one in ("", "_drop_reason", "_sample_timer", "_send_back_sender", "_undo", "_wrong_type")))
+        *(f"plugins/workshop/tests/test_move_state{one}.py" for one in ("", "_drop_reason", "_format_3", "_sample_timer", "_send_back_sender", "_undo", "_wrong_type")))
 PLAIN = ("names", "strings", "words", "files", "folders", "tests", "code", "beside", "prose")
 LISTS = {"skip": "paths", "keep": "phrases", "calls": "names"}
 EXTRA = {"attrs": "except", "kwargs": "values"}
