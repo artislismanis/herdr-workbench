@@ -447,6 +447,7 @@ class PreparingBySize(Sized):
 
     def test_a_small_work_item_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
         self.inner.move.side_effect = ToolError("Jira down")
+        self.inner.labels.side_effect = lambda _: self.tagged()
         with self.assertRaises(ToolError):
             self.begin("S")
         self.assertEqual(self.tagged(), ["size-s", "risk-low", "ai"])

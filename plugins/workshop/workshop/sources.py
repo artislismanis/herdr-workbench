@@ -1476,7 +1476,13 @@ class PrepareSource:
 
     def dequeue(self, key: str) -> None:
         if label := getattr(owner(self.work_item, self._key(key))[0], "label", ""):
-            self.work_item.untag(self._key(key), label)
+            for name in self.work_item.labels(self._key(key)):
+                if name.lower() == label.lower():
+                    try:
+                        self.work_item.untag(self._key(key), name)
+                    except ToolError as refused:
+                        if f"'{name}' not found" not in str(refused):
+                            raise
 
     def ready(self) -> list[str]:
         return []
