@@ -418,7 +418,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo, ticket, type, ts) (count_over_time({service_name=\"workshop\"} | type=~\"held|overridden|parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\" | type!=\"held\" or held_as=~\"stop|wait\" | host=~\"$host\" | what!=\"talk\" | what!~\"self-review|your-review\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"type\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
+          "expr": "sum by (repo, ticket, type, ts) (count_over_time({service_name=\"workshop\"} | type=~\"held|overridden|parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\" or run_outcome!=\"\" | type!=\"held\" or held_as=~\"stop|wait\" | host=~\"$host\" | what!=\"talk\" | what!~\"self-review|your-review\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"type\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true

@@ -2,10 +2,12 @@ import isolation  # noqa: F401
 import json
 import re
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from test_dashboard import balanced, run_sql
-from workshop.events import logged_as
+from workshop.events import logged_as, table
+from workshop.features.otel import record
 
 ROOT = Path(__file__).resolve().parents[3]
 DASHBOARD = ROOT / "telemetry" / "delivery-dashboard.json"
@@ -66,6 +68,12 @@ def work_items(*rows):
 
 def event(type, work_item, ts, **more):
     return {**logged_as(type), "repo": "r", "ticket": str(work_item), "ts": ts, **more}
+
+
+def sent(type, work_item, ts, **more):
+    """The labels of an event as workshop sends it to the store, which gives some fields another name."""
+    line = {"at": datetime.fromtimestamp(ts, UTC).isoformat(), **logged_as(type), "repo": "r", "key": str(work_item), **more}
+    return {"ts": ts} | {one["key"]: next(iter(one["value"].values())) for one in record(line, table(), 0)["attributes"]}
 
 
 class Shape(unittest.TestCase):
@@ -150,6 +158,34 @@ class Time(unittest.TestCase):
         moves = [old(stop, 1, 0), old(past, 1, 60), old(wait, 2, 0), old("intervened", 2, 30, what="self-review|your-review".split("|")[0]), old("answered", 2, 120), event("stop", 3, 0), event("overridden", 3, 60)]
         limits = [old("held", 4, 0), old("held", 4, 60), event("limit", 5, 0), event("limit", 5, 60)]
         self.assertEqual(figures("Minutes held or stopped", moves + limits, moves + limits), [{"time": 0, "kind": "Held", "Minutes": 2}, {"time": 0, "kind": "Stopped", "Minutes": 4}])
+
+    def stopped(self, *after):
+        """The minutes of a run that stops at 0 and has these events a minute later, in a log that goes on to minute 10."""
+        [found] = figures("Minutes held or stopped", [sent("stop", 1, 0), *(sent(type, 1, 60, **more) for type, more in after), sent("claimed", 2, 600)], [])
+        return found["Minutes"]
+
+    def test_any_event_with_the_outcome_of_a_run_ends_its_wait(self):
+        for kind, outcome in (("posted", "reviewed"), ("replied", "reviewed"), ("swept", "swept"), ("landed", "released"), ("posted", "a word from a later version")):
+            with self.subTest(kind, outcome=outcome):
+                self.assertEqual(self.stopped((kind, {"outcome": outcome})), 1)
+        self.assertEqual(self.stopped(("posted", {})), 10)  # posted mid-round, so the run goes on
+
+    def test_an_ending_with_no_outcome_ends_the_wait_by_its_type(self):
+        for kind in ("dropped", "landed"):
+            for more in ({}, {"outcome": None}, {"outcome": ""}):
+                with self.subTest(kind, more=more):
+                    self.assertEqual(self.stopped((kind, more)), 1)
+        self.assertEqual(self.stopped(("merged", {}), ("dropped", {"reason": "after the merge"})), 1)
+
+    def test_a_dropped_finding_ends_no_wait(self):
+        self.assertEqual(self.stopped(("finding", {"outcome": "dropped"})), 10)
+
+    def test_the_query_names_each_event_that_begins_or_ends_a_wait(self):
+        old = {"parked", "waiting", "passed"}  # the store still holds lines sent under these
+        names = set(re.search(r'type=~"([^"]*)"', panels()["Minutes held or stopped"]["targets"][0]["expr"])[1].split("|"))
+        self.assertEqual(names - old, {"held", "overridden", "intervened", "answered", "approved", "rejected", "retried", "resumed", "unparked", "dropped", "claimed", "landed"})
+        self.assertLessEqual(names - old, table().keys())
+        self.assertLessEqual(old, names - table().keys())
 
     def test_a_hold_with_no_end_yet_runs_to_the_last_event(self):
         held = [event("limit", 4, 0), event("limit", 4, 60), event("limit", 4, 600)]
