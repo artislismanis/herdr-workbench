@@ -574,6 +574,8 @@ class Steps:
         resets = self.tools.cut_off(work, run.begun if silent else run.started_at)
         if not resets or again and not (silent and self.clock() < resets + RETRY_AFTER):
             return False
+        if begun and step.get("read_only") and self._kept_edits(run, step):  # `_agent_done` stops the run for it
+            return False
         self._log_spent(run, step)
         run.cut_step, run.resumes_at = step["id"], resets + RETRY_AFTER
         run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again

@@ -144,7 +144,8 @@ class ReportBegun(test_lead_act_done.Limited):
         run = self.engine.advance(run)
         self.assertEqual((run.current["id"], run.resumes_at), ("build", self.reset + RETRY_AFTER), run.reason)
 
-    def test_a_read_only_step_that_committed_stops_for_that_and_never_resumes_by_itself(self):
+    def reading(self, reset):
+        """A read-only step with no verdict, cut off with half a report."""
         pipeline = to_draft()
         next(step for step in pipeline["steps"] if step["id"] == "build")["read_only"] = True
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
@@ -152,8 +153,32 @@ class ReportBegun(test_lead_act_done.Limited):
         self.assertEqual(run.current["id"], "build", run.reason)
         (self.kept() / "build.md").write_text("Half of it.\n", encoding="utf-8")
         self.idle(run)
-        run.cut_step, reset = "build", self.now + DAY  # it has had its one wait
         self.says(self.refusal(reset), self.notice())
+        return run
+
+    def test_a_read_only_step_waits_only_once_its_changes_are_looked_at(self):
+        for left in ("commit", "edit", "edit to a file already changed"):
+            with self.subTest(left):
+                self.setUp()
+                run = self.reading(self.now + DAY)
+                if left == "commit":
+                    self.tools.heads[0] = "c0mm1t"
+                else:
+                    self.tools.changed = [" M a.py"]
+                if left.endswith("changed"):
+                    run.baseline = ["M  a.py"]
+                run = self.engine.advance(run)
+                self.assertEqual(self.spends(run), 1)
+                if left == "edit":  # it went back, so the wait starts
+                    self.assertEqual((run.stands, run.resumes_at, self.tools.changed), ("working", self.now + DAY + RETRY_AFTER, []), run.reason)
+                else:
+                    self.assertEqual((run.stands, run.reason_code, run.resumes_at, run.step_agent), ("stop", "rule", 0.0, ""), run.reason)
+                    self.assertIn("build is read-only but changed files.", run.reason)
+
+    def test_a_read_only_step_that_committed_stops_for_that_and_never_resumes_by_itself(self):
+        reset = self.now + DAY
+        run = self.reading(reset)
+        run.cut_step = "build"  # it has had its one wait
         self.tools.heads[0] = "c0mm1t"
         run = self.engine.advance(run)
         self.assertEqual((run.stands, run.reason_code), ("stop", "rule"), run.reason)
