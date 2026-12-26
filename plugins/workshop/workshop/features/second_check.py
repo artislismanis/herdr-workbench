@@ -417,6 +417,8 @@ def _send_back(engine: Engine, run: Run, said: dict[str, str]) -> None:
         run.command_pid, run.preflighting = 0, False
     engine._restore_proof(run)
     engine._let_go(run, keep=False)
+    if engine._stops_unseen(run, put_back=True):  # the send-back waits until you set it going
+        return
     engine._end_wait(run)
     engine._end_github_wait(run)
     run.stands, run.reason, run.wake_at, run.your_turn = "working", "", 0.0, False

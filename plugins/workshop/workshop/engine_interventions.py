@@ -344,6 +344,8 @@ class Interventions:
             return self.resume(run)
         self._keep_guidance(run, note)
         self._let_go(run)
+        if not person and self._stops_unseen(run):
+            return run
         run.stands, run.phase = "stop", ""
         return self.resume(run)
 
@@ -575,6 +577,8 @@ class Interventions:
             alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
         except Unanswered:  # no answer isn't a death: the step goes on from where it was, and advance asks again
             alive = True
+        if not (person or alive) and self._stops_unseen(run):
+            return run
         blocked = bool(run.blocked_at)
         run.stands, run.reason, run.phase, run.blocked_at = "working", "", run.phase if alive or run.phase == "finished" else "", 0.0
         run.cut_step = ""  # you stepped in, so a later cut-off gets its wait again
@@ -939,6 +943,8 @@ class Interventions:
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if run.check_of:
             return self._check_again(run, "answer" if person else "")
+        if not (person or who == "A person") and not self._open_to_a_note(run, step) and self._stops_unseen(run):
+            return run
         if run.stands == "stop":
             self._lose_go(run, "was answered and is back at work")
         run.passed.pop(step["id"], None)  # or a step that starts again could pass unread

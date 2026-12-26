@@ -1136,11 +1136,11 @@ class Steps:
             if run.phase:  # it asked something, or was sent back for its brief
                 return
         report = self._report(run, step)
+        if step.get("read_only") and self._kept_edits(run, step):  # ahead of any other stop
+            raise Park(f"{step['id']} is read-only but changed files.", "rule")
         wrong, _, why = self._left_problems(run, step)
         if wrong:  # after it was told once
             raise Park(why, "report")
-        if step.get("read_only") and self._kept_edits(run, step):
-            raise Park(f"{step['id']} is read-only but changed files.", "rule")
         if not step.get("read_only") or run.unvetted == step["id"]:
             self._check_secrets(run, step)
         if self._check_rules(run, step):
@@ -1228,9 +1228,39 @@ class Steps:
         stray = [line[3:] for line in now if line not in run.baseline]
         if not self._owned(run) or set(run.baseline) - set(now) or before & set(stray):  # a PR's checkout, or a change already there, may be yours
             return True
-        self.tools.discard(work, stray)
+        try:
+            self.tools.discard(work, stray)
+        except (ToolError, OSError) as failed:
+            self.store.event(run, "check_failed", reason=f"putting back what {step['id']} changed: {failed}")
+            return True
         self.store.event(run, "discarded", step=step["id"], paths=stray)
         return self.tools.changes(work) != run.baseline
+
+    def _changed_unseen(self, run: Run, step: dict[str, Any] | None) -> bool:
+        """Whether a read-only step changed something in a turn that nothing has looked at yet. It puts nothing back, as a person can have been in the worktree since: docs/reference/operator.md, "Changes left by a read-only step"."""
+        if run.phase != "prompted" or not step or not step.get("read_only"):
+            return False
+        work, repo = Path(run.worktree), Path(run.repo_path)
+        if work.is_dir():
+            return self.tools.head(work) != run.read_head or self.tools.changes(work) != run.baseline
+        return bool(run.branch) and self.tools.has_branch(repo, run.branch) and self.tools.head(repo, f"refs/heads/{run.branch}") != run.read_head
+
+    def _stops_unseen(self, run: Run, put_back: bool = False, why: str = "") -> bool:
+        """Stops a run whose read-only step is about to lose such a turn, with no person to say so, where it changed something. Clean files go back first with `put_back`, for a run that never stood still."""
+        step = run.current
+        if not self._changed_unseen(run, step):
+            return False
+        try:
+            if put_back:
+                self._guard_hooks(run)  # first, or a changed hook would go back with nobody told
+                if not self._kept_edits(run, step):
+                    return False
+            self._park(run, f"{step['id']} is read-only but changed files.{why and ' ' + why}", "rule")
+        except Park as stop:
+            self._park(run, str(stop), stop.reason_code)
+        run.phase = ""
+        self.save(run)
+        return True
 
     def _agent_done(self, run: Run, step: dict[str, Any], counted: bool = False) -> bool | None:
         """Whether a call was denied in the round, once it has ended. Where `run.phase` is still set, it goes on."""
@@ -1318,10 +1348,10 @@ class Steps:
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             try:
                 self._let_go_of_step(run)
-            except Unanswered:
-                raise
             except STOPS as failed:
-                if self._report(run, step).exists():
+                if step.get("read_only") and self._kept_edits(run, step):  # `_agent_finished` won't get to its look
+                    raise Park(f"{step['id']} is read-only but changed files.", "rule", denied=denied) from failed
+                if isinstance(failed, Unanswered) or self._report(run, step).exists():
                     raise
                 self.store.event(run, "check_failed", reason=f"closing the agent of {step['id']}: {failed}")  # the missing report is the stop, and its rule closes the agent again
         return denied

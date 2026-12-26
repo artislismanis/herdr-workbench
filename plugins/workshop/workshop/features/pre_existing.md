@@ -40,7 +40,7 @@ A test that runs out of time on the branch counts as a failure there. The report
 
 ## What stops a run of the test
 
-A commit by the reviewer keeps the test from starting. In a checkout workshop did not make, an edit to a file already there does too. A file that appears during the review does not. In such a checkout, that file still stops the review at its end.
+A commit by the reviewer keeps the test from starting. In a checkout workshop did not make, an edit to a file already there does too. A file that appears during the review does not. In such a checkout, that file still stops the review at its end. In a checkout workshop made, it removes such a file first. It starts no test where that fails. If the run stops during the test, the reason also says whether the reviewer changed files. It can't say so while files of the base are still in place.
 
 Workshop removes and logs a file the test wrote, unless git ignores it. In a checkout workshop did not make, that file stops the run. A commit by the test stops it too.
 

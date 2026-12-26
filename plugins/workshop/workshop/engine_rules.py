@@ -76,6 +76,8 @@ class Rules:
             self._let_go_of_step(run)
         elif rule == MISSING and self._pane_kept(run):
             self._retire_agent(run, always=True)  # now, so a late report of its own is there to be set aside
+        if self._stops_unseen(run, put_back=True, why=reason):
+            return
         if step["kind"] == "agent" and run.prompted_with:
             self._as_before(run, step)  # after what can fail, or a stop would leave the earlier report to pass for this go's
         if rule == CI:
