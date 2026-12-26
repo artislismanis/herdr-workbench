@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .. import settle, transcripts
+from .. import saved_names, settle, transcripts
 from ..backlog import SNAPSHOT
 from ..boardview import DONE_HOURS, Standing, heading, name, stamp
 from ..engine import Engine
@@ -50,7 +50,7 @@ def near(began: str, event: dict[str, Any]) -> bool:
 def logged(engine: Engine) -> list[dict[str, Any]]:
     """Each line of the log that can be read."""
     path = engine.store.root / "events.jsonl"
-    found = transcripts.entries(path) if path.exists() else ()
+    found = map(saved_names.reader(path.name), transcripts.entries(path)) if path.exists() else ()
     return [e for e in found if all(isinstance(e.get(key), str) for key in ("type", "repo", "key")) and dated(e.get("at"))]
 
 
