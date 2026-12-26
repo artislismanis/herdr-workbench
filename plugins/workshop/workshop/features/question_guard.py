@@ -267,11 +267,10 @@ def answer_to(response: dict[str, Any], question: str) -> str:
 
 def picked(card: asks.Found, said: str) -> tuple[str, str, str]:
     """The option as shown, its command and its words, or the typed words with the command they go to. Raises where the words don't say which option they mean."""
-    rows = [(label, whole, command, words) for (whole, label, _), (_, _, command, words) in zip(labelled(card), card.options)]
-    for label, whole, command, words in rows:
-        if asks.plain(unmarked(said)) in (asks.plain(label), asks.plain(whole)):
-            return label, command, words
-    names = {asks.plain(NOT_NOW), *(asks.plain(name) for label, whole, _, _ in rows for name in (label, whole))}
+    rows = [(name, command, words, label) for (whole, label, _), (_, _, command, words) in zip(labelled(card), card.options) for name in (label, whole)]
+    if hit := asks.matched(rows, unmarked(said)):
+        return hit[3], hit[1], hit[2]
+    names = {asks.plain(name) for name in (NOT_NOW, *(row[0] for row in rows))}
     if all(asks.plain(unmarked(part)) in names for part in said.split(", ")):
         raise ToolError("it names more than one option")
     if all(word.isdecimal() or word in asks.YES_WORDS for word in re.findall(r"\w+", said.casefold())):

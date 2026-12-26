@@ -5,7 +5,7 @@ import json
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -476,13 +476,25 @@ def option(one: Found, choice: str) -> tuple[int, str, str, str] | None:
 
 
 def plain(words: str) -> str:
-    """As a label is matched: any case, with no end mark and no `(recommended)`."""
-    return words.replace("\u2019", "'").replace(" (recommended)", "").strip().rstrip(".!? ").casefold()
+    """As a label is matched: any case and spacing, with no end mark and no `(recommended)`."""
+    return " ".join(words.split()).replace("\u2019", "'").replace(" (recommended)", "").rstrip(".!? ").casefold()
 
 
 def forms(label: str) -> set[str]:
     """The ways to type a card's label: with or without its gain and cost, and without the marks."""
     return {plain(part) for part in (label, bare(label), label.rsplit(": ", 1)[0])}
+
+
+def matched(rows: Iterable[tuple[Any, ...]], said: str) -> tuple[Any, ...] | None:
+    """The row of a label, a command and words that was typed, or None. Letter for letter comes first, then the closest way to read a label. Of two that fit as closely, a no wins: docs/reference/commands.md, Answering a stop."""
+    typed, read, rows = said.strip(), plain(said), list(rows)
+    ways = (
+        lambda label, words: typed in (label, bare(label), words.strip()),
+        lambda label, words: read in (plain(label), plain(bare(label))) or typed.casefold() == words.strip().casefold(),
+        lambda label, words: read in forms(label),
+    )
+    hits = ([row for row in rows if way(row[0], row[2])] for way in ways) if read else ()
+    return min(next(filter(None, hits), []), key=lambda row: row[1] == "approve", default=None)
 
 
 def no_yes(one: Found) -> ToolError:
@@ -493,11 +505,10 @@ def spelled(one: Found, choice: str) -> str:
     """The choice, as a number where it spells out an option. Refuses what would send back a gate or retry a run by mistake."""
     if choice in ("yes", "talk") or choice.isdecimal():
         return choice
-    rows = [(n, label, command) for card in one.cards for n, (label, command, _) in zip(numbered(card), card.options)] or [(n, text, command) for n, text, command, _ in one.options]
-    ways = (lambda label: {plain(label)}, lambda label: {plain(bare(label))}, forms)  # the closest first, as one label can open another
-    hits = [(n, command) for way in ways for n, label, command in rows if plain(choice) in way(label)]
-    if hits and len(one.cards) < 2:
-        number, command = hits[0]
+    rows = [(*row, n) for card in one.cards for n, row in zip(numbered(card), card.options)] or [(*row, n) for n, *row in one.options]
+    hit = matched(rows, choice)
+    if hit and len(one.cards) < 2:
+        _, command, _, number = hit
         if command == TALK:
             return "talk"
         if command == APPLY_EDIT:
@@ -508,7 +519,7 @@ def spelled(one: Found, choice: str) -> str:
         return str(number)
     typed = [word for word in re.findall(r"\w+", choice.casefold()) if not word.isdecimal()]
     first = next((word for word in typed if word != "i"), "")
-    agrees = hits or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)
+    agrees = hit or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)
     if one.run and one.run.edit_digest and (agrees or first == APPLY):
         raise no_yes(one)
     if one.cards and one.run and at_gate(one.run) and agrees:

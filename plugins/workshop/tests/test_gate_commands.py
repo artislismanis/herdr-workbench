@@ -11,6 +11,7 @@ from dataclasses import asdict
 import test_send_to
 from workshop import stops
 from workshop.engine_base import DATA_WAIT, PLACES, SWEEPS
+from workshop.features import asks, question_guard
 from workshop.stopcards import cards
 from test_retry_hooks_person import BOARD, TERMINAL
 
@@ -185,6 +186,28 @@ class GateCommands(test_send_to.Sends):
         (self.kept() / "tasks.md").write_text(f"## Decision\n\n{card}\nVERDICT: READY\n", encoding="utf-8")
         self.assertIn('Run `workshop send-to repo/DE-1 tasks "Fix the total now?"`', self.refused("approve", "fix the total now"))
         self.sends("approve", "Fix the total now.")
+
+    def test_each_way_to_answer_reads_the_same_words_as_the_same_option(self):
+        for no in ("Start building.", "start  building?", "Fix the total now?", "fix the total now"):
+            for said in (no, "Start building", "START BUILDING", "Fix the total now.", "FIX THE TOTAL NOW"):
+                with self.subTest(no=no, said=said):
+                    run = self.gate("plan")
+                    card = test_send_to.CARD.format("the total", "Built on: 1\n").replace("Keep the total, look again.", no)
+                    (self.kept() / "tasks.md").write_text(f"## Decision\n\n{card}\nVERDICT: READY\n", encoding="utf-8")
+                    [box] = question_guard.gate_cards(question_guard.gate_row(self.engine, run))
+                    yes = stops.meant(self.engine, run, said)[0] == "approve"
+                    self.assertEqual(question_guard.picked(box, said)[1] == "approve", yes)
+                    self.assertIn(asks.option(box, asks.spelled(box, said))[2], ("approve",) if yes else ("send-to tasks",))
+                    self.assertFalse(yes and said == no)
+                    self.sends("approve", said, code=0 if yes else 1)
+
+    def test_a_no_on_one_of_several_cards_is_never_the_yes_it_looks_like(self):
+        self.gate("plan")
+        first, second = (test_send_to.CARD.format(what, "Built on: 1\n") for what in ("the total", "the date"))
+        (self.kept() / "tasks.md").write_text(f"## Decision\n\n{first}{second.replace('Keep the date, look again.', 'Start building.')}\nVERDICT: READY\n", encoding="utf-8")
+        self.assertIn('Run `workshop send-to repo/DE-1 tasks "Start building."`', self.refused("approve", "Start building."))
+        self.assertIn("isn't built on that answer", self.refused("approve", "Fix the total now."))
+        self.sends("approve", "Start building")
 
     def test_a_yes_sent_as_a_change_names_the_approve(self):
         for name, said, fit in (("own", "start building", ""), ("release", DATA_WAIT, f' "{DATA_WAIT}"'), ("proposal", "Fine", ""), ("release", "They're done", "")):

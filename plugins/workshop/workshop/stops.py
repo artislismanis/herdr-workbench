@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from .card import bare, spell
+from .card import spell
 from .engine_base import DATA_GATES, DATA_WAIT, PLACES_ANSWER, at_gate, fix_step, on_change, usual
 from .reason_codes import own_code
 from .store import Run
@@ -125,22 +125,16 @@ def takes_places(run: Run) -> bool:
 
 
 def option(engine: Any, run: Run, text: str) -> tuple[str, str] | None:
-    """The command and the words of the option that was typed at a gate, by its exact words or else its label. `Waiting on data` and `places:` count as one. Of two that fit, a no wins: docs/reference/commands.md."""
-    from .features.asks import choices_of, plain  # here, as `workshop update` loads no feature file
+    """The command and the words of the option that was typed at a gate, as `matched` reads it. `Waiting on data` and `places:` count as one. Of several cards it reads each no, as a yes to one card approves nothing: docs/reference/commands.md."""
+    from .features.asks import choices_of, matched  # here, as `workshop update` loads no feature file
     from .stopcards import cards  # it imports this file
 
-    typed, said = text.strip(), plain(" ".join(text.split()))
-    if not typed:
-        return None
-    found = cards(engine, run)
-    rows = [*engine.choices(run)[0], *(row[1:] for card in found[: len(found) == 1] for row in choices_of(card))]
-    hits = [(command, words) for _, command, words in rows if words.strip() == typed]
-    if not hits and said == plain(DATA_WAIT) and run.current["id"] in DATA_GATES:  # no option once the run waits on data
-        return "approve", DATA_WAIT
-    if not hits and takes_places(run) and typed.lower().startswith(PLACES_ANSWER):
-        return "approve", typed
-    hits = hits or [(command, words) for label, command, words in rows if said and said in (plain(label), plain(bare(label))) or typed.casefold() == words.strip().casefold()]
-    return min(hits, key=lambda hit: hit[0] == "approve", default=None)
+    typed, found = text.strip(), cards(engine, run)
+    rows = [*engine.choices(run)[0], *(row[1:] for card in found for row in choices_of(card) if len(found) == 1 or row[2] != "approve" and row[3])]
+    rows += [(DATA_WAIT, "approve", DATA_WAIT)] * (run.current["id"] in DATA_GATES)  # no option once the run waits on data
+    rows += [(typed, "approve", typed)] * (takes_places(run) and typed.lower().startswith(PLACES_ANSWER))
+    hit = matched(rows, typed)
+    return hit and hit[1:]
 
 
 def meant(engine: Any, run: Run, text: str) -> tuple[str, str]:
