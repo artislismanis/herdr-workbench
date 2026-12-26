@@ -75,10 +75,11 @@ Any other stop, or a second one that a rule has had its go at, stops the run and
 
 A read-only agent can be gone before workshop checks what it changed. Workshop then checks before the next step that isn't a gate, whichever step that is. It puts clean files back. A stop for any other change names the read-only step. Until that change is gone, a retry by the Operator stops there again, with no new agent.
 
-Workshop skips this check in two cases:
+Workshop skips this check in three cases:
 
 - You or the Principal set the run going, at a stop or at a question. A new agent then takes the worktree as it is. If the same agent carries on, workshop still checks all it changed.
 - Workshop itself moved the checkout to the new head of a PR.
+- A review stopped while workshop ran the test of a finding. Workshop had checked before that test began, so a retry keeps any file you add at the stop. Workshop does check again if the test left a commit, or if the run is on a PR whose branch workshop didn't make.
 
 When the PR below a stacked branch changes, workshop moves that branch. The check doesn't count this move as a change by the agent. A commit the agent made before the move stops the run.
 

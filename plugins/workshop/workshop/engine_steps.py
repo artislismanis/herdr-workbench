@@ -1218,7 +1218,7 @@ class Steps:
         raise Park(" ".join(said), "rule")
 
     def _look_first(self, run: Run, step: dict[str, Any]) -> None:
-        """Stops a run about to start a step, whichever it is, where the read-only step in `run.read_for` left a change nobody looked at. The mark goes without this look only where a person sets the run going, or workshop moves the checkout itself: docs/reference/operator.md, "Changes left by a read-only step"."""
+        """Stops a run about to start a step, whichever it is, where the read-only step in `run.read_for` left a change nobody looked at. The mark goes without this look only where a person sets the run going, workshop moves the checkout itself, or a test run after a look stops: docs/reference/operator.md, "Changes left by a read-only step"."""
         if run.phase or not run.read_for:
             return
         self._guard_pane(run, run.step_pane)
