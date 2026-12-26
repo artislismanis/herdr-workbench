@@ -1820,6 +1820,7 @@ class Prepare(unittest.TestCase):
 
     def queue_talk(self, answer):
         self.work_item.label, self.work_item.queue, self.work_item.tags = "ai", ["3", "7", "4"], ["ai"]
+        self.work_item.labelled = ["ai"]
         self.engine.store.write("queue.json", {"r": ["3", "7", "4"]})
         run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         return self.agree(run, "queue", f"QUEUE: {answer}\nVERDICT: READY\n")
