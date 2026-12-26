@@ -273,7 +273,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     if capped(engine, run):
         return consult_capped(engine, run, settings)
     reason = stopped(run)
-    if not reason or settings.get("enabled") is False or resume_at(engine, run):
+    if not reason or settings.get("enabled") is False or engine._asks(run) or resume_at(engine, run):
         return None
     files = engine.store.files(run)
     step = run.current["id"] if run.current else ""
@@ -352,13 +352,13 @@ def resume_at(engine: Engine, run: Run) -> float:
 
 
 def _stopped_at_menu(engine: Engine, run: Run) -> bool:
-    """A second cut-off at the limit menu stops as a prompt does, which `stopped` leaves to you. An open question stays yours, as a retry here would answer it."""
-    return run.stands == "stop" and WAITING in run.reason and not run.current.get("interactive") and not engine._asks(run) and engine._at_limit_menu(run, run.step_agent or run.agent)
+    """A second cut-off at the limit menu stops as a prompt does, which `stopped` leaves to you."""
+    return run.stands == "stop" and WAITING in run.reason and not run.current.get("interactive") and engine._at_limit_menu(run, run.step_agent or run.agent)
 
 
 def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
-    """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none."""
-    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or not (stopped(run) or _stopped_at_menu(engine, run)):
+    """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none, or a question is open, as the retry would answer it."""
+    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or engine._asks(run) or not (stopped(run) or _stopped_at_menu(engine, run)):
         return {}
     work, seen = Path(run.worktree), seen_of(engine.store.files(run))
     held = seen.get("resume", {})
