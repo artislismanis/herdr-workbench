@@ -29,7 +29,7 @@ toml() {
   [ "$(head -1 "$CONFIG")" = "# >>> herdr-workshop:worktrunk >>>" ]
   cmp "$REPO_ROOT/claude/rules/workbench.md" "$HOME/.claude/rules/herdr-workshop/workbench.md"
   cmp "$REPO_ROOT/claude/skills/workshop-config/SKILL.md" "$HOME/.claude/skills/workshop-config/SKILL.md"
-  cmp "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$HOME/.claude/skills/operate-workshop/SKILL.md"
+  cmp "$REPO_ROOT/claude/skills/use-workshop/SKILL.md" "$HOME/.claude/skills/use-workshop/SKILL.md"
 }
 
 @test "the installed rule caps a wait on a long job" {
@@ -109,6 +109,94 @@ toml() {
   [ "$status" -eq 0 ]
 }
 
+@test "a dead link at the old rules folder goes too" {
+  mkdir -p "$HOME/.claude/rules"
+  ln -s "$HOME/gone" "$HOME/.claude/rules/herdr-workbench"
+  install
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.claude/rules/herdr-workbench" ]
+}
+
+@test "the skill under its old name gives way to the new one" {
+  install
+  old="$HOME/.claude/skills/operate-workshop"
+  new="$HOME/.claude/skills/use-workshop"
+  mv "$new" "$old"
+  install --dry-run
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "would remove $old"
+  [ -f "$old/SKILL.md" ]
+  install --check
+  [ "$status" -ne 0 ]
+  echo "$stderr" | grep -qF "$old is left from before the rename"
+  install
+  [ "$status" -eq 0 ]
+  [ ! -e "$old" ]
+  cmp "$REPO_ROOT/claude/skills/use-workshop/SKILL.md" "$new/SKILL.md"
+  install --check
+  [ "$status" -eq 0 ]
+}
+
+@test "the old skill goes from CLAUDE_CONFIG_DIR and from no other folder" {
+  claude="$BATS_TEST_TMPDIR/my claude"
+  mkdir -p "$claude/skills/operate-workshop" "$HOME/.claude/skills/operate-workshop"
+  CLAUDE_CONFIG_DIR="$claude" install
+  [ "$status" -eq 0 ]
+  [ ! -e "$claude/skills/operate-workshop" ]
+  [ -d "$HOME/.claude/skills/operate-workshop" ]
+}
+
+@test "a linked old skill loses the link and keeps what it points at" {
+  mkdir -p "$HOME/dotfiles" "$HOME/.claude/skills"
+  echo mine >"$HOME/dotfiles/SKILL.md"
+  ln -s "$HOME/dotfiles" "$HOME/.claude/skills/operate-workshop"
+  install
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.claude/skills/operate-workshop" ]
+  [ "$(cat "$HOME/dotfiles/SKILL.md")" = mine ]
+}
+
+@test "once the old skill is gone a second install changes nothing, from any start" {
+  RANDOM=1297
+  for round in {1..40}; do
+    export HOME="$BATS_TEST_TMPDIR/$round/home"
+    claude="$HOME/.claude"
+    unset CLAUDE_CONFIG_DIR
+    case $((RANDOM % 3)) in
+      1) export CLAUDE_CONFIG_DIR="$HOME/claude" claude="$HOME/claude" ;;
+      2) export CLAUDE_CONFIG_DIR="$HOME/my claude" claude="$HOME/my claude" ;;
+    esac
+    old="$claude/skills/operate-workshop"
+    new="$claude/skills/use-workshop"
+    mine="$BATS_TEST_TMPDIR/$round/dotfiles"
+    mkdir -p "$claude/skills" "$mine"
+    echo mine >"$mine/SKILL.md"
+    case $((RANDOM % 5)) in
+      1) mkdir "$old" ;;
+      2) mkdir -p "$old/notes"; echo old >"$old/SKILL.md"; echo mine >"$old/notes/a.md" ;;
+      3) ln -s "$mine" "$old" ;;
+      4) ln -s "$mine/gone" "$old" ;;
+    esac
+    case $((RANDOM % 3)) in
+      1) mkdir "$new"; cp "$REPO_ROOT/claude/skills/use-workshop/SKILL.md" "$new" ;;
+      2) mkdir "$new"; echo stale >"$new/SKILL.md" ;;
+    esac
+    install
+    [ "$status" -eq 0 ]
+    [ ! -e "$old" ]
+    [ ! -L "$old" ]
+    before="$(tree_hash)"
+    install
+    [ "$status" -eq 0 ]
+    [ "$(tree_hash)" = "$before" ]
+    [[ "$output$stderr" != *operate-workshop* ]]
+    install --check
+    [ "$status" -eq 0 ]
+    cmp "$REPO_ROOT/claude/skills/use-workshop/SKILL.md" "$new/SKILL.md"
+    [ "$(cat "$mine/SKILL.md")" = mine ]
+  done
+}
+
 @test "a config with our begin marker but no end is left alone" {
   mkdir -p "$(dirname "$CONFIG")"
   printf '# >>> herdr-workshop:worktrunk >>>\nold = 1\n[merge]\nsquash = false\n' >"$CONFIG"
@@ -170,7 +258,7 @@ assert set(c["projects"]["github.com/acme/app"]) == {"merge"}, c
   "$REPO_ROOT/install.sh" --rollback | bash
   [ ! -e "$HOME/.config/worktrunk/hooks" ]
   [ ! -e "$HOME/.claude/skills/workshop-config" ]
-  [ ! -e "$HOME/.claude/skills/operate-workshop" ]
+  [ ! -e "$HOME/.claude/skills/use-workshop" ]
   ! grep -q herdr-workshop "$CONFIG"
   grep -qx 'squash = false' "$CONFIG"
 }

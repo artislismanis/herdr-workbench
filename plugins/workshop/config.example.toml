@@ -258,7 +258,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ── Operator ───────────────────────────────────────────────────────────────────────────────────
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
 # and runs a step that stopped once more when the cause looks passing. Stops that need no
-# judgement are retried by rule first, at no cost: docs/reference/lead-agent.md, The Operator.
+# judgement are retried by rule first, at no cost: docs/reference/operator.md, The Operator.
 # It also proposes standing decisions from your answers (workshop decisions), from the same daily_usd.
 # Looks at stopped steps have their own, stops_usd. A step gets one retry for each reason it stops for.
 # [lead]

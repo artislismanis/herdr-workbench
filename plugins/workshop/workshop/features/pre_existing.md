@@ -98,7 +98,7 @@ A line with no file belongs to the last file given with a line. If the same sent
 
 | Lines | What happens |
 |---|---|
-| all unchanged since that commit, `old` | The finding keeps its label. After the merge it gets [a draft work item](../../../../docs/reference/lead-agent.md#follow-up-work-items) |
+| all unchanged since that commit, `old` | The finding keeps its label. After the merge it gets [a draft work item](../../../../docs/reference/operator.md#follow-up-work-items) |
 | one or more changed since, `touched` | The finding becomes `blocking`. Its text names the first changed line of each place |
 | not checked, `unchecked` | The finding keeps its label, and gets a draft as an `old` one does. The handover says workshop could not check it |
 

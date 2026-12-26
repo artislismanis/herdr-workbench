@@ -513,7 +513,7 @@ class Docs(unittest.TestCase):
 
     def test_the_reference_pages_name_the_command(self):
         self.assertIn("workshop follow-ups", self.read("commands.md"))
-        self.assertRegex(self.read("lead-agent.md"), r"(?i)follow-up")
+        self.assertRegex(self.read("operator.md"), r"(?i)follow-up")
 
     def test_the_pre_existing_row_no_longer_says_workshop_files_no_work_item(self):
         [row] = [line for line in self.read("pipelines.md").splitlines() if line.startswith("| `pre-existing` |")]

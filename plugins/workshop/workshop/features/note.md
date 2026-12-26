@@ -14,7 +14,7 @@ Where your note and the findings of a review differ, the builder follows yours. 
 
 ## The Principal leaves notes too
 
-The Principal is the [Operator](../../../../docs/reference/lead-agent.md). It leaves a note for a run that loses [a clash of two plans](plan_clash.md). Each prompt with that note says no person decided it, and so does `answers.md`. The builder follows it, but it rules out no review finding. Its `note_left` event has `by` as `lead`.
+The Principal is the [Operator](../../../../docs/reference/operator.md). It leaves a note for a run that loses [a clash of two plans](plan_clash.md). Each prompt with that note says no person decided it, and so does `answers.md`. The builder follows it, but it rules out no review finding. Its `note_left` event has `by` as `lead`.
 
 ## Text the Principal sends on its own
 

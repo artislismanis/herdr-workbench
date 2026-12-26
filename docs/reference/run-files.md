@@ -219,10 +219,10 @@ Not every `rounds` stop means work went back as often as it may. Three pushes th
 
 `round_cap` in the event of a stop is true for a real round cap. Workshop sets it from the full text. A denied command hides that text in the event. An event with no `round_cap` goes by its code and text.
 
-The retry rules, [the Operator](lead-agent.md) and the cards read the code first:
+The retry rules, [the Operator](operator.md) and the cards read the code first:
 
 - A retry rule clears a stop only where the code and the text both match.
-- The Operator leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](lead-agent.md#the-review-cap).
+- The Operator leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](operator.md#the-review-cap).
 - It also leaves you any stop that holds a phrase in `PERSON`, whatever its code.
 - The card of a review at a real round cap offers the rethink.
 - For a held run, the card goes by `code_before_hold`.

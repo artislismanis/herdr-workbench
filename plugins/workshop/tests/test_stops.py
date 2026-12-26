@@ -411,7 +411,7 @@ class Table(test_send_to.Sends):
         self.assertEqual(([one["why"] for one in retried], answered), (["I looked"], []))
 
     def test_the_docs_and_the_skill_have_the_same_table(self):
-        for page in ("docs/reference/commands.md", "claude/skills/operate-workshop/SKILL.md"):
+        for page in ("docs/reference/commands.md", "claude/skills/use-workshop/SKILL.md"):
             text = (REPO / page).read_text(encoding="utf-8")
             rows = {kind.strip(): tuple(re.findall("`(.+?)`", commands)) for kind, commands in re.findall(r"^\| ((?:A|a) [^|]+)\|([^|]+)\|", text, re.M)}
             self.assertEqual(rows, stops.FITS, page)

@@ -1,4 +1,4 @@
-"""The Principal brief on how its chat opens and how it brings a decision: docs/reference/lead-agent.md, Talk to the Principal."""
+"""The Principal brief on how its chat opens and how it brings a decision: docs/reference/operator.md, Talk to the Principal."""
 
 import isolation  # noqa: F401
 import sys
