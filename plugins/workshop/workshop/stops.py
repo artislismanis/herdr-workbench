@@ -164,12 +164,14 @@ def agreed(engine: Any, run: Run, text: str) -> str:
 
 def change(engine: Any, run: Run, to: str, note: str) -> tuple[str, str]:
     """The step and the note of a `send-to`. A gate that names no step takes a note alone, which comes where the step would. Refuses the words of a yes, before anything changed."""
+    if not at_gate(run):
+        return to, note
     alone = kind(run) == OPEN_GATE and not note.strip()
     names_step = to.strip().lower() in [step["id"] for step in run.pipeline["steps"]]
     text = note if names_step else to if alone else f"{to} {note}".strip()
     if alone and not text.strip():
         raise Refused(f"Say what to change: {ways(engine, run, but=('approve',))}. Nothing was done.")
-    if not at_gate(run) or not text.strip():
+    if not text.strip():
         return to, note
     command, words = meant(engine, run, text)
     if not command.startswith("send-to"):
