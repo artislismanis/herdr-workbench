@@ -13,7 +13,7 @@ from unittest import mock
 
 import test_follow_ups_acceptance as filing
 import test_plan_clash as clashing
-from board_fakes import run as made
+from board_fakes import as_saved, run as made
 from workshop import findings, followups, saved_names
 from workshop.store import FORMAT, Store
 
@@ -57,7 +57,7 @@ class Saved(unittest.TestCase):
         self.saved_run = self.store.path("r", "1")
 
     def old_run(self, entries):
-        return {"format": FORMAT} | asdict(replace(self.run_, plan_clash={"asked": True, "settled": {"ticket": {"pick": "ticket"}}, "open": entries}))
+        return {"format": FORMAT} | as_saved(asdict(replace(self.run_, plan_clash={"asked": True, "settled": {"ticket": {"pick": "ticket"}}, "open": entries})))
 
     def files(self, entries):
         """Each file: its path, what the old version put in it, how to read its entries and how to write what was read."""
