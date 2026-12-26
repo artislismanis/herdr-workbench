@@ -158,7 +158,7 @@ class SavedNames(unittest.TestCase):
             loops={"design": 1, "design#": 2, "design@": 3, "rework#": 1}, ran=["design"], last=["design", "READY"], sent_back="design", senders=["design", "qa"], reworking=["approve", "design", "1"],
             reads={"design": ["t", "PASS"]}, seen_by={"design": "t"}, passed={"design": ["t", "h"]}, denied_step={"design": ["design"]}, arms={"design": {"arm": "trial"}}, model_refused={"design": "no"}, off_trial={"design": 1},
             send_backs={"design": 1}, ruled={"design:missing": 1}, rungs={"design": {"event": {"by": "design"}}}, premises={"design": [{"sender": "design qa", "premise": "design"}]}, diagnosis={"design": "asked"},
-            note={"step": "design", "by": "design"}, noted={"by": "design", "text": "design"}, told="design", cut_step="design", unvetted="design", restarted=["design", "missing", "why"],
+            note={"step": "design", "by": "design"}, noted={"by": "design", "text": "design"}, told="design", cut_step="design", unvetted="design", restarted=["design", "missing", "why"], limit_cut={"window": "weekly", "replace": "design"},
             prompted_with=["fix.md", "design", "/runs/r--7/design.md"], premise_round=["fix.md", "design"], rules_from=["/w", 1.0, "design", "h"], reason="design", files_planned=["design"],
         )
         new = "interview-work-item-design"
@@ -172,6 +172,7 @@ class SavedNames(unittest.TestCase):
         self.assertEqual((run.ruled, run.denied_step[new], run.rungs[new]["event"]["by"]), ({f"{new}:missing": 1}, ["design"], new))
         self.assertEqual((run.premises[new], run.note, run.noted), ([{"sender": f"{new} qa", "premise": "design"}], {"step": new, "by": new}, {"by": new, "text": "design"}))
         self.assertEqual((run.told, run.cut_step, run.unvetted, run.restarted), (new, new, new, [new, "missing", "why"]))
+        self.assertEqual(run.limit_cut, {"window": "weekly", "replace": new})
         self.assertEqual((run.prompted_with, run.premise_round, run.rules_from), (["fix.md", new, "/runs/r--7/design.md"], ["fix.md", new], ["/w", 1.0, new, "h"]))
         self.assertEqual((run.reason, run.files_planned, step["output"]), ("design", ["design"], "design.md"))  # no step names these
 

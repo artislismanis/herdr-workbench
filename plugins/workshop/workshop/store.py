@@ -528,9 +528,9 @@ def check_format(saved: Any, path: Path) -> None:
         raise UnknownFormat(f"{path} has run format {found!r}, which this workshop doesn't know. Run `workshop update`.")
 
 
-BY_STEP = ("arms", "model_refused", "off_trial", "rungs", "denied_step", "reads", "seen_by", "passed", "loops", "send_backs", "premises", "diagnosis", "ruled", "note", "noted")  # a run's fields keyed by step id, or holding one under SENT_BY
+BY_STEP = ("arms", "model_refused", "off_trial", "rungs", "denied_step", "reads", "seen_by", "passed", "loops", "send_backs", "premises", "diagnosis", "ruled", "note", "noted", "limit_cut")  # a run's fields keyed by step id, or holding one under SENT_BY
 OF_STEPS = ("sent_back", "senders", "last", "ran", "reworking", "told", "unvetted", "cut_step", "rules_from", "prompted_with", "premise_round", "restarted")  # those whose texts are step ids
-SENT_BY = ("step", "by", "sender")
+SENT_BY = ("step", "by", "sender", "replace")
 
 
 def _moved_steps(saved: dict[str, Any]) -> dict[str, Any]:
