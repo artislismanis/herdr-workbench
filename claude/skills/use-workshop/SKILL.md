@@ -1,9 +1,9 @@
 ---
-name: operate-workshop
+name: use-workshop
 description: Drive and check workshop's runs from a session. Reads state through the --json commands, says which commands only read and which act for the person, and brings a stopped run's decision to them as one question. Use when the user asks what needs them, why a run stopped, how the runs are doing, what workshop has spent, or to answer, retry, pass or drop a run.
 ---
 
-# Operate workshop
+# Use workshop
 
 Workshop runs work items through steps, and stops when it needs the person. This skill is how to read that state and when to act on it. Reading is free. Acting speaks for the person, so it waits for their go.
 

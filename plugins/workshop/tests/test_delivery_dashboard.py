@@ -215,6 +215,15 @@ class Top(unittest.TestCase):
         for target in panels()["Slowest and dearest steps"]["targets"][:2]:
             self.assertIn("by (repo, ticket, step, host, session_id", target["expr"])
 
+    def test_the_dearest_steps_leave_out_the_principal_the_leads_and_the_operator(self):
+        expr = panels()["Slowest and dearest steps"]["targets"][1]["expr"]
+        dear = {"event_name": "api_request", "step": "qa"}
+        for role in ("principal", "lead", "operator"):
+            with self.subTest(role=role):
+                self.assertFalse(passes(expr, dear | {"role": role}))
+        self.assertTrue(passes(expr, dear | {"role": "run"}))
+        self.assertTrue(passes(expr, dear))  # old data has no role
+
     def test_only_a_uuid_or_a_blank_reaches_the_resume_line(self):
         slow = {"type": "spent", "launch": "trimmed"}
         dear = {"event_name": "api_request", "step": "qa"}

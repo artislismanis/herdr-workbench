@@ -22,7 +22,7 @@ SECTIONS = ("Requirements", "Design")  # what a gate can write to a work item, i
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new work item gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
-# The commands that act for the person, each with the words after its name that make it act. The `operate-workshop` skill lists them under "Acts for the person", and a test holds the two together.
+# The commands that act for the person, each with the words after its name that make it act. The `use-workshop` skill lists them under "Acts for the person", and a test holds the two together.
 # Left out: follow-up, which contract.md has a run agent run on the person's ask, and reset-auto, which has its own rule in agent_settings.
 ACTING = {
     **dict.fromkeys(("answer", "retry", "rethink", "override", "drop", "tidy", "approve", "send-to", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),

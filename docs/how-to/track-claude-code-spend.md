@@ -65,7 +65,7 @@ A run from a PR is a review, a reply, a CI fix or a conflict fix. Its work item 
 - `repo` and `ticket`: the repo and the work item key.
 - `cell`: the size cell of the run, such as `S-low`. A run from a PR takes the size and risk of its work item, for this tag alone. It is `none` or `no work item` where there is none to give.
 - `round`: how often the work went back, from `0`. A step that sends work back adds one. So do your no at a gate and a rework from your-review. A person stepping in does not reset it. An agent that stays on across steps keeps the `round` it started with.
-- `role`: `run` for an agent of a run. The Principal and each Lead get `lead`.
+- `role`: `run` for an agent of a run. It is `principal` for the Principal, `lead` for each Lead and `operator` for the Operator.
 - `step`: the step the agent runs. Once a draft reaches you, your own session in its worktree is tagged `step=your-review`.
 
 The `host` variable at the top of the dashboard is multi-select, and All is the default. Pick one or more machines and every panel shows only those. All counts requests with no `host` too, and a picked machine does not. The list fills from `host` as an index label in Loki, set in `telemetry/loki-config.yaml`. A host sends nothing under that label until new data arrives after a redeploy, so an old request has none.
@@ -86,7 +86,7 @@ Old data shows under these names too, apart from `no work item`.
 
 Each panel answers one question.
 
-- **Spend by host** (`host`): which machine costs most. One stacked bar a day. A request with no `host` shows as `lead`, `own session` or `no host`.
+- **Spend by host** (`host`): which machine costs most. One stacked bar a day. A request with no `host` shows as `principal`, `lead`, `operator`, `own session` or `no host`.
 - **Spend by model** (`model`): which model costs most. One stacked bar a day.
 - **Spend by repo** (`repo`): where the money goes. The top five repos over the range, and the rest as `other`.
 - **Spend by step** (`step`): which step costs most. The top five steps, and the rest as `other`.

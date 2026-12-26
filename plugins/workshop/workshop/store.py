@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from . import saved_names
 from .events import STOPS, check, logged_as
 from .pipeline import moves_branch, read_together
 from .reason_codes import ON_HOLD, UNKNOWN, checked, listed
@@ -528,7 +529,7 @@ def run_from(text: str, path: Path) -> Run:
     """Run files outlive the code that wrote them, so a field that's gone is ignored rather than a board that won't open."""
     saved, known = json.loads(text), {f.name for f in fields(Run)}
     check_format(saved, path)
-    return Run(**{name: value for name, value in saved.items() if name in known})
+    return Run(**{name: value for name, value in saved_names.reader(saved_names.RUNS)(saved).items() if name in known})
 
 
 def utc(at: float | None = None) -> str:
@@ -547,10 +548,10 @@ def stamp(at: str) -> float:
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    found = []
+    found, named = [], saved_names.reader(path.name)
     for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
         try:
-            found.append(json.loads(line))
+            found.append(named(json.loads(line)))
         except json.JSONDecodeError:
             continue  # a reader can catch a line still being written
     return found
@@ -583,12 +584,12 @@ class Log:
         except FileNotFoundError:
             self.reset()
             return self.events
-        base, start = self.offset, 0
+        base, start, named = self.offset, 0, saved_names.reader(self.path.name)
         while start < len(data):
             end = data.find(b"\n", start)
             line = data[start : end if end >= 0 else len(data)]
             try:
-                event = json.loads(line) if line.strip() else None
+                event = named(json.loads(line)) if line.strip() else None
             except ValueError:
                 if end < 0:
                     break  # a line still being written is read again once it ends
@@ -646,16 +647,16 @@ class Store:
         run.folder = str(path.with_suffix(""))
         run.fill_outcome()
         run.settle_code()
-        write_json(path, {"format": FORMAT} | asdict(run))
+        write_json(path, saved_names.writer(saved_names.RUNS)({"format": FORMAT} | asdict(run)))
         if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
             self.write(LABELS, known)
 
     def write(self, name: str, data: dict[str, Any]) -> None:
-        write_json(self.root / name, data)
+        write_json(self.root / name, saved_names.writer(name)(data))
 
     def read(self, name: str) -> dict[str, Any]:
         path = self.root / name
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return saved_names.reader(name)(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else {}
 
 
     def load(self, repo: str, key: str) -> Run:
@@ -718,7 +719,7 @@ class Store:
         """A yes, no or pass, for the decision log alone. It goes in before the answer acts, and raises where it can't: features/audit.md."""
         from .features import audit  # here, as it imports this file
 
-        audit.append(self.root, {"at": now(), **logged_as(kind), "repo": repo, "key": key, **self._hidden(worktree, fields)})
+        audit.append(self.root, saved_names.writer(saved_names.EVENTS)({"at": now(), **logged_as(kind), "repo": repo, "key": key, **self._hidden(worktree, fields)}))
 
     def _hidden(self, worktree: str, fields: dict[str, Any]) -> dict[str, Any]:
         from .features.hide_tokens import clean  # here, as in `scrubbed`
@@ -731,10 +732,11 @@ class Store:
         fields = self._hidden(worktree, fields)
         check((made := logged_as(kind))["type"], made | fields)  # before the file is opened, so a refused event writes nothing
         line = {"at": now(), **made, "repo": repo, "key": key, **fields}
+        named = saved_names.writer(saved_names.EVENTS)  # last, as the check and the decision log know the names in the code
         if entry := audit.entry_of(line):
-            audit.append(self.root, entry)
+            audit.append(self.root, named(entry))
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps(line) + "\n")
+            log.write(json.dumps(named(line)) + "\n")
 
     def sized(self, repo: str, key: str) -> str:
         """The size chosen at prepare, from the log, as a work item's label can be changed by others."""

@@ -1,4 +1,4 @@
-"""Looks at stops have a budget of their own, and one retry for each reason: docs/reference/lead-agent.md."""
+"""Looks at stops have a budget of their own, and one retry for each reason: docs/reference/operator.md."""
 
 import isolation  # noqa: F401
 import os

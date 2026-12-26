@@ -1,4 +1,4 @@
-"""A repeat stop says so on its card, whatever the report holds: docs/reference/lead-agent.md."""
+"""A repeat stop says so on its card, whatever the report holds: docs/reference/operator.md."""
 
 import isolation  # noqa: F401
 import sys

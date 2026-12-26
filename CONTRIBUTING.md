@@ -25,7 +25,7 @@ Read those diffs and merge the PR to approve them. To run CI on the PR, close it
 
 ### `skill-evals`
 
-It runs when a skill or `config.example.toml` changes. It runs eval cases against a real Claude. `workshop-config` and `operate-workshop` each have a job. A job runs its trials when its inputs change, and can reuse a stored pass.
+It runs when a skill or `config.example.toml` changes. It runs eval cases against a real Claude. `workshop-config` and `use-workshop` each have a job. A job runs its trials when its inputs change, and can reuse a stored pass.
 
 Each run keeps these files for 7 days:
 

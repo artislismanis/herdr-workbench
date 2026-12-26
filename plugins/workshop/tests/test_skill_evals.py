@@ -208,7 +208,7 @@ check_minutes = 10
         for flag in ("--runs 3 ", "--ablation none ", "--threshold 0.8 ", '--max-cost-usd "$MAX_COST_USD" '):
             self.assertIn(flag, command)
         caps = dict(re.findall(r"- skill: (\S+)\n +max_cost_usd: (\d+)", workflow))
-        self.assertEqual(caps, {"workshop-config": "5", "operate-workshop": "2"})
+        self.assertEqual(caps, {"workshop-config": "5", "use-workshop": "2"})
 
     def test_the_bash_grader_passes_only_a_read_only_call_that_worked(self):
         clean = "config\nrepos"
@@ -398,7 +398,7 @@ sun = [8, 23]
 
 KEY_SCRIPT = REPO / ".github/skill-evals-key.sh"
 CONFIG, WORKFLOW = "plugins/workshop/config.example.toml", ".github/workflows/skill-evals.yml"
-SKILLS = ("workshop-config", "operate-workshop")
+SKILLS = ("workshop-config", "use-workshop")
 
 
 class SkillEvalInputs(unittest.TestCase):
@@ -429,12 +429,12 @@ class SkillEvalInputs(unittest.TestCase):
     def keys(self, version: str = "1.0.0") -> list[str]:
         return [self.script("key", skill, version) for skill in SKILLS]
 
-    def assert_changes(self, path: str, config: bool, operate: bool):
+    def assert_changes(self, path: str, config: bool, use: bool):
         before = self.keys()
         self.write(path, f"two {path}")
         self.commit()
-        self.assertEqual([old != new for old, new in zip(before, self.keys())], [config, operate], path)
-        self.assertEqual([self.script("touched", skill) for skill in SKILLS], [str(config).lower(), str(operate).lower()], path)
+        self.assertEqual([old != new for old, new in zip(before, self.keys())], [config, use], path)
+        self.assertEqual([self.script("touched", skill) for skill in SKILLS], [str(config).lower(), str(use).lower()], path)
 
     def test_the_same_inputs_give_the_same_key_twice(self):
         self.assertEqual(self.keys(), self.keys())
@@ -442,14 +442,14 @@ class SkillEvalInputs(unittest.TestCase):
     def test_each_input_changes_the_key_and_the_start_of_the_skills_that_read_it(self):
         self.assert_changes("claude/skills/workshop-config/SKILL.md", True, False)
         self.assert_changes("claude/skills/workshop-config/evals/new/prompt.md", True, False)
-        self.assert_changes("claude/skills/operate-workshop/SKILL.md", False, True)
-        self.assert_changes("claude/skills/operate-workshop/evals/new/prompt.md", False, True)
+        self.assert_changes("claude/skills/use-workshop/SKILL.md", False, True)
+        self.assert_changes("claude/skills/use-workshop/evals/new/prompt.md", False, True)
         self.assert_changes(CONFIG, True, False)
         self.assert_changes(WORKFLOW, True, True)
         self.assert_changes("README.md", False, False)
 
     def test_a_file_moved_out_of_a_skill_starts_its_trials(self):
-        self.git("mv", "claude/skills/operate-workshop/SKILL.md", "moved.md")
+        self.git("mv", "claude/skills/use-workshop/SKILL.md", "moved.md")
         self.commit()
         self.assertEqual([self.script("touched", skill) for skill in SKILLS], ["false", "true"])
 
@@ -458,8 +458,9 @@ class SkillEvalInputs(unittest.TestCase):
             self.assertNotEqual(old, new)
 
     def test_an_unknown_skill_is_refused(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.script("key", "other", "1.0.0")
+        for skill in ("other", "-".join(("operate", "workshop"))):  # the old name, split so a search for it finds the installer alone
+            with self.subTest(skill=skill), self.assertRaises(subprocess.CalledProcessError):
+                self.script("key", skill, "1.0.0")
 
 
 class SkillEvalWorkflow(unittest.TestCase):

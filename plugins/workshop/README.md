@@ -31,7 +31,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Safety](../../docs/reference/safety.md) | Safety · What an agent is kept from · A token that can't act as you · Limits |
 | [Work items](../../docs/reference/work-items.md) | Work items · Several sources · Backlog · A draft instead of the talk · PRs |
 | [Board](../../docs/reference/board.md) | Board |
-| [The Operator](../../docs/reference/lead-agent.md) | The Operator · What it keeps, and what it proposes · Reconcile on merge · Talk to the Principal |
+| [The Operator](../../docs/reference/operator.md) | The Operator · What it keeps, and what it proposes · Reconcile on merge · Talk to the Principal |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
 | [The check of pre-existing findings](workshop/features/pre_existing.md) | The first rule that fits decides · The `Breaks:` line · The two runs of a test · The work item for an old fault · Which lines `git blame` checks · Three answers: old, touched or unchecked |
 | [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |

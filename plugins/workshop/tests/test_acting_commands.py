@@ -20,7 +20,7 @@ from workshop.doctor import unguarded  # noqa: E402
 from workshop.pipeline import ACTING, PipelineError, expand, validate  # noqa: E402
 from workshop.tools import agent_settings, keep_on_resume, launch_profile, protected_edits  # noqa: E402
 
-SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
+SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "use-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
 NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "session-token", "label-check", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))

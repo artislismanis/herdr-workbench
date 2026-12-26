@@ -189,7 +189,7 @@ def make(events: list[dict[str, Any]], pr: str, by: str, fault: str) -> Path:
     checkout = Path(cfg["repos"][repo]["path"]).expanduser().resolve()
     fork, head = reviewed(events, escape, checkout)
     folder = state_root() / "runs" / f"{repo}--{key}"
-    brief = work_item(folder, lambda: make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
+    work_item_text = work_item(folder, lambda: make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
     fault = fault or told(escape, checkout)
 
     name = f"{repo}-{Path(pr).name}-" + ("reverted" if escape["type"] == "reverted" else f"fixed-by-{Path(escape['by']).name}")
@@ -201,7 +201,7 @@ def make(events: list[dict[str, Any]], pr: str, by: str, fault: str) -> Path:
         (Path(scratch) / "render.py").symlink_to(HERE / "render.py")
         case = Path(shutil.copytree(HERE / "ai-review" / "lost-lines", Path(scratch) / "ai-review" / name))
         (case / "run").mkdir()
-        (case / "run" / "work-item.md").write_text(brief, encoding="utf-8")
+        (case / "run" / "work-item.md").write_text(work_item_text, encoding="utf-8")
         for report in ("qa.md", "departures.md"):  # what the reviewer had beside the work item
             if (folder / report).is_file():
                 shutil.copyfile(folder / report, case / "run" / report)
@@ -234,8 +234,8 @@ def main(argv: list[str]) -> int:
         print(f"escaped.py: {error}", file=sys.stderr)
         return 2
     print(f"The draft is in {draft}\nRead {draft / 'graders' / 'found-fault.md'} first. It must say what the review missed.")
-    if (brief := draft / "run" / "work-item.md").read_text(encoding="utf-8") == LEFT_OUT:
-        print(f"{brief}: {LEFT_OUT}", end="")
+    if (work_item_file := draft / "run" / "work-item.md").read_text(encoding="utf-8") == LEFT_OUT:
+        print(f"{work_item_file}: {LEFT_OUT}", end="")
     return 0
 
 

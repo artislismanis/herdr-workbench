@@ -418,7 +418,7 @@ class Shown(unittest.TestCase):
 
     def test_the_lead_and_the_skill_say_when_to_use_each_form(self):
         root = Path(__file__).resolve().parents[1]
-        for path in (root / "lead-chat.md", root.parents[1] / "claude/skills/operate-workshop/SKILL.md"):
+        for path in (root / "lead-chat.md", root.parents[1] / "claude/skills/use-workshop/SKILL.md"):
             with self.subTest(path=path.name):
                 text = path.read_text(encoding="utf-8")
                 self.assertTrue("workshop note" in text and "--stop" in text and "--done-line" in text)

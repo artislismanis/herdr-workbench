@@ -56,9 +56,22 @@ One such file stops each command that reads, starts, merges or changes a run. So
 - The install at the end of a tick, where `[lead] act` lists `install`
 - `workshop doctor`, `workshop help` and `workshop events`
 
-Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning.
+Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning. A rename that [keeps the saved name](#the-names-in-the-saved-files) needs no raise.
 
 A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
+
+## The names in the saved files
+
+A rename in the code leaves the saved files alone. The files keep the old names of format 2 until the last work item of #843 is merged. Until then, any workshop that knows format 2 can read them. `plugins/workshop/workshop/saved_names.py` turns a saved name into the one in the code, and back on a save.
+
+Each rename adds a row to `ROWS` in that file. A row holds the file, the saved name and the name in the code, in that order:
+
+- `Row(EVENTS, "ticket", "work_item")` is a field of an event. With `RUNS` it is a field of a run.
+- `Row(EVENTS, "type=landed", "ended")` is a value. The part before `=` is its field.
+- `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` is a key deep in a state file. The path has the saved names, and `*` stands for each item.
+- `read_only=True` marks an old name that workshop reads and never writes. Where two old names become one, give each a row and mark all but one.
+
+Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py` and `otel.py` do.
 
 ## Moving saved runs to the new names
 
@@ -206,10 +219,10 @@ Not every `rounds` stop means work went back as often as it may. Three pushes th
 
 `round_cap` in the event of a stop is true for a real round cap. Workshop sets it from the full text. A denied command hides that text in the event. An event with no `round_cap` goes by its code and text.
 
-The retry rules, [the Operator](lead-agent.md) and the cards read the code first:
+The retry rules, [the Operator](operator.md) and the cards read the code first:
 
 - A retry rule clears a stop only where the code and the text both match.
-- The Operator leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](lead-agent.md#the-review-cap).
+- The Operator leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](operator.md#the-review-cap).
 - It also leaves you any stop that holds a phrase in `PERSON`, whatever its code.
 - The card of a review at a real round cap offers the rethink.
 - For a held run, the card goes by `code_before_hold`.

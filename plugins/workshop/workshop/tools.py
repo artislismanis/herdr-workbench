@@ -40,7 +40,7 @@ from .store import UnknownFormat, run_from, stamp
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
 LEAD_TAB = "Principal"
-LEAD_BRIEF = Path(__file__).parent.parent / "lead-chat.md"
+LEAD_CHAT = Path(__file__).parent.parent / "lead-chat.md"
 OPEN_BOARD = "prefix+shift+b opens it on the board."
 STOP_ENV = "WORKSHOP_STOP"  # features/asks.md
 HANDED_STOP: ContextVar[str] = ContextVar("handed_stop", default="")  # each thread of the board has its own
@@ -978,8 +978,8 @@ def handed_over(home: Path) -> str:
 
 
 def lead_brief(work_items: str = "") -> str:
-    """The Principal's brief. With `tickets`, the AI tag to start each comment with, it closes and comments without asking."""
-    text = LEAD_BRIEF.read_text(encoding="utf-8")
+    """The Principal's brief. With `work_items`, the AI tag to start each comment with, it closes and comments without asking."""
+    text = LEAD_CHAT.read_text(encoding="utf-8")
     if not work_items:
         return text
     refused = "the `gh` commands that merge, review, comment, close or delete"
@@ -1487,7 +1487,7 @@ class Tools:
         run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
     def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB, work_items: str = "", fresh: bool = False, remote_control: bool = False) -> None:
-        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it. `fresh` opens a new chat from the handover and closes the old tab. A `tickets` tag lets it close and comment, and starts its comments with that tag. `remote_control` lets the person reach it from a phone."""
+        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it. `fresh` opens a new chat from the handover and closes the old tab. A `work_items` tag lets it close and comment, and starts its comments with that tag. `remote_control` lets the person reach it from a phone."""
         if fresh and not handed_over(home):
             raise ToolError(f"Write {handover()} first, as the fresh chat starts from it.")
         self.open_board()

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_asks  # noqa: E402
 from test_lead_never_builds import section  # noqa: E402
-from test_lead_tickets import opened  # noqa: E402
+from test_lead_work_items import opened  # noqa: E402
 from workshop.tools import agent_settings, lead_brief  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -133,7 +133,7 @@ class Words(unittest.TestCase):
             self.assertIn("While a run is live, ", drafts)
 
     def test_the_docs_name_the_setting(self):
-        talk = section((DOCS / "lead-agent.md").read_text(encoding="utf-8"), "Talk to the Principal", "###")
+        talk = section((DOCS / "operator.md").read_text(encoding="utf-8"), "Talk to the Principal", "###")
         self.assertIn("`[lead] block_questions = false`", talk)
         self.assertIn("features/question_guard.md", talk)
         self.assertIn("# block_questions = true", (PLUGIN / "config.example.toml").read_text(encoding="utf-8"))
