@@ -457,6 +457,11 @@ def _names(work: Path, *args: str, env: dict[str, str] | None = None) -> list[st
     return [name for part in os.fsdecode(done.stdout).split("\0") if (name := part.lstrip("\n"))]
 
 
+def _unquoted(path: str) -> str:
+    """The path itself, where git put an odd name in its C quoting."""
+    return os.fsdecode(os.fsencode(path[1:-1]).decode("unicode_escape").encode("latin-1")) if path.startswith('"') else path
+
+
 def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
     """Which of these paths differ on disk from what the tree holds there. What's on disk is written to git, so `git cat-file -p` can give it back."""
     held = {}
@@ -587,9 +592,7 @@ def _leaks(work: Path, *args: str) -> list[tuple[str, int, str]]:
         elif not parents:
             if line.startswith("+++ "):
                 path = line[4:].rstrip("\t")
-                if path.startswith('"'):  # git's C quoting, for an odd name
-                    path = os.fsdecode(path[1:-1].encode("ascii").decode("unicode_escape").encode("latin-1"))
-                path = path.removeprefix("b/")
+                path = _unquoted(path).removeprefix("b/")
         elif line.startswith(("+", " ")) and "-" not in line[:parents]:
             if line[:parents] == "+" * parents and leaks.kind_of(line[parents:]):
                 found.append((path, number, line[parents:]))
@@ -2852,13 +2855,14 @@ class Tools:
         return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo, capture_output=True).returncode == 0
 
     def discard(self, work: Path, paths: list[str]) -> None:
-        """Puts each file back as HEAD has it, and removes those HEAD hasn't got. A rename from status names both."""
-        for path in (name for found in paths for name in found.split(" -> ")):
+        """Puts each file back as HEAD has it, and removes those HEAD hasn't got. Each is as status gives it, so an odd name is in quotes and a rename names both. A repo inside this one stays."""
+        for path in (_unquoted(name) for found in paths for name in re.findall(r'(?:^| -> )("(?:\\.|[^"\\])*"|.+?)(?= -> |$)', found)):
             if subprocess.run(["git", "cat-file", "-e", f"HEAD:{path}"], cwd=work, capture_output=True).returncode == 0:
                 run("git", "restore", "--source=HEAD", "--staged", "--worktree", "--", f":(literal){path}", cwd=work)
             else:
                 run("git", "rm", "-q", "--cached", "--ignore-unmatch", "--", f":(literal){path}", cwd=work)
-                (work / path).unlink(missing_ok=True)
+                if not path.endswith("/"):
+                    (work / path).unlink(missing_ok=True)
 
     def current_branch(self, work: Path) -> str:
         """The branch the worktree has checked out, or "" when HEAD is detached."""

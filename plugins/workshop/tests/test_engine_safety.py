@@ -506,6 +506,20 @@ class RealCommit(unittest.TestCase):
         Tools().discard(self.work, ["app.py", "new.txt"])
         self.assertEqual((Tools().changes(self.work), (self.work / "app.py").read_text()), (["?? keep.txt"], "one"))
 
+    def test_discard_reads_the_quotes_git_puts_round_an_odd_name(self):
+        self.write("old name.py", "old")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "an odd name")
+        for quoted in ("true", "false"):  # core.quotePath, which spells an accent out or leaves it
+            with self.subTest(quoted):
+                self.git("config", "core.quotePath", quoted)
+                self.git("mv", "old name.py", "é -> b.py")
+                for name in ("café.py", "my notes.py", "a -> b.py", 'q"\\\t\n.py'):
+                    self.write(name, "the step's")
+                self.git("init", "-q", "a repo")
+                Tools().discard(self.work, [line[3:] for line in Tools().changes(self.work)])
+                self.assertEqual((Tools().changes(self.work), (self.work / "old name.py").read_text()), (['?? "a repo/"'], "old"))
+
     def test_an_agents_push_then_a_rebase_is_replaced(self):
         self.branch()
         self.write("app.py", "two")
