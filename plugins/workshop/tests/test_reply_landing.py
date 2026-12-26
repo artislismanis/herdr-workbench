@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-import test_independent_review as reviews
+import test_second_ai_review as reviews
 import test_land
 import test_land_stack
 from test_land import TO_DRAFT, TOP, URL

@@ -28,6 +28,7 @@ ROWS: tuple[Row, ...] = (
     Row(RECORD, "tickets", "work_items"),
     Row(RECORD, "tickets.*.ticket", "work_item"),
     Row(RECORD, "log.*.ticket", "work_item"),
+    Row(RUNS, "self_reviewed", "your_reviewed"),
 )
 
 

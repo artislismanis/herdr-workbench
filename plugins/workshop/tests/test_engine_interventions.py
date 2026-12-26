@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -339,6 +340,15 @@ class Interventions(Case):
         self.assertEqual(acted(self.engine), [("your-review", "")])
         self.engine.your_review(run)
         self.assertEqual(acted(self.engine), [("your-review", "")] * 2)
+
+    def test_your_look_at_a_run_saved_before_the_rename_isnt_counted_again(self):
+        run = self.delivered()
+        path = self.engine.store.path(run.repo, run.key)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIs(saved["self_reviewed"], False)
+        path.write_text(json.dumps(saved | {"self_reviewed": True}), encoding="utf-8")
+        self.engine.your_review(self.engine.store.load(run.repo, run.key))
+        self.assertEqual(acted(self.engine), [])
 
     def test_a_rework_or_a_send_back_from_your_review_counts_one_round(self):
         for act in (lambda run: self.engine.rework(run), lambda run: self.engine.reject(run, "No", to="build")):

@@ -1,7 +1,6 @@
-"""interview-work-item and write-work-item, with each value of `parts`, beside the four steps they take over from."""
+"""interview-work-item and write-work-item, with each value of `parts`. The old steps they replace are in test_old_steps.py."""
 
 import isolation  # noqa: F401
-import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,15 +14,7 @@ from workshop.store import Store
 
 BOTH = ["requirements", "design"]
 WRITES = {"requirements": ("## Requirements\n\n### What", "planned"), "design": ("## Design\n\n### What", "designed")}
-# Each new step and the old one that prepared the same parts.
-PAIRS = (
-    ("interview-work-item", ["requirements"], "requirements"),
-    ("interview-work-item", ["design"], "design"),
-    ("interview-work-item", BOTH, "grill-plan"),
-    ("write-work-item", ["requirements"], "requirements"),
-    ("write-work-item", ["design"], "design"),
-    ("write-work-item", BOTH, "draft-plan"),
-)
+PAIRS = tuple((step, parts) for step in ("interview-work-item", "write-work-item") for parts in (["requirements"], ["design"], BOTH))
 
 
 def pipeline(step, parts=None, then=("queue",)):
@@ -66,7 +57,7 @@ class Talk(unittest.TestCase):
 
 class StartToSignOff(Talk):
     def test_each_step_writes_the_section_and_label_of_its_parts_and_nothing_before_the_yes(self):
-        for step, parts, _ in PAIRS:
+        for step, parts in PAIRS:
             with self.subTest(step=step, parts=parts):
                 self.fresh()
                 run = self.start(pipeline(step, parts))
@@ -82,7 +73,7 @@ class StartToSignOff(Talk):
 
     def test_the_prompt_asks_only_for_its_parts(self):
         about_design = ("{queued}", "QUEUE:", "PR:", "OWNS:", "ESTIMATE:", "split into PRs", "agree the split", "### Release steps", "alternatives dropped", "its alternatives")
-        for step, parts, _ in PAIRS:
+        for step, parts in PAIRS:
             with self.subTest(step=step, parts=parts):
                 self.fresh()
                 self.source.estimate_choices = lambda key: ["Small"]
@@ -122,62 +113,7 @@ class StartToSignOff(Talk):
         self.assertEqual(len(names), 2 * len(PREPARES))
 
 
-class OldAndNewAgree(Talk):
-    """The same report gives the same work item, whichever step wrote it. The old steps are still in steps.toml, so they run as they are."""
-
-    LINES = (
-        ["HANDOFF: 9 | Do the rest."], ["HANDOFF: 9 | One.", "HANDOFF: 10 | Two."], ["ESTIMATE: Small"], ["PR: One", "PR: Two"], ["PR: One | S", "PR: Two | M | alone", "PR: Three | L"],
-        ["OWNS: 1 src/a.py docs/"], ["PR: One", "PR: Two", "OWNS: 1 src/a.py", "OWNS: 2 src/b.py tests/"], ["PR: One", "PR: Two | S | alone", "PR: Three | S | alone", "OWNS: 2 same.py", "OWNS: 3 same.py"],
-        ["## Decision", "", "Ask: B?", "", "### More"], ["### Summary", "", "Short."], ["### Release steps", "", "- Run it."], ["HANDOFF: nobody at all"],
-    )
-
-    def report(self, rand):
-        body = ["### What", "", "A thing.", ""]
-        for lines in rand.sample(self.LINES, rand.randint(0, 3)):
-            body += [*lines, ""]
-        return "\n".join([*body, *rand.choice(([], ["QUEUE: hold"], ["QUEUE: 1"], ["QUEUE: 2"], ["QUEUE: 9"])), "VERDICT: READY", ""])
-
-    def left(self, steps, report):
-        """Everything a yes leaves behind, but for the names of the step and its run."""
-        self.fresh()
-        run = self.agree(self.start(steps), report)
-        first = steps["steps"][0]
-        named = {first["prompt"], f"{steps['name']}.{first['id']}", f"{steps['name']} steps"}
-        events = [{k: v for k, v in e.items() if k not in ("at", "step", "version")} for e in self.engine.store.history() if e["type"] not in ("step", "spent")]
-        for event in events:
-            if event["type"] == "claimed":
-                event["parts"] = {part: held for part, held in event["parts"].items() if part not in named}
-        here = lambda text: str(text).replace(str(self.root), "ROOT").replace(self.engine._report(run, steps["steps"][0]).name, "REPORT.md")  # noqa: E731
-        kept = {path.name: path.read_text() for path in sorted((self.root / "state").rglob("*.json")) if path.name in ("queue.json", "record.json")}
-        return (run.stands, run.landed, run.landed_as, here(run.reason), self.work_item.text, self.work_item.tags, self.work_item.reports, self.work_item.moves, self.calls, here(events), kept)
-
-    def test_a_yes_to_the_same_report_writes_the_same(self):
-        rand = random.Random(1199)
-        seen = set()
-        for step, parts, old in PAIRS:
-            for _ in range(25):
-                report = self.report(rand)
-                with self.subTest(step=step, parts=parts, report=report):
-                    before = self.left(pipeline(old), report)
-                    self.assertEqual(self.left(pipeline(step, parts), report), before)
-                    seen.add(before[:2])
-        self.assertLessEqual({("finished", "queued"), ("finished", "designed"), ("finished", "planned")}, seen)
-        self.assertIn("stop", {status for status, _ in seen})
-
-
-class SavedRuns(Talk):
-    def test_a_run_part_way_through_an_old_step_takes_your_yes_and_moves_on(self):
-        for old, label in (("requirements", "planned"), ("design", "designed"), ("grill-plan", "designed"), ("draft-plan", "designed")):
-            with self.subTest(old):
-                self.fresh()
-                self.start(pipeline(old), until=2)
-                run = self.agree(self.engine.store.load("r", "prep-7"))
-                self.assertEqual((self.work_item.tags, run.stands, run.current["id"]), ([label], "working", "queue"))
-
-    def test_an_old_draft_that_ends_in_a_talk_goes_on_to_the_new_one(self):
-        self.becomes("draft-plan", None, "TALK", "interview-work-item", BOTH, "sonnet")
-        self.becomes("draft-plan", None, "TALK_LARGE", "interview-work-item-requirements", ["requirements"], "opus")
-
+class DraftsAndSavedRuns(Talk):
     def test_a_new_draft_becomes_the_talk_over_its_own_parts(self):
         self.becomes("write-work-item", BOTH, "TALK", "interview-work-item", BOTH, "sonnet")
         self.becomes("write-work-item", BOTH, "TALK_LARGE", "interview-work-item-requirements", ["requirements"], "opus")

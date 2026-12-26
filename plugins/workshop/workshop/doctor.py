@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,7 +27,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import can_prepare, preparing, stand_in, table
-from .pipeline import RENAMED, RISKS, SIZES, EFFORT, PipelineError, blocks, folders, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, renamed, shipped, shipped_steps, standards, workflow_choices, workflow_files
+from .pipeline import OLD_STEPS, PREPARES, RENAMED, RISKS, SIZES, EFFORT, PipelineError, blocks, folders, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, renamed, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -559,6 +560,25 @@ def old_pipelines(name: str, repo: dict[str, Any], path: Path) -> list[Result]:
     return [Result(f"{name} old pipeline names", True, note=f"warning: old names still work, so change {', '.join(found)}")] if found else []
 
 
+def old_steps(name: str, path: Path) -> list[Result]:
+    """A warning for each pipeline of yours that lists an old step, and one for each prompt of yours under an old step's name."""
+    listed = []
+    for _, folder in folders("pipelines", path, name):
+        for file in sorted(folder.glob("*.toml")):
+            try:
+                found = tomllib.loads(file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # one that's named fails the pipelines check, and no run loads any other
+            steps, tables = found.get("steps"), found.get("step")
+            for old, (new, _, _) in OLD_STEPS.items():
+                table = tables.get(old) if isinstance(tables, dict) else None
+                if isinstance(steps, list) and old in steps and not (isinstance(table, dict) and table.get("kind", "agent") != "agent"):
+                    listed.append(f"`{old}` to `{new}` in `{file}`")
+    unread = [f"`{folder / prompt}` to `{blocks()[PREPARES[new][0]]['prompt']}`" for new, prompt, _ in OLD_STEPS.values() for _, folder in prompt_dirs(path, name) if (folder / prompt).is_file()]
+    results = [Result(f"{name} old step names", True, note=f"warning: old steps still work, so change {', '.join(listed)}")] if listed else []
+    return results + ([Result(f"{name} old prompt names", True, note=f"warning: workshop doesn't read these, so move what you want to keep from {', '.join(unread)}")] if unread else [])
+
+
 def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str = "") -> subprocess.CompletedProcess[str]:
     """gh or git, with the agent token where one is given and your login otherwise. Never one that stops to ask."""
     env = (clean_env(token_env(token)) | gh_login.git_asks("!gh auth git-credential") if token else os.environ) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -862,7 +882,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     named = [renamed(pipeline, path, name) for pipeline in named + prepares]  # an old name checks the file it loads
     found, loaded = pipelines(name, path, named, prepares)
     used += [pipeline | {"repo": name} for pipeline in loaded + cells]
-    results.extend([found, *old_pipelines(name, repo, path), left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
+    results.extend([found, *old_pipelines(name, repo, path), *old_steps(name, path), left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
     results.extend(source_checks(name, repo, jira, missing))
     results.extend(rating_labels_made(name, repo, names or {}, missing))
     if command := repo.get("commands", {}).get("preflight"):

@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import InitVar, asdict, dataclass, field, fields
@@ -12,7 +13,7 @@ from typing import Any, Callable, Iterator
 
 from . import saved_names
 from .events import STOPS, check, logged_as
-from .pipeline import moves_branch, read_together
+from .pipeline import move_old_steps, moves_branch, read_together
 from .reason_codes import ON_HOLD, UNKNOWN, checked, listed
 from .review import read_agent_file
 from .shell import ToolError
@@ -164,7 +165,7 @@ class Run:
     origin_held: str = ""  # the last commit on origin it saw the checkout hold, which a push may replace too
     held_theirs: bool = False  # a check before a force push saw a commit made elsewhere on its branch. Each run on that branch goes by it. Never cleared, as git's log forgets: docs/reference/safety.md
     start: str = ""  # the commit its checkout held when it began, which a go on its PR must have seen
-    self_reviewed: bool = False  # your look at this handover is counted
+    your_reviewed: bool = False  # your look at this handover is counted
     handed_at: float = 0.0  # when a draft came to you: your talk with its agent runs outside any step, so it's costed when the draft leaves you
     reworked: bool = False  # a rework round is building, and the your-review agent hasn't heard how it ended
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
@@ -526,11 +527,40 @@ def check_format(saved: Any, path: Path) -> None:
         raise UnknownFormat(f"{path} has run format {found!r}, which this workshop doesn't know. Run `workshop update`.")
 
 
+BY_STEP = ("arms", "model_refused", "off_trial", "rungs", "denied_step", "reads", "seen_by", "passed", "loops", "send_backs", "premises", "diagnosis", "ruled", "note", "noted")  # a run's fields keyed by step id, or holding one under SENT_BY
+OF_STEPS = ("sent_back", "senders", "last", "ran", "reworking", "told", "unvetted", "cut_step", "rules_from", "prompted_with", "premise_round", "restarted")  # those whose texts are step ids
+SENT_BY = ("step", "by", "sender")
+
+
+def _moved_steps(saved: dict[str, Any]) -> dict[str, Any]:
+    """A saved run with each old step name moved, in its pipeline and in every field that holds one."""
+    if not (names := move_old_steps(saved.get("pipeline", {}).get("steps", []))):
+        return saved
+
+    def whole(value: Any) -> Any:
+        if isinstance(value, list):
+            return [whole(item) for item in value]
+        return names.get(value, value) if isinstance(value, str) else value
+
+    def key(found: str) -> str:  # a key can be more than the id, such as `<step>#`
+        head = re.match(r"[\w-]*", found)[0]
+        return names.get(head, head) + found[len(head) :]
+
+    def by_step(value: Any) -> Any:
+        if isinstance(value, list):
+            return [by_step(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        return {key(name): " ".join(map(whole, item.split(" "))) if name in SENT_BY and isinstance(item, str) else by_step(item) for name, item in value.items()}
+
+    return saved | {name: whole(saved[name]) for name in OF_STEPS if name in saved} | {name: by_step(saved[name]) for name in BY_STEP if name in saved}
+
+
 def run_from(text: str, path: Path) -> Run:
     """Run files outlive the code that wrote them, so a field that's gone is ignored rather than a board that won't open."""
     saved, known = json.loads(text), {f.name for f in fields(Run)}
     check_format(saved, path)
-    return Run(**{name: value for name, value in saved_names.reader(saved_names.RUNS)(saved).items() if name in known})
+    return Run(**{name: value for name, value in _moved_steps(saved_names.reader(saved_names.RUNS)(saved)).items() if name in known})
 
 
 def utc(at: float | None = None) -> str:

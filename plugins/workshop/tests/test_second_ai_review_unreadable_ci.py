@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import test_independent_review as independent  # noqa: E402
+import test_second_ai_review as independent  # noqa: E402
 
 
 class UnreadableCi(independent.Case):

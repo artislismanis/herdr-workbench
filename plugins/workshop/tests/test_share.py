@@ -95,6 +95,11 @@ class Aggregates(unittest.TestCase):
         self.assertEqual([(r["repo"], r["tickets"]) for r in found["repos"]], [("repo-1", 2), ("repo-2", 1)])
         self.assertEqual(found["models"], [{"model": "claude-sonnet-5-5", "rounds": 6}, {"model": "other", "rounds": 1}])
 
+    def test_an_old_step_in_an_old_log_keeps_its_name(self):
+        old = ["requirements", "design", "grill-plan", "draft-plan"]
+        found = self.build([spent(1, "prep-1", step, 1.0) for step in old])
+        self.assertEqual(sorted(step["step"] for step in found["steps"]), sorted(old))
+
     def test_the_window_starts_on_its_day_and_leaves_out_what_finished_before(self):
         self.assertEqual(self.build(since="2026-12-01")["tickets"]["finished"], 4)
         self.assertEqual(self.build(since="2026-12-02")["tickets"]["finished"], 3)
@@ -106,7 +111,7 @@ class Aggregates(unittest.TestCase):
         found = self.build(since="2026-12-06")
         self.assertEqual(found["stops"], [{"kind": "CI", "count": 1}, {"kind": "other", "count": 1}])
         self.assertEqual(found["send_backs"], [{"by": "you", "count": 2}, {"by": "other", "count": 1}])
-        self.assertEqual((found["self_review_reworks"], found["interventions"]), (1, [{"what": "approve", "count": 1}, {"what": "other", "count": 1}]))
+        self.assertEqual((found["your_review_reworks"], found["interventions"]), (1, [{"what": "approve", "count": 1}, {"what": "other", "count": 1}]))
         whole = self.build()
         self.assertEqual(whole["stops"], [{"kind": "CI", "count": 2}, {"kind": "other", "count": 1}])
         self.assertEqual(whole["send_backs"], [{"by": "you", "count": 2}, {"by": "other", "count": 1}, {"by": "qa", "count": 1}])
@@ -345,7 +350,7 @@ class Output(unittest.TestCase):
                 code, out, _, files, where = self.share(log, "--share")
                 self.assertEqual((code, len(files), out.strip()), (0, 1, where[0]))
                 found = json.loads(files[0])
-                self.assertEqual((found["tickets"]["finished"], found["schema"], found["workshop_version"], found["claude_code_version"]), (work_items, 1, "c" * 40, "2.1.5"))
+                self.assertEqual((found["tickets"]["finished"], found["schema"], found["workshop_version"], found["claude_code_version"]), (work_items, 2, "c" * 40, "2.1.5"))
                 self.assertRegex(out.strip(), r"/shares/stats-share-\d{4}-\d{2}-\d{2}\.json$")
 
     def test_since_takes_a_day_before_or_after_the_flag(self):

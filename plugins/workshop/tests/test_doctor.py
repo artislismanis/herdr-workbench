@@ -18,6 +18,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_one_off_settings import reading  # noqa: E402
+from test_prepare_sizes import own_folder  # noqa: E402
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
@@ -1600,6 +1601,48 @@ class AgentAllow(unittest.TestCase):
         self.assertEqual(after, [rule for rule in before if "gh api" not in rule])
         self.assertIn("Bash(gh api graphql *)", before)
         self.assertIn("Bash(gh pr merge *)", after)
+
+
+class OldSteps(unittest.TestCase):
+    NAMES = {"requirements": "interview-work-item-requirements", "design": "interview-work-item-design", "grill-plan": "interview-work-item", "draft-plan": "write-work-item"}
+
+    def setUp(self):
+        self.own, self.path = own_folder(self), Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.path)
+        (self.path / ".git").mkdir()
+        self.prompts = self.own.parent / "prompts"
+        self.prompts.mkdir()
+
+    def found(self):
+        with mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            return {result.name: result for result in _repo("r", {"path": str(self.path)}, {}, [])}
+
+    def test_it_warns_of_each_old_step_with_its_file_and_new_name_and_passes(self):
+        file = self.own / "mine.toml"
+        file.write_text(f"steps = {json.dumps(list(self.NAMES))}\n")
+        result = self.found()["r old step names"]
+        self.assertTrue(result.ok)
+        self.assertTrue(result.note.startswith("warning: "), result.note)
+        for old, new in self.NAMES.items():
+            self.assertIn(f"`{old}` to `{new}` in `{file}`", result.note)
+
+    def test_it_says_nothing_of_a_pipeline_with_no_old_step(self):
+        (self.own / "mine.toml").write_text('steps = ["build", "design"]\n\n[step.design]\nkind = "gate"\nreport = "build"\n')
+        (self.own / "broken.toml").write_text("steps = [[")
+        (self.own / "odd.toml").write_text('steps = "design"\nstep = 1\n')
+        found = self.found()
+        self.assertNotIn("r old step names", found)
+        self.assertNotIn("r old prompt names", found)
+
+    def test_it_warns_of_your_prompt_under_an_old_name_with_the_new_file_name(self):
+        for old, new in (("grill-requirements", "interview-work-item"), ("grill-design", "interview-work-item"), ("grill-plan", "interview-work-item"), ("draft-plan", "write-work-item")):
+            with self.subTest(old):
+                file = self.prompts / f"{old}.md"
+                file.write_text("Ask.\n")
+                result = self.found()["r old prompt names"]
+                self.assertTrue(result.ok)
+                self.assertIn(f"`{file}` to `{new}.md`", result.note)
+                file.unlink()
 
 
 class ProfileTable(unittest.TestCase):

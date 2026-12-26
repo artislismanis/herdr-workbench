@@ -60,6 +60,13 @@ PARTS = {  # what each part of a work item decides. With both, the last one does
 }
 # By id, the step of steps.toml it is and the parts it covers. An id ending in one part covers that part, so a pipeline can list both.
 PREPARES = {f"{step}{end}": (step, parts) for step in (INTERVIEW, WRITE) for end, parts in (("", list(PARTS)), *((f"-{part}", [part]) for part in PARTS))}
+# By an old step name: the step that does its work, the prompt it had and the model it ran on. Its report stays `<old name>.md`: docs/reference/run-files.md
+OLD_STEPS = {
+    "requirements": ("interview-work-item-requirements", "grill-requirements.md", "opus"),
+    "design": ("interview-work-item-design", "grill-design.md", "opus"),
+    "grill-plan": ("interview-work-item", "grill-plan.md", "sonnet"),
+    "draft-plan": ("write-work-item", "draft-plan.md", "sonnet"),
+}
 ONLY = re.compile(r"^<!-- only ((?:requirements|design|both|, ?)+) --> ?(.*)$")  # starts a line of a prompt that only some parts get. A misspelt one stays in the text, where it shows
 LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
 RUBRICS = ("high-risk",)  # a stricter bar a step's reviewer is also held to
@@ -284,6 +291,33 @@ def _with_parts(where: str, step: dict[str, Any], mine: dict[str, Any]) -> dict[
     return step
 
 
+def move_old_steps(steps: list[dict[str, Any]]) -> dict[str, str]:
+    """Moves each agent step under an old name to the step that does its work, and returns the ids that changed. Beside that step it keeps its id."""
+    ids = {step["id"] for step in steps}
+    names = {}
+    for step in steps:
+        if step.get("kind") != "agent" or step["id"] not in OLD_STEPS:
+            continue
+        old = step["id"]
+        new, prompt, _ = OLD_STEPS[old]
+        name, parts = PREPARES[new]
+        if step.get("prompt") == prompt:
+            step["prompt"] = blocks()[name]["prompt"]
+        step.setdefault("parts", list(parts))
+        step.setdefault("output", f"{old}.md")
+        if new not in ids:
+            names[old] = new
+
+    def moved(value: Any) -> Any:
+        return names.get(value, value) if isinstance(value, str) else value
+
+    for step in steps if names else []:
+        step.update({key: moved(step[key]) for key in ("id", "report") if key in step})
+        if "then" in step:  # copied, as a rule can be the table's own
+            step["then"] = {verdict: rule | {key: moved(rule[key]) for key in ("goto", "last") if key in rule} if isinstance(rule, dict) else rule for verdict, rule in step["then"].items()}
+    return names
+
+
 def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
     if not isinstance(rule, dict) or set(rule) - RULE_KEYS:
         raise PipelineError(f"{where}: a rule takes only {sorted(RULE_KEYS)}")
@@ -453,10 +487,18 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
     ours = blocks()
     steps = []
     for id in raw["steps"]:
-        name_of, covers = PREPARES.get(id, (id, []))
+        mine = tables.get(id, {})
+        old = OLD_STEPS.get(id) if mine.get("kind", "agent") == "agent" else None  # a gate or command of that name is yours
+        name_of, covers = PREPARES.get(old[0] if old else id, (id, []))
         if name_of not in ours and id not in tables:
             raise PipelineError(f"{name}: workshop has no step called {id}, so define it with [step.{id}]")
-        base, mine = ours.get(name_of, {"kind": "agent"}), tables.get(id, {})
+        base = ours.get(name_of, {"kind": "agent"})
+        if old:
+            if old[0] in raw["steps"]:
+                raise PipelineError(f"{name}: {id} and {old[0]} do the same work, so list {old[0]} alone")
+            if "parts" in mine:
+                _check_parts(f"{name}.{id}", {"id": id} | mine)  # refused under the old name
+            base = base | PARTS[covers[-1]] | {"model": old[2]}  # your table can change any of these
         own = id in LENT and "prompt" in mine
         if own and id not in lend:
             base = {"kind": "agent"}
@@ -465,7 +507,8 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
         # Workshop's rules are for workshop's verdicts, so new verdicts start without them.
         then = ({} if "verdict" in mine else base.get("then", {})) | mine.get("then", {})
         step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {}) | ({"own": True} if own else {})
-        steps.append(_with_parts(f"{name}.{id}", {"parts": covers} | step, mine) if covers and base else step)
+        steps.append(_with_parts(f"{name}.{id}", {"parts": covers} | step, mine) if covers and base and not old else step)
+    move_old_steps(steps)
     return {k: v for k, v in raw.items() if k != "step"} | {"name": raw.get("name", name), "steps": steps}
 
 

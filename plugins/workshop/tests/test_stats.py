@@ -285,6 +285,62 @@ def tasks(key, verdict):
     return {"type": "step", "repo": "a", "key": key, "step": "tasks", "state": "done", "verdict": verdict}
 
 
+class OldSteps(unittest.TestCase):
+    """Old logs hold the four old step names. The text is what workshop printed for these events while it shipped those steps."""
+
+    TEXT = """Work items finished: 1
+First pass: 1 of 1
+First pass by the machine: 1 of 1
+Average cost per work item (API-equivalent USD): $8.00 (delivery $1.00, prepare $7.00)
+Rounds per work item: 1.00
+Sent back, by sender:
+  you: 1 (0.25 per work item)
+Sent back, by cause:
+  your-review: unset 1
+Interventions per work item: 1.00 (4 in all)
+Where you stepped in:
+  1 x answer at requirements
+  1 x answer at design
+  1 x answer at grill-plan
+  1 x answer at draft-plan
+By step:
+  build: 1 rounds, 100 tokens in, 10 out, 1.0 min, $1.00
+  design: 1 rounds, 100 tokens in, 10 out, 1.0 min, $3.00
+  draft-plan: 2 rounds, 200 tokens in, 20 out, 2.0 min, $2.50
+  grill-plan: 2 rounds, 200 tokens in, 20 out, 2.0 min, $4.50
+  requirements: 1 rounds, 100 tokens in, 10 out, 1.0 min, $4.00
+By model:
+  not recorded: 7 rounds, 700 tokens in, 70 out, 7.0 min, $15.00
+By repo:
+  a: 7 rounds, 700 tokens in, 70 out, 7.0 min, $15.00
+By work item:
+  a/1: 3 rounds, 300 tokens in, 30 out, 3.0 min, $8.00
+  a/2: 1 rounds, 100 tokens in, 10 out, 1.0 min, $1.00
+  a/3: 2 rounds, 200 tokens in, 20 out, 2.0 min, $4.00
+  a/4: 1 rounds, 100 tokens in, 10 out, 1.0 min, $2.00
+Prepare cost by size:
+  M, drafted then talked: 3 work items, $2.33 each, 1 with tasks BLOCKED
+  L: 1 work items, $7.00 each, 0 with tasks BLOCKED
+Cost split by step, finished work items:
+  build: 1.00 rounds per work item × 110 tokens per round × $9090.91 per million tokens
+  design: 1.00 rounds per work item × 110 tokens per round × $27272.73 per million tokens
+  requirements: 1.00 rounds per work item × 110 tokens per round × $36363.64 per million tokens"""
+
+    def test_old_events_read_as_they_did(self):
+        steps = ("requirements", "design", "grill-plan", "draft-plan")
+        log = [
+            sized("1", "L"), spent("prep-1", "requirements", 4.0), spent("prep-1", "design", 3.0),
+            sized("2", "M"), spent("prep-2", "draft-plan", 1.0),
+            sized("3", "M"), spent("prep-3", "draft-plan", 1.5), spent("prep-3", "grill-plan", 2.5),
+            sized("4", "M"), spent("prep-4", "grill-plan", 2.0),
+            *({"type": "step", "repo": "a", "key": f"prep-{n}", "step": step, "state": "done", "verdict": "READY"} for n, step in enumerate(steps, 1)),
+            *({"type": "intervened", "repo": "a", "key": f"prep-{n}", "step": step, "what": "answer"} for n, step in enumerate(steps, 1)),
+            {"type": "step", "repo": "a", "key": "4", "step": "tasks", "state": "done", "verdict": "BLOCKED"},
+            spent("1", "build", 1.0), {"type": "rework", "repo": "a", "key": "1"}, done("1"),
+        ]
+        self.assertEqual(stats([{"at": f"2026-12-01T10:{n:02d}:00Z"} | e for n, e in enumerate(log)]), self.TEXT)
+
+
 class PrepareBySize(unittest.TestCase):
     def block(self, events, title="Prepare cost by size:"):
         lines = stats(events).splitlines()
