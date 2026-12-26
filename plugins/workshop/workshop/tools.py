@@ -1560,6 +1560,9 @@ class Tools:
     def cut_off(self, work: Path, since: float) -> float:
         return transcripts.cut_off(work, since)
 
+    def cut_window(self, work: Path, since: float) -> str:
+        return transcripts.cut_window(work, since)
+
     def limited(self, work: Path, since: float) -> bool:
         return transcripts.limited(work, since)
 

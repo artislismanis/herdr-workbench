@@ -15,6 +15,7 @@ class SendBackSender(base.State):
         for kind, more in (("sent_back", {"by": old}), ("sent_to", {"by": "check", "sender": old})):
             with self.subTest(kind=kind):
                 self.fresh()
+                self.write("runs/shop--K-1.json", base.run("K-1", "running"))  # it says the log has format 1
                 self.write("events.jsonl", [base.event(kind, step=old, verdict="FAILED", **more)])
                 self.apply()
                 (line,) = self.read("events.jsonl")

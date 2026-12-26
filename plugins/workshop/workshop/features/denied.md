@@ -36,12 +36,24 @@ A denied command can hold a token. Workshop keeps its text off work items, PRs, 
 - The `refused` event holds the same lines. The `hidden_touched` event names a denied Bash call as `Bash` alone.
 - Workshop also cleans other text as it goes out. That covers the log, notices, comments, PRs, replies, reports and new work items. It covers review notes in hunk too.
 - It cuts each denied command, its lines and its parts. Pieces under eight characters stay. So does the body of a heredoc.
+- Plain words from the quoted text of a search stay, as below.
 - The calls that workshop names keep their rules. Workshop cleans a rule that an agent writes.
 - The words you type at a stop stay, apart from tokens the scanner flags.
 - It also cuts each value the token scanner flags in the command, wherever it shows.
 - A stop never quotes the pane.
 - Tokens the scanner flags are cut from the text above, even with nothing denied.
 - A sweep cleans each report it copies by the denials of the run that wrote it.
+
+Say a denied search is for `"amber lamp|quiet harbour|stone bridge"`. An agent can still write each of the three phrases in a PR. Workshop splits a command at marks such as `|` and `;`, inside quotes too. It leaves a part in the text only where all of these are true:
+
+- It lies inside quotes, as an argument of `grep`, `egrep`, `fgrep`, `rg` or `git grep`. `sudo` or `NAME=value` can stand in front.
+- Its words are letters only, with a capital at the start at most.
+- Its first word is no program on the `PATH` and no command of the shell itself.
+- No denied command has the same words outside the quoted text of a search, such as in a password or a comment.
+
+Workshop cuts the part where it can't read the command for sure. An open quote is one case. A long text inside about ten levels of brackets or more is another. Workshop also cuts the part where the search is inside brackets or other quotes. One case is `bash -c '...'`.
+
+A password made of plain words alone can get out this way. It does if it was in a denied search and an agent writes it in its own text.
 
 The scanner can't flag a password with no known shape. If an agent copies one into its own text, it goes out. So does a command the agent rewords. Commit messages and committed files aren't cleaned.
 

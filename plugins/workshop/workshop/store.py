@@ -198,6 +198,7 @@ class Run:
     budget_told: bool = False  # you've had this allowance's 80% notice
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
+    limit_cut: dict[str, Any] = field(default_factory=dict)  # that cut-off: its window and figure, to tell an early reset by. `wake` and `replace` mark a restart it owes
     signed: str = ""  # the sign-off last commented on the work item, so it isn't commented twice
     github_until: float = 0.0  # set while a step waits for GitHub's hourly limit: features/github_limit.md
     unlinked: str = ""  # a part of a split whose issue exists and whose links aren't made yet

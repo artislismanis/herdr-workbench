@@ -310,7 +310,9 @@ class Stops(Undo):
             (whole[:50], "can't be read"), ("[]", "wrong type"), (bad(files={}), "`files`"), (bad(files=[1]), "wrong type"), (bad(kept=[1]), "`kept`"), (bad(events_size="1"), "`events_size`"),
             (bad(events_size=1), "`events_size`"), (json.dumps({key: value for key, value in json.loads(whole).items() if key != "kept"}), "`kept` is missing"),
             (bad(files=[{"old": entry["old"]}]), "`new` is missing"), (bad(files=[entry, entry]), "there twice"),
-            *((bad(files=[entry | {"old": out, "new": out}]), "no path that a move writes") for out in ("../out.json", "/etc/out.json", "runs/../out.json", "runs/../../out.md", "lock", "runs//a.json", "runs/a\0.json")),
+            *((bad(files=[entry | {"old": out, "new": out}]), "no path that a move writes") for out in ("../out.json", "/etc/out.json", "runs/../out.json", "runs/../../out.md", "lock", "runs//a.json", "runs/a\0.json",
+                                                                                                                           "runs/a/b/c.json", "runs/../a/b.json", "workstreams/../record.json", "workstreams/a/x.json", "a/sizes.json", "moved.json")),
+            *((bad(merged=pairs), "`merged` holds a wrong type") for pairs in ([1], [[1, 0, 1]], [[0, 1, 2]], [[0, "1", 0]])),
         ):
             path.write_text(text)
             self.stops(said)
@@ -435,7 +437,7 @@ class Cuts(Undo):
                 self.assertIn(MARKED, self.main()[1])
                 runs = json.loads((self.root / "runs/shop--K-1.json").read_text())
                 backs = [str(path) for path in writes[:stop] if str(path).endswith("runs/shop--K-1.json") and move_state.BACKUP not in str(path)]
-                self.assertEqual(runs.get("format"), 1 if backs else 2, stop)
+                self.assertEqual(runs.get("format"), 1 if backs else 3, stop)
             self.undo(backup)
             found, again = self.split()
             self.assertEqual(found, want, stop)

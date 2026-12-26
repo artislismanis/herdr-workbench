@@ -51,7 +51,7 @@ class State(unittest.TestCase):
         self.bin, self.proc = self.temp / "bin", self.temp / "proc"
         self.bin.mkdir()
         self.process(1, "/sbin/init")
-        for patch in (mock.patch.object(move_state, "PROC", self.proc), mock.patch.dict(os.environ, {"PATH": str(self.bin), "HOME": str(self.temp / "home")})):
+        for patch in (mock.patch.object(move_state, "PROC", self.proc), mock.patch.object(move_state, "locks", lambda: []), mock.patch.dict(os.environ, {"PATH": str(self.bin), "HOME": str(self.temp / "home")})):
             patch.start()
             self.addCleanup(patch.stop)
         self.fresh()
@@ -177,7 +177,7 @@ class Moves(State):
         found = [self.read(f"runs/shop--K-{n}.json") for n in range(len(cases))]
         self.assertEqual([(one["state"], one.get("held_as", ""), one["reason_code"], one["reason"]) for one in found], [new for _, new in cases])
         self.assertEqual([one["your_turn"] for one in found], [False] * 5 + [True] * 2)
-        self.assertEqual({one["format"] for one in found}, {2})
+        self.assertEqual({one["format"] for one in found}, {3})
         self.assertFalse(any("status" in one for one in found))
 
     def test_the_text_of_a_stop_changes_only_the_step_it_starts_with(self):
@@ -206,6 +206,7 @@ class Moves(State):
         self.assertEqual(self.read("events.jsonl")[0]["reason"], said(names.values()))
 
     def test_a_report_keeps_its_time_and_mode_and_bytes_that_are_no_text(self):
+        self.write("runs/shop--K-1.json", run("K-1", "running"))  # its format is that of the report
         self.write("runs/shop--K-1/implement.md", "")
         path = self.root / "runs/shop--K-1/implement.md"
         path.write_bytes(b"caf\xe9 " + self.at("brief.md").encode())
@@ -473,7 +474,7 @@ class Refusals(State):
         for name, content, said in (
             ("runs/shop--K-2.json", "{", "runs/shop--K-2.json: can't be read"),
             ("runs/shop--K-2.json", "[]", "runs/shop--K-2.json: can't be read: it isn't a run"),
-            ("runs/shop--K-2.json", run("K-2", "running", format=2), "runs/shop--K-2.json: can't be read: it has run format 2"),
+            ("runs/shop--K-2.json", run("K-2", "running", format=3), "runs/shop--K-2.json: can't be read: it has run format 3"),
             ("runs/shop--K-2.json", run("K-2", "running", format=True), "run format True"),
             ("runs/shop--K-2.json", run("K-2", "odd"), "it has the status 'odd'"),
             ("runs/shop--K-2.json", run("K-2", "running", state="x"), "two keys become one: status"),
@@ -620,12 +621,12 @@ class Named(State):
         self.assertEqual(said, [f"Left as it is: {name}: it holds an old name" for name in ("asks.json", "audit.jsonl", "filed.json", "queue.json", "runs/shop--K-1/x.json")])
         self.assertEqual({name: data for name, data in self.tree().items() if name in others}, {name: before[name] for name in others})
 
-    def test_the_tickets_that_stay_have_one_line_with_a_count_and_one_it_cant_read_is_named(self):
+    def test_another_state_file_it_cant_read_is_named(self):
         self.small()
-        for n in range(4):
-            self.write(f"runs/shop--K-{n}/ticket.json", {"by": "implement" if n else "me"})
-        self.write("runs/shop--K-1/other.json", {"by": "implement"})
-        closed, real = self.root / "runs/shop--K-3/ticket.json", Path.read_text
+        self.write("runs/shop--K-1/ticket.json", {"by": "implement"})  # this one moves
+        for name in ("other", "shut"):
+            self.write(f"runs/shop--K-1/{name}.json", {"by": "implement"})
+        closed, real = self.root / "runs/shop--K-1/shut.json", Path.read_text
 
         def read(path, *args, **kwargs):
             if path == closed:
@@ -635,8 +636,7 @@ class Named(State):
         with mock.patch.object(Path, "read_text", read):
             said = [line for line in self.main()[1].splitlines() if line.startswith("Left as it is")]
         self.assertEqual(said, ["Left as it is: runs/shop--K-1/other.json: it holds an old name",
-                                "Left as it is: runs/shop--K-3/ticket.json: can't be read, so it can hold an old name: Permission denied",
-                                "Left as it is: runs/<key>/ticket.json: files that hold an old name: 2"])
+                                "Left as it is: runs/shop--K-1/shut.json: can't be read, so it can hold an old name: Permission denied"])
 
     def test_a_control_in_text_of_other_people_never_reaches_the_terminal(self):
         code, shown = "\x1b[2K\r\x9b1m\u202e\x07", "<U+001B>[2K<U+000D><U+009B>1m<U+202E><U+0007>"
@@ -671,7 +671,9 @@ import json, sys
 from dataclasses import fields
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+from workshop import store
 from workshop.store import Run, Store, run_from
+store.FORMAT = 3  # as #1315 sets it
 known = {field.name for field in fields(Run)} | {"format"}
 for path in sorted(Path(sys.argv[2], "runs").glob("*.json")):
     saved, run = json.loads(path.read_text()), run_from(path.read_text(), path)
@@ -731,8 +733,12 @@ class Rules(State):
                 self.assertEqual(["state" if key == "status" else key for key in old] + ["held_as"] * (old["status"] in marks), list(new), seed)
                 self.assertEqual(shape(old), shape({key: value for key, value in new.items() if key != "held_as"}), seed)
             after = self.read("events.jsonl")
+            merged = {first: second for first, second, _ in json.loads((self.backup() / move_state.LIST).read_text())["merged"]}  # test_move_state_format_3.py has the rules of a pair
+            events = [(n, one) for n, one in enumerate(events) if n not in merged.values()]
             self.assertEqual(len(after), len(events))
-            for old, new, line in zip(events, after, (self.root / "events.jsonl").read_text().splitlines()):
+            for (n, old), new, line in zip(events, after, (self.root / "events.jsonl").read_text().splitlines()):
+                if n in merged:
+                    continue
                 mark = marks.get(old["type"])
                 self.assertEqual([*old, *(["reason_code"] if mark in ("stop", "wait") else []), *(["held_as"] if mark else []), *(["sender"] if old["type"] == "sent_back" else [])], list(new), seed)
                 self.assertEqual((new["type"], new.get("held_as")), ("held" if mark else kinds.get(old["type"], old["type"]), mark), seed)

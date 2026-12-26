@@ -315,6 +315,10 @@ class Interventions:
             return self._watch_on(run, note)
         self._lose_go(run, "was retried")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
+        at = run.current
+        menu = at is not None and at["kind"] == "agent" and run.phase == "prompted" and self._at_limit_menu(run, run.step_agent or run.agent)
+        if menu:  # before anything closes that session, so the new one hears why
+            run.limit_cut["replace"] = at["id"]
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the work item: answer() says only where you gave it
         self._rearm(run)
         if person:
@@ -351,7 +355,7 @@ class Interventions:
             self.store.event(run, "wait", reason=run.reason, reason_code=gate_code(step))  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
-        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step) and not (step.get("fresh") and self.prompt_up(run)):  # a new agent takes the note, as one at a prompt can't
+        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step) and (menu or not (step.get("fresh") and self.prompt_up(run))):  # a new agent takes the note, as one at a prompt can't
             return self.answer(run, note, who, person=False, replied=replied or not question, where=where, guided=False, settles=settles)  # done above, for a person's
         if agreed:
             return self.resume(run)
@@ -1013,7 +1017,9 @@ class Interventions:
         step = run.current
         step["answered"] = "\n\n".join(filter(None, [step.get("answered"), prompt]))
         agent = run.step_agent or run.agent
-        if run.phase == "prompted" and self.prompt_up(run):  # `answered_prompt` carries on from this stop
+        if run.phase == "prompted" and self._at_limit_menu(run, agent):
+            run.limit_cut["replace"], run.phase = step["id"], ""
+        elif run.phase == "prompted" and self.prompt_up(run):  # `answered_prompt` carries on from this stop
             self._park(run, f"Agent {agent} {WAITING}. The answer it was due goes to it once you have answered there.", "question")
             self.save(run)
             return run
