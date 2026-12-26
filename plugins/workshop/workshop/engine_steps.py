@@ -18,6 +18,7 @@ from .engine_base import AGENT_MARK, AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODE
 from .pipeline import PARTS, PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, interview, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .publishers import PAGE
 from .proof import bug_flag, form_problems
+from .reason_codes import code_of
 from .review import addressed, as_notes, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you, with_verdict
 from .said import FROM_PRINCIPAL
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
@@ -1265,7 +1266,7 @@ class Steps:
             self._park(run, f"{step['id']} is read-only but changed files.{why and ' ' + why}", "rule")
             run.phase = ""
         except Park as stop:  # nothing has looked yet, so `run.phase` stays for the next start to
-            self._park(run, str(stop), stop.reason_code)
+            self._park(run, str(stop), code_of(stop))
         self.save(run)
         return True
 

@@ -31,6 +31,7 @@ OLD_RULES = {
 }
 NEW_RULES = {"process died": r"qa process died without an exit code\. ", "no report": r"\S+ finished without writing \S+\.\Z"}
 OLD_PERSON = ("Rejected at", "trust prompt", "is waiting for an answer in its pane", "someone else has pushed", "it has commits that aren't merged", "is checked out in", "changed tracked files", "still says", "bad diffs for protected files", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", "The AI review needs your call", "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "the diff rules", "preflight failed", "preflight didn't finish", "preflight process died", "changed files, which would land in the PR", "which git reads in place of the branch on origin")
+NEW_PERSON = ("is read-only but changed files",)
 RAW = [("open-pr failed: gh pr failed: HTTP 502: Bad Gateway", "broken"), ("tasks finished without writing tasks.md, as its last turn ended on a passing API error: x", "report"), ("qa process died without an exit code. See qa.md.", "broken"), ("tasks finished without writing tasks.md.", "report")]
 
 
@@ -70,7 +71,7 @@ class Reviewed(unittest.TestCase):
                     old = next((name for name, words in (OLD_RULES | NEW_RULES).items() if re.match(words, run.reason)), None)
                     self.assertEqual(rule and rule.name, None if code == UNKNOWN else old)
                     ruled.add(rule and rule.name)
-                    self.assertEqual(lead.stopped(run), "" if any(word in run.reason for word in OLD_PERSON) else run.reason)
+                    self.assertEqual(lead.stopped(run), "" if any(word in run.reason for word in OLD_PERSON + NEW_PERSON) else run.reason)
                     self.assertEqual(lead.at_cap(run), step == "ai-review" and run.reason.startswith("ai-review still says CHANGES_NEEDED after "))
                     self.assertEqual((_at_cap(run), self.first(run)), (old_cap(run), old_choices(run)))
         self.assertEqual(ruled, {None, *OLD_RULES, *NEW_RULES})
