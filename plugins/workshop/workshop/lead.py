@@ -389,12 +389,12 @@ def act(engine: Engine, run: Run, marks: dict[str, Any], log: Callable[[], None]
 
 
 def resume(engine: Engine, run: Run) -> Run:
-    """Runs the step again once its reset has passed, or came early, and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
+    """Runs the step again once its reset has passed, or came early, and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed. A pane read with no answer leaves the stored record as it was."""
     if set_aside(engine, run) or not (at := resume_at(engine, run)):
         return run
     files = engine.store.files(run)
     seen, held = seen_of(files), _held_reset(engine, run) | {"since": run.started_at, "at": at}
-    write(files, seen | {"resume": held})
+    write(files, seen | ({"resume": held} if "cut" in held else {}))
     early = engine.clock() < at
     if early and (seen.get("early") == run.started_at or not engine.throttle.fallen(held.get("cut", {}))) or engine.throttle.hold_steps():
         return run
