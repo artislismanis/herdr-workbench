@@ -92,9 +92,9 @@ def reports_of(engine: Engine, run: Run, before: str, after: str, moved: bool) -
 def others(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], ref: str) -> list[tuple[dict[str, Any], Run | None]]:
     """Each other work item of the record, with its run where it has one. The one rule for open: no run that has merged. A part with no run, or a closed or dropped one, is open."""
     found = []
-    for work_item in record["tickets"]:
-        repo, _, key = work_item["ticket"].partition("/")
-        if work_item["ticket"] != ref and repo in cfg.get("repos", {}):
+    for work_item in record["work_items"]:
+        repo, _, key = work_item["work_item"].partition("/")
+        if work_item["work_item"] != ref and repo in cfg.get("repos", {}):
             found.append((work_item, engine.store.load(repo, key) if engine.store.exists(repo, key) else None))
     return found
 
@@ -108,11 +108,11 @@ def states(parts: list[tuple[dict[str, Any], Run | None]]) -> str:
     lines = []
     for work_item, run in parts:
         if not is_open(run):
-            lines.append(f"- {work_item['ticket']}: merged" + (f" ({run.pr})" if run.pr else ""))
+            lines.append(f"- {work_item['work_item']}: merged" + (f" ({run.pr})" if run.pr else ""))
         elif run:
-            lines.append(f"- {work_item['ticket']}: open" + (f", stacked on {run.repo}/{run.below}" if run.below else ""))
+            lines.append(f"- {work_item['work_item']}: open" + (f", stacked on {run.repo}/{run.below}" if run.below else ""))
         else:
-            lines.append(f"- {work_item['ticket']}: not started" + (f", planned after {work_item['after']}" if work_item.get("after") else ""))
+            lines.append(f"- {work_item['work_item']}: not started" + (f", planned after {work_item['after']}" if work_item.get("after") else ""))
     return "\n".join(lines)
 
 
@@ -160,11 +160,11 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
 def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], landed: str, parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
     """The text of each open part, as its brief holds it, else as its tracker holds it now. A merged part's text is never read."""
     found = {}
-    first = record["tickets"][0]["ticket"]
+    first = record["work_items"][0]["work_item"]
     for work_item, run in parts:
-        repo, _, key = work_item["ticket"].partition("/")
+        repo, _, key = work_item["work_item"].partition("/")
         if is_open(run):
-            found[work_item["ticket"]] = text_of(engine, cfg, repo, key, record, landed, original=work_item["ticket"] == first)[:PART]
+            found[work_item["work_item"]] = text_of(engine, cfg, repo, key, record, landed, original=work_item["work_item"] == first)[:PART]
     return found
 
 
@@ -189,7 +189,7 @@ def ask(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], how: str, n
     reply, failed = {"result": ""}, ""
     try:
         holds = "\n".join(f'<sibling ref="{r}">\n{text}\n</sibling>' for r, text in shown.items())
-        logged = "\n".join(f"- {e['kind']}: {e['text']}" for e in record.get("log", []) if e.get("ticket") == ref)
+        logged = "\n".join(f"- {e['kind']}: {e['text']}" for e in record.get("log", []) if e.get("work_item") == ref)
         prompt = LOOK.format(intro=INTRO[how], design=record.get("design") or "None.", logged=logged or "None.", states=states(parts) or "None.", landed=ref, pr=run.pr, reports=reports_of(engine, run, before, after, how == "moved"), siblings=holds or "None.")
         reply = engine.tools.claude(prompt, settings.get("model", MODEL), [], tags={"repo": run.repo, "ticket": run.key, "step": "reconcile"})
         engine.store.event(run, "spent", step="reconcile", **{k: v for k, v in reply.items() if k != "result"})
@@ -267,7 +267,7 @@ def judged(found: dict[str, Any], log: list[dict[str, Any]]) -> tuple[list[dict[
         said = lead.loads(found["reply"])
         raw, proposals = said.get("entries") or [], [one for one in said.get("proposals") or [] if isinstance(one, dict)]
         entries, numbers, reason = [], {}, ""
-        held = [(e.get("ticket"), e.get("kind"), e.get("text")) for e in log]  # a position here is a position in the log
+        held = [(e.get("work_item"), e.get("kind"), e.get("text")) for e in log]  # a position here is a position in the log
         for n, one in enumerate(raw, 1):
             text = str(one.get("text") or "").strip()
             if kind := unsafe(text):
@@ -275,7 +275,7 @@ def judged(found: dict[str, Any], log: list[dict[str, Any]]) -> tuple[list[dict[
             elif text and one.get("kind") in workstreams.KINDS:
                 same = (found["landed"], one["kind"], text)
                 if same not in held:
-                    entries.append({"ticket": found["landed"], "pr": found["pr"], "kind": one["kind"], "text": text, "at": now()})
+                    entries.append({"work_item": found["landed"], "pr": found["pr"], "kind": one["kind"], "text": text, "at": now()})
                     held.append(same)
                 numbers[n] = held.index(same)
         return entries, numbers, proposals, reason
@@ -288,17 +288,17 @@ def dropped(engine: Engine, state: dict[str, Any], found: dict[str, Any]) -> Non
     write_state(engine, state | {"looked": [*state.get("looked", []), found["id"]]})
     log = engine.store.read(f"{workstreams.FOLDER}/{found['name']}/record.json").get("log", [])
     text = f"The PR for {found['landed'].partition('/')[2]} was {found['closed']}, so that part's work was dropped."
-    if not any((e.get("ticket"), e.get("text")) == (found["landed"], text) for e in log):
-        workstreams.append(engine.store, found["name"], [{"ticket": found["landed"], "pr": found["pr"], "kind": "scope", "text": text, "at": now()}])
+    if not any((e.get("work_item"), e.get("text")) == (found["landed"], text) for e in log):
+        workstreams.append(engine.store, found["name"], [{"work_item": found["landed"], "pr": found["pr"], "kind": "scope", "text": text, "at": now()}])
 
 
 def rewrite_above(engine: Engine, found: dict[str, Any]) -> None:
     """A logged `interface` entry reaches the brief of each open work item that builds on the landed one, so its next prompt says it changed. The merge's restack may have written that brief before the entry existed."""
     record = engine.store.read(f"{workstreams.FOLDER}/{found['name']}/record.json")
-    for work_item in record.get("tickets", []):
-        if found["landed"] not in workstreams.below(record, work_item["ticket"]):
+    for work_item in record.get("work_items", []):
+        if found["landed"] not in workstreams.below(record, work_item["work_item"]):
             continue
-        repo, _, key = work_item["ticket"].partition("/")
+        repo, _, key = work_item["work_item"].partition("/")
         if (run := run_of(engine, repo, key)) and not run.landed:
             try:
                 engine._write_work_item(run)

@@ -2279,7 +2279,7 @@ class Stacked(Case):
         return run
 
     def listed(self, name):
-        return [(t["ticket"], t["after"]) for t in self.engine.store.read(f"workstreams/{name}/record.json").get("tickets", [])]
+        return [(t["work_item"], t["after"]) for t in self.engine.store.read(f"workstreams/{name}/record.json").get("work_items", [])]
 
     def test_a_stacked_start_records_the_stack_under_its_bottom_layer_before_the_brief(self):
         self.below(key="DE-00", branch="workshop/de-00")
