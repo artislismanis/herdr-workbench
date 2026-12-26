@@ -106,7 +106,7 @@ Do this once on each machine, in the checkout that `workshop` is installed from:
 
 The script names each of these and writes nothing:
 
-- A link, half a line in `events.jsonl`, or a run or state file that is empty or cut off. The script skips a missing file and leaves a damaged `otel.json` as it is.
+- A link, half a line in `events.jsonl`, or a run or state file that is empty or cut off. The script skips a missing file. It leaves a damaged `otel.json` or `wait-*.json` as it is.
 - A new name that another file has, such as `work-item.json` beside `ticket.json`.
 - Two keys in one place that would become one.
 - A format it doesn't know. Run files in both format 1 and 2 stop it too, where there is no `moved.json`.
@@ -138,8 +138,8 @@ The undo takes out what came after the move. It first saves these in `after-move
 - Each moved file that has changed since.
 - Each file made since at the old path of a moved file.
 - Each run file made since, apart from those in the format from before the move. The old workshop can read those, so they stay.
-- Each other state file made since a move to format 3, such as `sizes.json`.
-- `otel.json`, where it has changed since. The file stays, corrected to match the old log.
+- Each `work-item.json` or other state file made since a move to format 3, such as `sizes.json`.
+- `otel.json` and each `wait-*.json` made or changed since. These stay, corrected to match the old log.
 
 Any other report made since stays. A deleted `otel.json` stays gone, as an old copy sends events twice.
 
@@ -147,7 +147,7 @@ Any other report made since stays. A deleted `otel.json` stays gone, as an old c
 
 The step to format 3 takes the names of fields and values from `ROWS`. It takes the names of files from `scripts/rename/`. It also merges [the two lines of a no](#two-lines-for-one-no-in-a-move). It moves these:
 
-- Each run file, `events.jsonl` and `otel.json`
+- Each run file, `events.jsonl`, `otel.json` and each `wait-*.json`
 - `ticket.json` in the folder of a run, which becomes `work-item.json`. Each path to it in a report changes too
 - `sizes.json`, `follow-ups.json`, `leftovers.json` and `landed.json`
 - `record.json` and `reconcile.json` of the workstreams
@@ -178,6 +178,8 @@ A place in `otel.json` says how far the sends have got. One between the two line
 
 The count `rejected` in `otel.json` is something else, and stays.
 
+`read` in each `wait-*.json` is the count of events that `workshop wait` has read. A merged pair makes one event of two. The move takes one off for each pair that the wait has read past. An undo puts it back. Without that, the Principal or a Lead would miss new events or hear old ones again.
+
 ## Send-backs in a move
 
 A `sent_back` event becomes `sent_to`. Its old `by` goes to `sender`. That is a step, a gate, `your-review` under its new name or `note`. The new `by` says how it was sent:
@@ -192,7 +194,7 @@ An `unknown` line is your own no or a note that asked for new hidden tests. The 
 
 ## The backup of the move
 
-The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move. `kept` lists the reports that the move left alone. `format` is the one it moves to, and `from` the one before. `merged` lists each pair by its line numbers. An undo needs no table of names.
+The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move. `kept` lists the reports that the move left alone, and each `work-item.json` from before it. `format` is the one it moves to, and `from` the one before. `merged` lists each pair by its line numbers. `others` lists the new names of files in the folder of a run, such as `work-item.json`. An undo looks for those names, as it reads no table.
 
 `moved.json` in the state folder says when the move ended and which `format` it reached. With format 3 there, `--apply` changes nothing. One with no format is from a move to format 2. A move to format 3 keeps a copy of it in its own backup, and an undo puts that back.
 
