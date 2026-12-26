@@ -837,6 +837,29 @@ class SendsBack(Checks):
         self.tick()
         self.assertEqual(self.run_().current["id"], "build")
 
+    def test_a_send_back_that_cuts_off_a_read_only_step_looks_at_what_it_changed(self):
+        for name, head, changed in (("commit", "two", []), ("edit", "one", ["?? left.py"])):
+            with self.subTest(name):
+                self.setUp()
+                self.delivery(pr="", stands="working")
+                self.tick()
+                run = self.run_()
+                run.step, run.phase, run.step_agent = run.index_of("ai-review"), "prompted", "reader"
+                run.read_head, run.baseline = "one", []
+                self.engine.save(run)
+                self.tools.statuses["reader"] = "working"
+                self.report(NOT_SAFE)
+                self.tools.heads, self.tools.changed = [head], changed
+                self.tick()
+                run = self.run_()
+                want = ("stop", "ai-review", "ai-review is read-only but changed files.") if name == "commit" else ("working", "build", "")
+                self.assertEqual((run.stands, run.current["id"], run.reason), want)
+                self.assertEqual(self.tools.changed, [])
+                if name == "commit":
+                    self.engine.retry(run)
+                    self.tick()
+                    self.assertEqual(self.run_().current["id"], "build")
+
     def test_a_send_back_ends_a_wait_for_github(self):
         self.delivery(pr="", stands="working")
         self.tick()

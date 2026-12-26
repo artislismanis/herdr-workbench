@@ -490,6 +490,12 @@ def limited(work: Path, since: float) -> bool:
     return limit_notice(found) == REACHED or found.get("apiError") == USAGE_LIMIT
 
 
+def replied(work: Path, since: float) -> bool:
+    """Whether the last thing since then was a reply of the agent's own: no refusal, no API error and no limit notice."""
+    _, found, _ = last_said(work, since)
+    return found.get("type") == "assistant" and found.get("apiError") != USAGE_LIMIT and not found.get("isApiErrorMessage")
+
+
 def cut_off(work: Path, since: float) -> float:
     """When the 5h or weekly limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0."""
     at, found, reply = last_said(work, since)

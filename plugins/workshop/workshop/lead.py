@@ -348,7 +348,7 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
 
 
 def resume_at(engine: Engine, run: Run) -> float:
-    """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one where the transcript ends on the limit and the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset."""
+    """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one where the transcript ends on the limit and the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset, or where a rule stopped the step."""
     return _held_reset(engine, run).get("at", 0.0)
 
 
@@ -359,7 +359,7 @@ def _stopped_at_menu(engine: Engine, run: Run) -> bool:
 
 def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
     """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none."""
-    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or not (stopped(run) or _stopped_at_menu(engine, run)):
+    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or own_code(run) == "rule" or not (stopped(run) or _stopped_at_menu(engine, run)):
         return {}
     work, seen = Path(run.worktree), seen_of(engine.store.files(run))
     held = seen.get("resume", {})

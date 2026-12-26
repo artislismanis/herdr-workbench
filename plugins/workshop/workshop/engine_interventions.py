@@ -355,12 +355,16 @@ class Interventions:
             self.store.event(run, "wait", reason=run.reason, reason_code=gate_code(step))  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
+        if run.phase == "unsent":  # its prompt can have arrived, so it could commit after the look
+            self._let_go_of_step(run)
         if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step) and (menu or not (step.get("fresh") and self.prompt_up(run))):  # a new agent takes the note, as one at a prompt can't
             return self.answer(run, note, who, person=False, replied=replied or not question, where=where, guided=False, settles=settles)  # done above, for a person's
         if agreed:
             return self.resume(run)
         self._keep_guidance(run, note)
         self._let_go(run)
+        if not person and self._stops_unseen(run):
+            return run
         run.stands, run.phase = "stop", ""
         return self.resume(run)
 
@@ -589,9 +593,14 @@ class Interventions:
             self._intervened(run, "resume")
         # A live agent may already have finished its step, so check it before prompting again.
         try:
-            alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
+            status = self.tools.agent_status(run.step_agent or run.agent) if run.phase == "prompted" else "gone"
         except Unanswered:  # no answer isn't a death: the step goes on from where it was, and advance asks again
-            alive = True
+            status = ""
+        alive, step = status != "gone", run.current
+        if person and status in ("blocked", "") and step and step.get("read_only") and not self._asks(run) and self._on_limit(run):  # another wait would put your files back: docs/reference/operator.md, "Changes left by a read-only step"
+            run.limit_cut["replace"], alive = step["id"], False
+        if not (person or alive) and self._stops_unseen(run):
+            return run
         blocked = bool(run.blocked_at)
         run.stands, run.reason, run.phase, run.blocked_at = "working", "", run.phase if alive or run.phase == "finished" else "", 0.0
         run.cut_step = ""  # you stepped in, so a later cut-off gets its wait again
@@ -599,7 +608,7 @@ class Interventions:
         if blocked:  # stopping moved the work item to blocked, so it goes back as the work does
             self._move(run, "working")
         if alive and run.current and "answered" in run.current:  # an answer that waited for the prompt in its pane
-            return self._send_answer(run)
+            return self._send_answer(run, person=person)
         self.save(run)
         return self.advance(run)
 
@@ -957,6 +966,8 @@ class Interventions:
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if run.check_of:
             return self._check_again(run, "answer" if person else "")
+        if not (person or who == "A person") and not self._open_to_a_note(run, step) and self._stops_unseen(run):
+            return run
         settles = self._settles(run) if settles is None else settles
         if run.stands == "stop":
             self._lose_go(run, "was answered and is back at work")
@@ -988,7 +999,7 @@ class Interventions:
             run.queued_at, run.queued_prompt, run.queued_question = self.clock(), prompt, settles
             self.save(run)
             return run
-        return self._send_answer(run, prompt)
+        return self._send_answer(run, prompt, person or who == "A person")
 
     def _open_to_a_note(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether the agent `_send_answer` would reach is alive now. A step that starts again in a new agent has none."""
@@ -1012,32 +1023,35 @@ class Interventions:
             return run
         return self._send_answer(run, prompt)
 
-    def _send_answer(self, run: Run, prompt: str = "") -> Run:
-        """The step itself keeps your answer until its agent has it, as another step can run first."""
+    def _send_answer(self, run: Run, prompt: str = "", person: bool = True) -> Run:
+        """The step itself keeps your answer until its agent has it, as another step can run first. Without `person`, a read-only step that has to start again is looked at first."""
         step = run.current
         step["answered"] = "\n\n".join(filter(None, [step.get("answered"), prompt]))
         agent = run.step_agent or run.agent
-        if run.phase == "prompted" and self._at_limit_menu(run, agent):
-            run.limit_cut["replace"], run.phase = step["id"], ""
+        menu = run.phase == "prompted" and self._at_limit_menu(run, agent)
+        if menu:
+            run.limit_cut["replace"] = step["id"]
         elif run.phase == "prompted" and self.prompt_up(run):  # `answered_prompt` carries on from this stop
             self._park(run, f"Agent {agent} {WAITING}. The answer it was due goes to it once you have answered there.", "question")
             self.save(run)
             return run
         self._move(run, "working")
         try:
-            if run.phase != "prompted" or self.tools.agent_status(agent) == "gone":
+            try:
+                again = menu or run.phase != "prompted" or self.tools.agent_status(agent) == "gone"
+                if not again:
+                    # The answer goes in the message: auto mode trusts what it's told, not what a file says.
+                    if run.talk_pane:  # the talk wrote its token over the agent's own settings
+                        self.tools.close_pane(run.talk_pane)
+                        run.talk_pane = ""
+                        self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
+                    self._new_turn(run, agent, step["answered"])
+                    step.pop("answered")
+                    run.started_at = self.clock()
+            except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers
+                again = True
+            if again and (person or not self._stops_unseen(run)):
                 run.phase = ""  # the step starts again, with the answer in its prompt
-            else:
-                # The answer goes in the message: auto mode trusts what it's told, not what a file says.
-                if run.talk_pane:  # the talk wrote its token over the agent's own settings
-                    self.tools.close_pane(run.talk_pane)
-                    run.talk_pane = ""
-                    self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
-                self._new_turn(run, agent, step["answered"])
-                step.pop("answered")
-                run.started_at = self.clock()
-        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, with the answer in its prompt
-            run.phase = ""
         except STOPS as stop:
             self._park(run, self._prompt_failed(run, step, stop), code_of(stop))
         self.save(run)

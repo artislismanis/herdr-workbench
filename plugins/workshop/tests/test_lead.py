@@ -358,6 +358,15 @@ class LeadOnStops(Lead):
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
+    def test_a_read_only_step_that_committed_gets_no_look(self):
+        self.tools.claude = self.claude
+        run = self.to_verify()
+        self.tools.heads[0] = "c0mm1t"
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.stands, run.reason), ("stop", "ai-review is read-only but changed files."))
+        lead.look_stopped(self.engine, run, {})
+        self.assertEqual(self.calls, [])
+
     def test_the_reviews_call_gets_no_look(self):
         run = self.held()
         run.reason = "The AI review needs your call. See /ai-review.md."

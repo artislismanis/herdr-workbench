@@ -43,7 +43,7 @@ class Run:
     pipeline: dict[str, Any]  # copied in, so editing the file can't change a run in flight
     commands: dict[str, Any] = field(default_factory=dict)  # the repo's, by step id, and preflight and touched
     step: int = 0
-    phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it
+    phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it, "unsent" where a read-only step's prompt failed to go
     state: str = "working"  # working, held or finished
     stands: InitVar[str] = ""  # `state` and `held_as` in one word, as the property of this name has them
     held_as: str = ""  # what stopped it: `wait` for a person, as planned, or `stop`

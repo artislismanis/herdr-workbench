@@ -56,7 +56,7 @@ Two more bounds stop a run for you. An agent at a prompt in its pane stops the r
 Four more stops clear themselves, with no rule count and an event in the log:
 
 - A checkout removed under a run is made again from its branch, and logs `worktree_gone`. This covers a fix, reply or PR review run whose checkout its delivery also records, and a fix no longer takes a delivery's checkout that has gone. A branch that went with it stops the run, as its commits are lost.
-- A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still stops.
+- A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still stops. That stop is yours, and the Operator leaves it alone. [Changes left by a read-only step](#changes-left-by-a-read-only-step) says when workshop looks.
 - A run held on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`. An answer that waited for the prompt goes to the agent then.
 - A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule. A tick that finds `api.github.com` or the Jira host doesn't resolve does nothing at all, and logs `unresolved` once per outage, with the nameservers. It logs it again, with no reason, once names resolve.
 
@@ -71,6 +71,19 @@ Any other stop, or a second one that a rule has had its go at, stops the run and
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
+### Changes left by a read-only step
+
+Workshop looks at what a read-only step changed before some restarts. A rule, the Operator or a wait at the limit menu can cause one. So can a send-back by the second check or a lost checkout.
+
+In a checkout workshop made, it puts clean files back. Any other change stops the run for you. An edit workshop can't put back stops it too. Where workshop can't read what changed, the run stops too. Four cases differ:
+
+- Workshop cut the turn off itself. A changed hook then stops the run and stays in the worktree.
+- The Operator sets a stopped run going. Its agent has gone or sits at the limit menu. A changed file can be yours, so workshop puts nothing back. Any change stops the run again.
+- The checkout has gone. Workshop reads the branch instead, and a new commit stops the run.
+- You or the Principal set the run going. Workshop doesn't look. A new agent takes the worktree as it is, so check it first.
+
+A prompt to a read-only step can fail to send. A retry then sends the full prompt again. If the retry has a note, workshop adds it to that prompt.
+
 ### Chores the Operator does alone
 
 `act` under `[lead]` lists the chores the tick does for you. Only a fix at [the review cap](#the-review-cap) makes a model call. The words are `fix`, `install`, `land`, `merge`, `resume` and `tickets`. The list is empty by default. Any other word stops each command at startup. Each `fix`, `merge` and `resume` logs a `lead_acted` event with its PR or step. The log of the board shows those events.
@@ -82,7 +95,7 @@ Any other stop, or a second one that a rule has had its go at, stops the run and
 - `install`: the tick [installs a new `main` of workshop](../../plugins/workshop/workshop/features/install.md) once its checks pass. You get one notice for a commit that fails to install.
 - `tickets`: the Principal may close and comment on work items and PRs without asking, with `gh issue close`, `gh issue comment`, `gh pr comment` and `gh pr close`. Its brief says to start each comment with your `comment_prefix`. The tick does no work for it and nothing is logged. Merges through `gh`, reviews and deletes stay refused, and so do `gh pr close -d` and `--delete-branch`, and `--delete-last` and `--edit-last` on a comment. Run agents and Leads keep all four rules. Close the Principal and open it again to pick it up.
 - `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
-- `resume`: a step that held on the usage limit runs again a minute after the reset, or sooner on an [early reset](safety.md#limits). The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step held for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. An early start does not use that up. The Operator leaves such a stop alone. Where the agent left a question open, the step stays yours.
+- `resume`: a step that held on the usage limit runs again a minute after the reset, or sooner on an [early reset](safety.md#limits). The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step held for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. An early start does not use that up. The Operator leaves such a stop alone. Where the agent left a question open, the step stays yours. Where a rule stops a cut-off step, that stop stays yours.
 
 ### The review cap
 

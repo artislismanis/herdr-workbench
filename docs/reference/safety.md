@@ -282,8 +282,17 @@ The Usage tab shows how that went. It leads with charts: the 5h limit used and s
 
 An agent step the 5h or weekly limit cuts off before its report doesn't stop. The run shows why it's held, waits for the reset it names, which for the weekly limit can be days off, then tells the same agent to carry on, once. The wait doesn't count against the step's time limit, and typing in the agent's pane ends it. The cut-off is read from Claude Code's refusal record in the agent's transcript, or from its own "Usage limit reached" notice there when it wrote no refusal, never from the screen, the status line or what the agent says. A second cut-off of the step stops it. Talks with you aren't touched.
 
+`build` has no verdict line to say its report is whole. A step of your own can lack one too. Cut off with its report begun, such a step isn't done:
+
+- It waits for the reset, as it does with no report. Where the agent starts work but never replies, the run waits again.
+- It stops where Claude Code gives no reset time to wait for. That reason, and the one at a second cut-off, say the report was begun.
+- It is done once a later turn ends without a cut-off. The report can stay as it was, and a turn you start in its pane counts.
+- Where a read-only step changed files, workshop puts them back before the wait or the stop. It puts nothing back after a commit, or in the checkout of a PR. Nor does it after an edit to a file already changed. In all three cases the run stops at once and says the step changed files.
+
 An early reset ends the wait too. Only a reading the tick takes itself counts, never the saved figures. The window that cut the step off must read under 100%. It must also read lower than at the cut-off. A figure under 90% at the cut-off counts as 90%. It is old or from after a reset. A hold on new agent steps keeps the step waiting all the same.
 
-Claude Code can show a menu at the limit, and herdr calls that pane blocked. Where the transcript ends on the limit, workshop waits there too. `prompt_minutes` does not stop this first wait. Nor does a report the agent has begun. An open question from the agent does stop it. Only you can answer that question. Workshop sends the menu no key and no text. When the wait ends, it closes that session. It starts the step in a new one and tells the new agent why.
+Claude Code can show a menu at the limit, and herdr calls that pane blocked. Where the transcript ends on the limit, workshop waits there too. `prompt_minutes` does not stop this first wait. Nor does a report the agent has begun. An open question from the agent does stop it. Only you can answer that question. Workshop sends the menu no key and no text. When the wait ends, workshop first [looks at what a read-only step changed](operator.md#changes-left-by-a-read-only-step). Then it closes that session. It starts the step in a new one and tells the new agent why.
+
+A second cut-off can stop a read-only step with its agent still at that menu. If you then run `workshop resume`, workshop starts the step in a new session. It leaves the worktree as it is, your own changes included. With a question open, the step stays with its agent.
 
 Workshop also waits out [GitHub's hourly limit](../../plugins/workshop/workshop/features/github_limit.md) by itself.

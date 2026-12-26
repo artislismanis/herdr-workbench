@@ -123,6 +123,13 @@ class AppEvidence(Case):
         self.assertEqual(run.stands, "stop")
         self.assertIn("read-only but changed files", run.reason)
 
+    def test_a_commit_is_named_ahead_of_a_report_that_cannot_be_used(self):
+        run = self.finish(self.to_evidence(), captures=())  # told once that its capture is missing
+        self.assertEqual(run.stands, "working", run.reason)
+        self.tools.heads = ["its own commit"]
+        run = self.finish(run, captures=())
+        self.assertEqual((run.stands, run.reason), ("stop", "evidence is read-only but changed files."))
+
     def test_a_plan_with_no_done_lines_checks_the_builders_rows(self):
         self.to_evidence(tasks="Plan.\n\nVERDICT: READY\n", report=built())
         self.assertIn("1. Keeps the lines\n2. Says so", self.tools.prompts[-1][1])
