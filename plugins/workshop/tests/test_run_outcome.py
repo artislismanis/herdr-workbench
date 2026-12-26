@@ -25,7 +25,7 @@ from workshop.features import shipped, week_figures  # noqa: E402
 from workshop.features.hide_tokens import HIDDEN  # noqa: E402
 from workshop.learn import ledger  # noqa: E402
 from workshop.outcomes import merged_prs  # noqa: E402
-from workshop.stats import _outcomes, _shadow, shadow_verdicts, stats_data  # noqa: E402
+from workshop.stats import _outcomes, _shadow, shadow_verdicts, stats, stats_data  # noqa: E402
 from workshop.store import FORMAT, Run, Store, run_fields, run_from, write_json  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 
@@ -450,6 +450,21 @@ class Readers(unittest.TestCase):
         self.assertEqual(figures(log(False)), self.FIGURES)
         self.assertEqual(figures(log(True)), self.FIGURES)
         self.assertEqual(stats_data(log(True)), stats_data(log(False)))
+
+    def test_any_log_gives_the_same_stats_with_and_without_the_field(self):
+        rng, pairs, seen = random.Random(1300), list(zip(log(False), log(True), strict=True)), 0
+        for _ in range(300):
+            when, old, new = MONDAY - 15 * DAY, [], []
+            for before_it, after_it in rng.choices(pairs, k=rng.randrange(60)):
+                when += rng.randrange(DAY // 4)
+                same = {"key": "prep-" * before_it["key"].startswith("prep-") + rng.choice("12345"), "at": at(when, "claimed", "1")["at"]}
+                old.append(before_it | same)
+                new.append(after_it | same)
+            self.assertEqual(stats(new), stats(old))
+            self.assertEqual(json.dumps(stats_data(new)), json.dumps(stats_data(old)))
+            self.assertEqual(week_figures.rows(new, MONDAY, WORK), week_figures.rows(old, MONDAY, WORK))
+            seen += sum(a != b for a, b in zip(old, new, strict=True))
+        self.assertGreater(seen, 200)
 
     def test_an_event_is_read_by_its_field_and_an_older_line_by_its_shape(self):
         self.assertEqual([ended_as(e) for e in log(True) if "outcome" in e and e["type"] != "finding"], ["swept", "released", "merged", "dropped", "dropped", "merged", "reviewed", "reviewed", "reviewed", "analysed", "analysed", "merged"])
