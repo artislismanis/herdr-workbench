@@ -40,7 +40,7 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
-TALKED = {"requirements", "design", "grill-plan", *(id for id, (step, _) in PREPARES.items() if step == INTERVIEW)}  # the talks a draft can turn into, or a later prepare runs. The first three are in old logs
+TALKED = {"requirements", "design", "grill-plan", *(id for id, (step, _) in PREPARES.items() if step == INTERVIEW)}  # the talks a draft can turn into, or a later prepare runs. The first three are in old logs, as is `draft-plan`
 DRAFTED = {"draft-plan", *(id for id, (step, _) in PREPARES.items() if step == WRITE)}
 PR_RUN = re.compile(r"(?:ci|conflict|reply)-(\d+)")  # a run on the PR, keyed by its number
 

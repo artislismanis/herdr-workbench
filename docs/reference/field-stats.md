@@ -37,7 +37,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 
 | Field | What it holds |
 |---|---|
-| `schema` | 1. Changes if a field is renamed or removed |
+| `schema` | 2. Changes if a field is renamed or removed |
 | `exported` | the day it was written |
 | `since` | the first day of the window, null for the whole log |
 | `first_day` | the first day with an event in the window, null if none |
@@ -64,7 +64,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `repos[].cost_usd` | a spread, as for `tickets` |
 | `send_backs[].by` | the step that sent work back, `you` for your rejections and your-review rework, or `other` |
 | `send_backs[].count` | how many times |
-| `self_review_reworks` | your reviews that sent work back |
+| `your_review_reworks` | your reviews that sent work back |
 | `send_back_causes[].source` | who sent work back: `your-review`, `ai-review` or `copilot`, or `other` |
 | `send_back_causes[].cause` | why, from the fixed list `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, or `unset` where none was chosen. `ai-review` has its own list: `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`. A word on neither list is `other`. Only these names and counts are exported, never a note |
 | `send_back_causes[].count` | how many send-backs. You can choose several causes for one, so a source's counts can add up to more than its send-backs |

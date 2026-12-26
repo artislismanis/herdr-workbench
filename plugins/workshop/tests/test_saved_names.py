@@ -170,6 +170,19 @@ class Always(Case):
                 self.assertEqual(Log(self.log).read(), [line for line in old if line is not None])
                 self.assertIs(saved_names.reader(EVENTS)(state), state)
 
+    def test_your_reviewed_comes_back_as_saved_under_its_old_name(self):
+        rng = random.Random(1301)
+        for _ in range(200):
+            run = a_run(rng)
+            run.your_reviewed = rng.choice((True, False))
+            self.store.save(run)
+            path = self.store.path("r", run.key)
+            saved, before = json.loads(path.read_text(encoding="utf-8")), path.read_bytes()
+            self.assertEqual((saved["self_reviewed"], "your_reviewed" in saved), (run.your_reviewed, False))
+            self.assertIs(self.store.load("r", run.key).your_reviewed, run.your_reviewed)
+            self.store.save(self.store.load("r", run.key))
+            self.assertEqual(path.read_bytes(), before)
+
     def test_a_read_and_a_write_give_the_same_bytes(self):
         rng = random.Random(1295)
         with rows(*SAMPLE):

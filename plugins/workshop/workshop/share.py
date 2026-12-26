@@ -15,7 +15,7 @@ from .causes import CAUSES, CAUSE_SOURCES, FINDING_CAUSES, UNKNOWN
 from .doctor import RANK
 from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
-from .pipeline import EFFORTS, PREPARES, RISKS, SHIPPED, SIZES, blocks
+from .pipeline import EFFORTS, OLD_STEPS, PREPARES, RISKS, SHIPPED, SIZES, blocks
 from .reason_codes import KINDS
 from .events import came_back
 from .shell import ToolError, run
@@ -29,7 +29,7 @@ FIELDS = {
     "tickets.finished", "tickets.other_runs_finished", "analysis.finished", "analysis.cost_usd", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
-    "send_backs[].by", "send_backs[].count", "self_review_reworks", "send_back_causes[].source", "send_back_causes[].cause", "send_back_causes[].count",
+    "send_backs[].by", "send_backs[].count", "your_review_reworks", "send_back_causes[].source", "send_back_causes[].cause", "send_back_causes[].count",
     "finding_causes[].cause", "finding_causes[].count",
     "interventions[].what", "interventions[].count",
     "stops[].kind", "stops[].count",
@@ -48,7 +48,7 @@ FIELDS = {
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
 NOT_A_WORK_ITEM = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
 WHAT = {"answer", "retry", "rethink", "override", "drop", "resume", "approve", "reject", "talk", "over-cap", "restart", "your-review"}
-STEPS = {*blocks(), *PREPARES, "principal", "lead", "operator", "score", "your-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
+STEPS = {*blocks(), *PREPARES, *OLD_STEPS, "principal", "lead", "operator", "score", "your-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # OLD_STEPS are in old logs. The last five and publish are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)
@@ -292,7 +292,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
     steps = _steps(inside)
     proof = _proof_send_backs(events, since)
     return {
-        "schema": 1,
+        "schema": 2,
         "exported": today,
         "since": since or None,
         "first_day": days[0] if days else None,
@@ -305,7 +305,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "cells": [{"cell": cell, "tickets": len(runs), **figures(runs)} for cell in sorted({cells.get(run, "none") for run in work_items}) for runs in [sorted(run for run in work_items if cells.get(run, "none") == cell)]],
         "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in work_items if run[0] == repo)]],
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
-        "self_review_reworks": sum(e["type"] == "rework" for e in inside),
+        "your_review_reworks": sum(e["type"] == "rework" for e in inside),
         "send_back_causes": _cause_counts(inside),
         "finding_causes": _finding_causes(inside),
         "interventions": _listed(Counter(e["what"] for e in inside if e["type"] == "intervened"), WHAT, "what"),

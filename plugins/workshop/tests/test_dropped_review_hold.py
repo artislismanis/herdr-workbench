@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import test_independent_review as reviews  # noqa: E402
+import test_second_ai_review as reviews  # noqa: E402
 from workshop.features import note  # noqa: E402
 from workshop.without_me import review_hold  # noqa: E402
 from fakes import Case  # noqa: E402

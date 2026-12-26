@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import EFFORTS, RENAMED, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, pipeline_source, raw, renamed, validate
+from .pipeline import EFFORTS, OLD_STEPS, RENAMED, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, pipeline_source, raw, renamed, validate
 
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
@@ -139,7 +139,7 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
     lend = (*cell.get("insert", {}), *(i for i in cell.get("steps", []) if i not in base["steps"]))  # what the cell itself adds
     tables = base.get("step", {})
     # A repo's own pipeline may lack one of workshop's steps, and then the cell's settings for it have nothing to change.
-    mine = {id: table for id, table in cell.get("step", {}).items() if id in steps or id not in blocks()}
+    mine = {id: table for id, table in cell.get("step", {}).items() if id in steps or id not in {*blocks(), *OLD_STEPS}}
     merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys() if id not in cell.get("drop", [])}
     expanded = expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket"), lend)
     for step in expanded["steps"]:

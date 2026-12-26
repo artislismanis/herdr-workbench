@@ -27,7 +27,7 @@ from workshop.boardview import WORK_ITEM_LINES, plain, work_item_context, wrappe
 from workshop.features import hidden_check, protected_edit  # noqa: E402
 from workshop.pipeline import contract_text  # noqa: E402
 from workshop.store import FORMAT, SIZING, Run, Store, write_json  # noqa: E402
-from board_fakes import run  # noqa: E402
+from board_fakes import as_saved, run  # noqa: E402
 
 CODE = PLUGIN / "workshop"
 MODULES = ("board", "boardview", "card", "stopcards", "store", "engine", "sources", "tools", "lead", "learn", "merging", "tick", "where", "scoring", "hidden", "features/hidden_check", "features/protected_edit")
@@ -214,14 +214,15 @@ class Generated(unittest.TestCase):
         settled = {"repo", "key", "state", "held_as", "reason_code", "code_before_hold", "landed", "outcome", "outcome_text", "folder"}  # a save works some of these out again
         plain_fields = [f for f in fields(Run) if f.type in (str, bool, int, float) and f.name not in settled]
         self.assertIn("work_item_changed", {f.name for f in plain_fields})
+        on_disk = as_saved({f.name: f for f in plain_fields})
         path = self.store.path("r", "1")
         for _ in range(ROUNDS):
-            saved = {"format": FORMAT} | asdict(run()) | {f.name: self.value(f.type) for f in plain_fields}
+            saved = {"format": FORMAT} | as_saved(asdict(run()) | {f.name: self.value(f.type) for f in plain_fields})
             write_json(path, saved)
             self.store.save(self.store.load("r", "1"))
             again = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(set(again), set(saved))
-            self.assertEqual({f.name: again[f.name] for f in plain_fields}, {f.name: saved[f.name] for f in plain_fields})
+            self.assertEqual({name: again[name] for name in on_disk}, {name: saved[name] for name in on_disk})
 
     def test_a_saved_size_starts_or_asks_about_its_work_item_and_stays_as_it_was(self):
         for _ in range(ROUNDS):

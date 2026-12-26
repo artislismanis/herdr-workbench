@@ -1468,7 +1468,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(filed.kwargs, {"labels": ["size-s", "risk-low"], "size": "Small (3 Days)"})
 
     def test_each_talk_prompt_asks_for_a_size_and_a_risk_on_the_line(self):
-        for name in ("interview-work-item", "write-work-item", "draft-plan", "grill-plan", "grill-design", "grill-requirements", "staged-join"):
+        for name in ("interview-work-item", "write-work-item", "staged-join"):
             with self.subTest(prompt=name):
                 self.setUp()
                 prompt = (Path(__file__).parent.parent / "workshop" / "prompts" / f"{name}.md").read_text(encoding="utf-8")

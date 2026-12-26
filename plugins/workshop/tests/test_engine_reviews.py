@@ -1589,7 +1589,7 @@ class Review(Case):
         run = replace(self.start(), stands="stop")
         self.engine.review(run)
         self.engine.your_review(run)
-        self.assertFalse(run.self_reviewed)
+        self.assertFalse(run.your_reviewed)
         self.assertEqual(len(self.tools.reviews), 1)
 
 class Rework(Case):
@@ -1716,6 +1716,16 @@ class SelfReview(Case):
     def to_draft(self):
         run = self.to_verify()
         return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+
+    def test_the_prompt_for_your_review_counts_on_from_one_saved_under_the_old_name(self):
+        run = self.to_verify()
+        files = self.engine.store.files(run)
+        for n in (1, 2):
+            (files / f"prompt-self-review-{n}.md").write_text("Old.\n", encoding="utf-8")
+        self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertIn(f"`{files}/prompt-your-review-3.md`", self.tools.prompts[-1][1])
+        self.assertIn("rework.md", (files / "prompt-your-review-3.md").read_text(encoding="utf-8"))
+        self.assertEqual({path.name: path.read_text(encoding="utf-8") for path in files.glob("prompt-self-review-*.md")}, dict.fromkeys(("prompt-self-review-1.md", "prompt-self-review-2.md"), "Old.\n"))
 
     def test_the_run_agent_is_briefed_to_answer_your_your_review(self):
         run = self.to_draft()

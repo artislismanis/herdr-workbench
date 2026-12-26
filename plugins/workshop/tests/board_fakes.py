@@ -17,6 +17,10 @@ WIDE = 160
 def run(key="1", stands="working", **fields):
     return Run(repo="r", key=key, repo_path="/", base="main", pipeline=PIPELINE, stands=stands, **fields)
 
+def as_saved(found):
+    """The fields of a run as its file names them. `self_reviewed` is typed here, so a test fails where its row in `saved_names.py` is wrong."""
+    return {"self_reviewed" if name == "your_reviewed" else name: value for name, value in found.items()}
+
 def event(kind, key="1", **fields):
     return {"at": "2026-10-31T12:30:00Z", **logged_as(kind), "repo": "r", "key": key, **fields}
 

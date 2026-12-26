@@ -75,6 +75,18 @@ Each rename adds a row to `ROWS` in that file. A row holds the file, the saved n
 
 Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py`, `followups.py` and `otel.py` do. `old-faults.json` holds a list, and its row starts with `*`.
 
+## An old step in a saved run
+
+A saved run can hold an agent step named `requirements`, `design`, `grill-plan` or `draft-plan`. Workshop reads it as [the step that replaces it](../how-to/change-a-pipeline.md#old-step-names):
+
+- The step keeps its model and report file. An agent at work writes to that file.
+- It gets its parts, and the new prompt in place of the old shipped one.
+- It takes the new name, and so does each saved field that names it.
+- Where the run has the new step too, the old one keeps its name.
+- A gate or command under an old name stays as it is.
+
+Events keep their names. The next save of the run writes the new step names, with no move script. Workshop counts a sign-off made under the old name. A retry adds a second comment only if the report changed.
+
 ## Moving saved runs to the new names
 
 `scripts/move_state.py` moves the saved files to format 3 in one run, from format 1 or 2. The names come from `scripts/rename/` and from `ROWS` in `saved_names.py`. With no flag it prints each change and writes nothing. `--apply` makes the move.

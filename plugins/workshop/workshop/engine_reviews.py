@@ -319,9 +319,9 @@ class Reviews:
 
     def your_review(self, run: Run) -> None:
         """Your look at a delivery counts once each time it's handed to you, however often you reopen it."""
-        if self.delivered(run) and not run.self_reviewed:
+        if self.delivered(run) and not run.your_reviewed:
             self._intervened(run, "your-review")
-            run.self_reviewed = True
+            run.your_reviewed = True
             self.save(run)
 
     def posted(self, run: Run) -> None:

@@ -10,7 +10,7 @@ from typing import Any
 from . import adr, leaks, learn, workstreams
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
-from .pipeline import RISKS, SIZES, blocks, workflow_source
+from .pipeline import OLD_STEPS, RISKS, SIZES, blocks, workflow_source
 from .review import decisions
 from .shell import ToolError
 from .sources import MultiSource, Source, filing
@@ -114,8 +114,9 @@ class Planning:
         if len(parts) > 1 and 1 in owned:
             text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this work item's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
-        said = hashlib.sha256(f"{step['id']}{report.read_text(encoding='utf-8')}".encode()).hexdigest()
-        if run.signed != said:  # a wait part way through this signs off again
+        names = [step["id"], *(old for old, (new, _, _) in OLD_STEPS.items() if new == step["id"])]  # docs/reference/run-files.md, An old step in a saved run
+        said, *before = [hashlib.sha256(f"{name}{report.read_text(encoding='utf-8')}".encode()).hexdigest() for name in names]
+        if run.signed not in (said, *before):  # a wait part way through this signs off again
             source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
             run.signed = said
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])

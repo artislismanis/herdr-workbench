@@ -1210,7 +1210,7 @@ class Steps:
         if self._over_budget(run, step, verdict):
             return
         if verdict in TALKS:  # the talk signs off in the draft's place, so nothing reaches the work item yet
-            parts = step.get("parts", list(PARTS)) if verdict == "TALK" else ["requirements"]  # a saved draft-plan step has no parts, and drafts both
+            parts = step.get("parts", list(PARTS)) if verdict == "TALK" else ["requirements"]  # a step of your own may have no parts
             run.pipeline["steps"].insert(run.step + 1, interview(parts))
             run.until = run.step + 2
         elif step["id"] == OUTLINE:  # nothing reaches the work item until the join
@@ -1907,8 +1907,9 @@ class Steps:
                 self._keep_lead(run)
         finally:  # a failed start has written its settings too, and a fix can still be at work here
             self._lock_protected(run, False)
-        told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
-        sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
+        files = self.store.files(run)
+        told = len([*files.glob("prompt-your-review-*.md"), *files.glob("prompt-self-review-*.md")])  # a run can hold both
+        sent = files / f"prompt-your-review-{told + 1}.md"
         text = prompt_text("your-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")
         if not gone and run.reworked:
             text = f"{self._reworked(run)}\n\n{text}"

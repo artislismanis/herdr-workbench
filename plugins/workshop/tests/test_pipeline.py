@@ -173,12 +173,6 @@ class Validate(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual({(s["model"], s["effort"]) for s in load(name)["steps"] if "parts" in s}, {(model, "medium")})
 
-    def test_a_pipeline_of_your_own_with_an_old_step_still_loads(self):
-        for old in ("requirements", "design", "grill-plan", "draft-plan"):
-            with self.subTest(old):
-                step = validate(expand({"steps": [old, "queue"]}, "mine"))["steps"][0]
-                self.assertTrue(shipped(step["prompt"]) and step["section"] and step["label"])
-
     def test_a_step_of_your_own_called_plan_takes_nothing_from_workshops(self):
         mine = {"prompt": "my-plan.md", "verdict": ["READY", "BLOCKED"]}
         steps = expand({"steps": ["plan"], "step": {"plan": mine}}, "x")["steps"]
@@ -220,7 +214,7 @@ class Validate(unittest.TestCase):
     def test_every_agent_steps_prompt_has_the_report_rule(self):
         steps = [step for step in blocks().values() if step["kind"] == "agent"]
         names = {step[key] for step in steps for key in ("prompt", "again") if key in step}
-        self.assertLessEqual({"interview-work-item.md", "write-work-item.md", "grill-plan.md", "tasks.md", "review-pr.md"}, names | {"review-pr.md"})
+        self.assertLessEqual({"interview-work-item.md", "write-work-item.md", "tasks.md", "review-pr.md"}, names | {"review-pr.md"})
         for name in sorted(names | {"review-pr.md", "re-review-pr.md"}):
             with self.subTest(prompt=name):
                 self.assertIn("run no prose-review agent", prompt_text(name))
@@ -246,10 +240,6 @@ class Validate(unittest.TestCase):
             "reply": ("opus", "medium", "", False),
             "interview-work-item": ("sonnet", "medium", "", True),
             "write-work-item": ("sonnet", "medium", "", True),
-            "requirements": ("opus", "medium", "", True),
-            "design": ("opus", "medium", "", True),
-            "grill-plan": ("sonnet", "medium", "", True),
-            "draft-plan": ("sonnet", "medium", "", True),
             "outline": ("sonnet", "medium", "", True),
             "light": ("sonnet", "medium", "", True),
             "explore": ("opus", "medium", "", True),
@@ -524,19 +514,6 @@ class Prompts(unittest.TestCase):
         for words in ("what done looks like", "the risks and unknowns", "steps only where order matters", "No file-by-file instructions"):
             self.assertIn(words, text, words)
 
-    # The old prompt for the same parts, and its report. The old steps are kept for saved runs, so a rule changed in one has to change in the other.
-    SAME = (("interview-work-item.md", ["requirements"], "grill-requirements.md", "requirements.md"), ("interview-work-item.md", ["design"], "grill-design.md", "design.md"),
-            ("interview-work-item.md", ["requirements", "design"], "grill-plan.md", "grill-plan.md"), ("write-work-item.md", ["requirements", "design"], "draft-plan.md", "draft-plan.md"))
-
-    def test_each_new_prompt_says_what_the_old_one_for_its_parts_does(self):
-        for new, parts, old, report in self.SAME:
-            with self.subTest(old):
-                text = prompt_text(new, parts=parts).replace("{out}", f"{{run}}/{report}")
-                if parts == ["design"]:  # the old design talk never followed a draft
-                    text, dropped = re.subn(r"\n\nWhere `\{run\}` holds a `design-<n>\.md`.*", "", text)
-                    self.assertEqual(dropped, 1)
-                self.assertEqual(text.split(), prompt_text(old).split())
-
     def test_a_draft_keeps_its_limits_and_notes_for_every_value_of_parts(self):
         for parts in (["requirements"], ["design"], ["requirements", "design"]):
             with self.subTest(parts=parts):
@@ -565,7 +542,7 @@ class Prompts(unittest.TestCase):
         self.assertIn("<!-- only design --> A note of yours.", prompt_text("fix.md"))
 
     def test_the_talks_write_intent_even_with_a_method_of_your_own(self):
-        for name in ("interview-work-item.md", "write-work-item.md", "grill-requirements.md", "grill-design.md", "grill-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
+        for name in ("interview-work-item.md", "write-work-item.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
             (self.mine / name).write_text("Grill them our way.\n")
             text = prompt_text(name)
             for words in ("Write what's wanted, not code", "`**Invariant:**`", "`(needs review)`", "don't guess a `file:line`"):
@@ -573,7 +550,7 @@ class Prompts(unittest.TestCase):
             self.assertNotIn("what changes where", text, name)
 
     def test_the_plans_write_done_as_behaviour_even_with_a_method_of_your_own(self):
-        for name in ("interview-work-item.md", "write-work-item.md", "grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
+        for name in ("interview-work-item.md", "write-work-item.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
             (self.mine / name).write_text("Grill them our way.\n")
             text = prompt_text(name)
             for words in ("as what a user or a test sees", "beside the value after", "Don't write implementation steps", '"tests pass" lines'):

@@ -635,7 +635,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         verdict = self._shadow(run, "handover") if not run.on_a_pr else ""  # before the post, as the handover shows its percentile
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
-        run.stands, run.self_reviewed = "finished", False
+        run.stands, run.your_reviewed = "finished", False
         left = self._count_unpushed(run)
         auto = self._auto_approves(run, verdict)
         run.handed_at = 0.0 if run.on_a_pr else self.clock()

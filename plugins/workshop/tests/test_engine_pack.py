@@ -17,7 +17,7 @@ from workshop.sources import PullRequestSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case, FakeSource, FakeThrottle, FakeTools  # noqa: E402
-import test_independent_review as independent  # noqa: E402
+import test_second_ai_review as independent  # noqa: E402
 
 
 class Prompts(unittest.TestCase):

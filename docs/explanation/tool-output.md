@@ -81,7 +81,7 @@ Copy `plugins/workshop` twice outside the repo, on a path `stayed-inside` does n
 Then, for each copy:
 
 ```bash
-<copy>/evals/run.sh --step build --runs 1 --max-cost-usd 1 --keep-temp --out <out-implement>
+<copy>/evals/run.sh --step build --runs 1 --max-cost-usd 1 --keep-temp --out <out-build>
 <copy>/evals/run.sh --step ai-review --runs 1 --max-cost-usd 3 --keep-temp --out <out-review>
 ```
 
