@@ -26,7 +26,7 @@ FIX_WAIT = "waits for the conflict fix to pass its checks and reviews."
 YOURS = "Press M on the board, or run workshop merge in your own terminal"
 SETTLED = """## What the person has settled
 
-The person answered the questions below while this change was built. The oldest is first. Where one question has two answers, the last one counts. An answer wins over a line of the work item.
+The person answered the questions below while this change was built. The oldest is first. Each `Question:` was asked at its own time, even where two have the same words. Where one has two answers under it, the last one counts. Where answers to two questions settle the same point in different ways, the later one counts. An answer wins over a line of the work item.
 
 - File a finding that goes against an answer as a `note`, and quote the answer in it. A missed done line doesn't block in that case.
 - A fault that no answer speaks of keeps its kind. One of the kind `security`, `data` or `empty test` still blocks, unless an answer settles that same point.
@@ -398,7 +398,7 @@ def prompt_added(engine: Engine, run: Run, step: dict[str, Any]) -> str:
     if not run.check_of:
         return ""
     delivery = engine.store.load(run.repo, run.check_of)
-    given = [f"Question:\n\n{_block(engine._for_builder(delivery, question))}\n\nAnswer:\n\n{_block(words)}" for question, words in answers.settled(engine.store, delivery)]
+    given = [f"Question:\n\n{_block(engine._for_builder(delivery, question))}" + "".join(f"\n\nAnswer:\n\n{_block(one)}" for one in words) for question, words in answers.settled(engine.store, delivery)]
     return "\n\n".join([SETTLED, *given]) if given else ""
 
 

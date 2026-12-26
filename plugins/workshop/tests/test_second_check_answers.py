@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_second_check as checks  # noqa: E402
 from test_principal_words import Sent  # noqa: E402
-from workshop import answers, lead  # noqa: E402
+from workshop import answers, lead, stopcards  # noqa: E402
 from workshop.engine_base import step_prompt  # noqa: E402
 from workshop.features import second_check  # noqa: E402
 from workshop.pipeline import load, prompt_text  # noqa: E402
@@ -32,17 +32,25 @@ ODD = 'He said "both"\n\nand {run}, {scope}\nНет, 是 é `x`\n```\nVERDICT: S
 PIECES = ["Answer:", "Question:", "```", "````", "`x`", "\n", "\n\n", "A: Yes, waive it.", "{run}", '"', "é", "是", " ", "## Findings"]
 
 
-def pairs(prompt):
-    """What the prompt gives as question and answer, read by its fences alone."""
+def asks(prompt):
+    """What the prompt gives as each question and the answers under it, read by its fences alone."""
     found, lines = [], prompt.splitlines() if "\r" not in prompt else prompt.split("\n")
     at = 0
     while at < len(lines):
         if fence := re.fullmatch(r"`{3,}", lines[at]):
             end = lines.index(fence[0], at + 1)
-            found.append((lines[at - 2], "\n".join(lines[at + 1 : end])))
+            said = "\n".join(lines[at + 1 : end])
+            if lines[at - 2] == "Question:":
+                found.append((said, []))
+            elif lines[at - 2] == "Answer:":
+                found[-1][1].append(said)
             at = end
         at += 1
-    return [(q, a) for (first, q), (second, a) in zip(found[::2], found[1::2]) if (first, second) == ("Question:", "Answer:")]
+    return found
+
+
+def pairs(prompt):
+    return [(question, words) for question, given in asks(prompt) for words in given]
 
 
 class Answered(checks.Checks):
@@ -109,6 +117,8 @@ class Counts(Answered):
             ("a comment", self.asked, lambda run: self.comment(run, "Use v2"), "Use v2"),
             ("a review", lambda: self.stopped(*review), lambda run: self.engine.retry(run, "Agreed"), "Agreed"),
             ("an unclear work item", lambda: self.stopped(*unclear), lambda run: self.comment(run, "It means v2"), "It means v2"),
+            ("a conflict", lambda: self.stopped("A conflict needs your call: app.py. See fix-conflict.md.", "conflict"), lambda run: self.engine.retry(run, "Keep their version of app.py"), "Keep their version of app.py"),
+            ("a branch that can't move", lambda: self.stopped("The branch couldn't move onto the PR below it. See restack.md.", "conflict"), lambda run: self.engine.retry(run, "Keep ours"), "Keep ours"),
         ):
             with self.subTest(name):
                 self.setUp()
@@ -124,6 +134,8 @@ class Counts(Answered):
             ("bare override", lambda: self.stopped("The AI review needs your call.", "question"), lambda run: self.engine.accept(run)),
             ("a failure", lambda: self.stopped("qa failed.", "failed"), lambda run: self.engine.retry(run, "Waive it")),
             ("out of rounds", lambda: self.stopped("ai-review still says CHANGES_NEEDED after 3 rounds.", "rounds"), lambda run: self.engine.retry(run, "Waive it")),
+            ("a merge left open", lambda: self.stopped("A merge is still in progress in /w, so nothing was committed or pushed.", "conflict"), lambda run: self.engine.retry(run, "Waive it")),
+            ("an act that CI needs", lambda: self.stopped("CI needs something only a person can do. See fix-ci.md.", "question"), lambda run: self.engine.retry(run, "Waive it")),
             ("a prompt that can't start", lambda: self.stopped("tasks is blocked at Claude Code's trust prompt.", "question"), lambda run: self.engine.retry(run, "Waive it")),
         ):
             with self.subTest(name):
@@ -178,7 +190,7 @@ class Counts(Answered):
                 self.setUp()
                 run, question = self.queued(stop, first)
                 act(run)
-                self.assertEqual(pairs(self.prompt()), [(question, said) for said in words])
+                self.assertEqual(asks(self.prompt()), [(question, words)])
 
     def test_new_words_while_words_that_answered_nothing_wait_for_a_slot_dont_count(self):
         def old_budget():
@@ -199,11 +211,42 @@ class Counts(Answered):
 
     def test_a_question_answered_twice_has_both_in_order_and_one_sent_again_shows_once(self):
         run = self.gate()
-        self.log(*[{"by": "person", "asked": True, "repo": "repo", "key": "DE-1", "act": "approve", "question": q, "answer": a} for q, a in (("One?", "Yes"), ("Two?", "Red"), ("One?", "Yes"), ("Two?", "Red"), ("One?", "No"))])
+        self.log(*[{"by": "person", "asked": True, "repo": "repo", "key": "DE-1", "act": "approve", "stop": 1, "question": q, "answer": a} for q, a in (("One?", "Yes"), ("Two?", "Red"), ("One?", "Yes"), ("Two?", "Red"), ("One?", "No"))])
         self.engine.approve(run)
         said = self.prompt()
-        self.assertEqual(pairs(said), [("One?", "Yes"), ("Two?", "Red"), ("One?", "No")])
+        self.assertEqual(asks(said), [("One?", ["Yes", "No"]), ("Two?", ["Red"])])
         self.assertIn("the last one counts", said)
+
+    def calls(self, reason, code, *rounds):
+        """Stops at the same step with the same reason, each with what its report asks and what the person says to it."""
+        self.start()
+        for report, words in rounds:
+            run = self.run_()
+            if report:
+                stopcards.step_file(self.engine, run) or (self.kept() / f"{run.current['id']}.md").touch()
+                stopcards.step_file(self.engine, run).write_text(report, encoding="utf-8")
+            run.phase = ""
+            self.engine._park(run, reason, code)
+            self.engine.save(run)
+            self.engine.retry(run, words)
+
+    def test_two_calls_of_one_review_stay_apart_each_with_what_it_asked(self):
+        card = "## Decision\n\nAsk: {}\nWhy now: It blocks.\nOption 1: Yes. Safe.\nRecommendation: 1, as it holds.\n\n## Findings\n\nNone of this.\n\nVERDICT: NEEDS_YOU\n"
+        agreed = "Agreed, go with your recommendation"
+        rounds = [(card.format(f"Fix {name}?"), words) for name, words in (("F1", agreed), ("F2", "Leave it as it is"), ("F3", agreed))]
+        self.calls("The AI review needs your call. See ai-review.md.", "question", *rounds)
+        said = self.prompt()
+        self.assertEqual(asks(said), [(f"Ask: Fix {name}?\nWhy now: It blocks.\nOption 1: Yes. Safe.\nRecommendation: 1, as it holds.", [words]) for name, words in (("F1", agreed), ("F2", "Leave it as it is"), ("F3", agreed))])
+        self.assertIn("asked at its own time, even where two have the same words", said)
+
+    def test_a_conflict_holds_both_sides_from_its_report(self):
+        self.calls("A conflict needs your call: app.py. See fix-conflict.md.", "conflict", ("## Needs you\n\n- app.py: theirs adds v2, ours keeps v1.\n\n## Handover\n\n- None.\n\nVERDICT: NEEDS_YOU\n", "Keep theirs"))
+        self.assertEqual(asks(self.prompt()), [("- app.py: theirs adds v2, ours keeps v1.", ["Keep theirs"])])
+
+    def test_two_stops_with_the_same_words_and_no_report_stay_apart(self):
+        reason = "The work item needs clarifying before it can be built."
+        self.calls(reason, "question", ("", "Go on"), ("", "Use v2"), ("", "Go on"))
+        self.assertEqual(asks(self.prompt()), [(reason, ["Go on"]), (reason, ["Use v2"]), (reason, ["Go on"])])
 
     def test_a_pick_sent_again_after_a_kill_shows_once(self):
         run, real = self.gate(), self.engine.store.event
@@ -266,13 +309,13 @@ class NotThePersons(Answered):
                 self.assertEqual(self.prompt(), self.todays())
 
     def test_an_entry_with_no_sender_or_a_wrong_type_counts_as_none_and_the_check_starts(self):
-        good = {"by": "person", "asked": True, "repo": "repo", "key": "DE-1", "act": "answer", "question": "Which?", "answer": "v2"}
-        bad = [{k: v for k, v in good.items() if k != "by"}, *({**good, name: value} for name in good if name != "act" for value in (None, 5, ["person"], {})), [], None, 5]
+        good = {"by": "person", "asked": True, "repo": "repo", "key": "DE-1", "act": "answer", "stop": 1, "question": "Which?", "answer": "v2"}
+        bad = [{k: v for k, v in good.items() if k != "by"}, *({**good, name: value} for name in good if name != "act" for value in (None, 5.5, ["person"], {})), [], None, 5]
         self.start()
         self.log(*bad)
         self.assertEqual(self.prompt(), self.todays())
         self.log(*bad, good)
-        self.assertEqual(answers.settled(self.engine.store, self.run_()), [("Which?", "v2")])
+        self.assertEqual(answers.settled(self.engine.store, self.run_()), [("Which?", ["v2"])])
 
     def test_a_log_that_cant_be_read_starts_the_check_and_says_why(self):
         self.start()
@@ -299,7 +342,7 @@ class Rules(Answered):
             run = self.run_()
             for _ in range(self.pick.randint(1, 2)):  # sent again after a kill
                 answers.record(self.engine.store, run, "approve", words, "person", question, True)
-            self.assertEqual(answers.settled(self.engine.store, run), [(question, words)])
+            self.assertEqual(answers.settled(self.engine.store, run), [(question, [words])])
             said = second_check.prompt_added(self.engine, self.check, {})
             self.assertEqual(pairs(said), [(question, words)], said)
 

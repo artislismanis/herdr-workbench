@@ -197,7 +197,7 @@ class Interventions:
 
         if run.queued_at and run.stands == "working":  # the answer in the queue cleared the reason
             return run.queued_question
-        return run.reason if gate_pick.asks_person(run) else ""
+        return gate_pick.question_of(self, run) if gate_pick.asks_person(run) else ""
 
     def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "", who: str = "", picks: list[tuple[str, str]] | None = None, settles: str | None = None) -> None:
         """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals and the second check. `picks` gives the ask and the words of each card instead. A caller that has changed the stop gives what `_settles` said before that."""

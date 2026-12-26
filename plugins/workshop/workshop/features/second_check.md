@@ -25,13 +25,20 @@ These count as an answer:
 
 - Your pick or your words at the gate of a plan.
 - Your words where an agent or a review asks you, or the work item is unclear. A comment on the work item counts there too.
+- Your words where a conflict needs your call.
+- Your words where an agent can't move the branch onto the PR below it.
 
-A bare `approve`, `retry` or `override` does not count. Your words at a failed step don't count either. The same goes for a step with no rounds or budget left.
+A bare `approve`, `retry` or `override` does not count. At any other failed step, your words don't count. Nor do they at a step with no rounds or budget left. They don't count where CI needs you to act.
+
+### Where workshop finds your answers
 
 Workshop reads them from `answers.jsonl` in its state folder. An entry counts where `by` is `person` and `asked` is true. `asked` says the stop asked you something. Text of the Principal, the Operator, workshop or an agent never counts.
 
+Where a step stops for your call, the question is what its report asks. That is the text under `## Decision`, or else under `## Needs you`. With neither, it is the reason of the stop.
+
+Two stops are two questions, even with the same words. Where your answers settle one point in two ways, the later one counts. That holds for new words with `retry` or `send-to` while your first answer waits for a free slot.
+
 - Answers from before a restart still count.
-- Where you answered one question twice, the last answer counts. Your words with `retry` or `send-to` count as one while your first answer waits for a free slot.
 - Where a question names a hidden test, workshop puts a fixed line in its place.
 - With no such answer, the prompt has no extra text.
 - Where workshop can't read the file, the check starts with no answers and logs `check_failed`.

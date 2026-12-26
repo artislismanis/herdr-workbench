@@ -11,7 +11,9 @@ from ..card import SETTLES, SETTLES_IF, STARTS, STARTS_IF, Card, joined, parse
 from ..engine import Engine
 from ..engine_base import STOPS, at_gate, counted, delivers, listed, sharing
 from ..pipeline import contract_text
-from ..reason_codes import kind_of, own_code
+from ..reason_codes import CONFLICT_CALLS, kind_of, own_code, stopped_as
+from ..review import section
+from ..stopcards import stop_report
 from ..store import Run, read_state
 from ..workstreams import talked
 from . import asks, question_guard
@@ -79,7 +81,15 @@ def asks_person(run: Run) -> bool:
     kind = stops.kind(run)
     if kind in (stops.GATE, stops.OPEN_GATE):
         return counts(run, run.current)
+    if kind == stops.FAILURE:
+        return stopped_as(run, "conflict") and run.reason.startswith(CONFLICT_CALLS)
     return kind in (stops.QUESTION, stops.REVIEW_QUESTION) or kind == stops.STEP_QUESTION and kind_of(run.reason, own_code(run)) == "question"
+
+
+def question_of(engine: Engine, run: Run) -> str:
+    """What a stop that asks the person puts to them. A step that ended with a call has the same reason each time, so what its report asks stands in for it."""
+    said = stop_report(engine, run)[1] if run.stands == "stop" else ""
+    return "\n".join(section(said, "decision") or section(said, "needs you")) or run.reason
 
 
 def approve(engine: Engine, cfg: dict[str, Any], run: Run, words: str) -> Run:
