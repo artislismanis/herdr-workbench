@@ -736,6 +736,9 @@ class FakeTools:
     def limited(self, work, since):
         return self.hit_limit or bool(self.resets) or transcripts.limited(work, since)  # a test that writes a transcript reads it
 
+    def replied(self, work, since):
+        return transcripts.replied(work, since)
+
     api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
 
     def api_error(self, work, since):

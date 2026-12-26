@@ -439,6 +439,8 @@ class Steps:
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
+                if run.deadline_from and not step.get("verdict"):  # a step with a verdict still counts it
+                    run.deadline_from += self.clock() - run.started_at
                 run.started_at = self.clock()
             if now - run.started_at - self.tools.in_line(work, run.started_at, now) > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.", "broken")
@@ -550,8 +552,9 @@ class Steps:
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
-        report = self._report(run, step)
-        if self._asks(run) or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+        begun = not step.get("verdict") and self._report(run, step).exists()
+        own_turn = begun and run.resumes_at and self.tools.replied(Path(run.worktree), run.started_at)  # you typed in its pane, and it finished between two looks
+        if self._asks(run) or self._diagnosed(run, step) or own_turn or step.get("verdict") and self._agreed(run, step):
             self._end_wait(run)
             return False
         if run.resumes_at:
@@ -576,6 +579,10 @@ class Steps:
         run.hold_back(f"The usage limit cut {step['id']} off, so it goes on after the reset, from {resumes.strftime(day + '%H:%M')}.", "usage")
         self.store.event(run, "limit", reason=run.held, reason_code=run.reason_code)
         return True
+
+    def _half_written(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether the limit cut the agent off with a report begun that no verdict can show is whole: docs/reference/safety.md, Limits."""
+        return not step.get("verdict") and self._report(run, step).exists() and self.tools.limited(Path(run.worktree), run.started_at)
 
     def _end_wait(self, run: Run) -> None:
         """Only a step about to start looks at the throttle's hold again, so a wait clears its own."""
@@ -1251,6 +1258,9 @@ class Steps:
             return
         if self._check_premise(run, step):
             return
+        if self._half_written(run, step):  # the limit would refuse any new turn too
+            denied = self._attempt_over(run, step)
+            raise Park(f"{step['id']} was cut off by the usage limit with its report begun, so {self._report(run, step).name} can be half done. Retry it after the reset.", "report", denied=denied)
         if pre_existing.begins(self, run, step):
             return
         if told := self._check_blocking(run, step):
@@ -1287,7 +1297,10 @@ class Steps:
             return
         if plan_clash.stops(self, run, step):  # called here and not as a hook, as a hook that fails would let the run go on to its build
             return
-        # Done with this attempt: if it stops below, a resume runs the step afresh.
+        return self._attempt_over(run, step)
+
+    def _attempt_over(self, run: Run, step: dict[str, Any]) -> bool:
+        """Lets the step's agent go, and says whether it was denied a call. If the step stops after this, a resume runs it afresh."""
         run.phase = ""
         if step["id"] != "restack":  # it goes in front of the step that still has to hear this
             run.edit_told = ""

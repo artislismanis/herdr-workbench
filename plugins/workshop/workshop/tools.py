@@ -1563,6 +1563,9 @@ class Tools:
     def limited(self, work: Path, since: float) -> bool:
         return transcripts.limited(work, since)
 
+    def replied(self, work: Path, since: float) -> bool:
+        return transcripts.replied(work, since)
+
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
         return transcripts.api_error(work, since)
 

@@ -282,4 +282,10 @@ The Usage tab shows how that went. It leads with charts: the 5h limit used and s
 
 An agent step the 5h or weekly limit cuts off before its report doesn't stop. The run shows why it's held, waits for the reset it names, which for the weekly limit can be days off, then tells the same agent to carry on, once. The wait doesn't count against the step's time limit, and typing in the agent's pane ends it. The cut-off is read from Claude Code's refusal record in the agent's transcript, or from its own "Usage limit reached" notice there when it wrote no refusal, never from the screen, the status line or what the agent says. A second cut-off of the step stops it. Talks with you aren't touched.
 
+`build` has no verdict line to say its report is whole. A step of your own can lack one too. Cut off with its report begun, such a step isn't done:
+
+- It waits for the reset, as it does with no report.
+- It stops where Claude Code gives no reset time to wait for. That reason, and the one at a second cut-off, say the report was begun.
+- It is done once a later turn ends without a cut-off. The report can stay as it was, and a turn you start in its pane counts.
+
 Workshop also waits out [GitHub's hourly limit](../../plugins/workshop/workshop/features/github_limit.md) by itself.
