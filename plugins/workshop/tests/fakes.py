@@ -162,6 +162,12 @@ class FakeThrottle:
     def hold_new(self, active):
         return self.held
 
+    def used_now(self, window):
+        return 100
+
+    def fallen(self, cut):
+        return False
+
     def snapshot(self):
         return {"5h": 10, "7d": 20}
 
@@ -730,6 +736,11 @@ class FakeTools:
 
     def cut_off(self, work, since):
         return self.resets
+
+    window = "seven_day"  # the one that cut it off
+
+    def cut_window(self, work, since):
+        return self.window if self.resets else transcripts.cut_window(work, since)
 
     hit_limit = False  # the last turn ended on a limit notice that gives no reset
 

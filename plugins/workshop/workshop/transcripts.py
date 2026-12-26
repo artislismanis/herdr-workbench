@@ -509,6 +509,16 @@ def cut_off(work: Path, since: float) -> float:
     return reset if reset is not None and within(reset, at, LENGTHS["5h"]) else 0
 
 
+def cut_window(work: Path, since: float) -> str:
+    """Which window that cut-off is of, by its name in the refusal. A notice with no refusal is the 5h window's."""
+    _, found, reply = last_said(work, since)
+    noticed = limit_notice(found) == REACHED
+    named = reply if noticed else found
+    if refusal(named):
+        return named["apiErrorParams"]["rate_limit_info"]["rateLimitType"]
+    return "five_hour" if noticed else ""
+
+
 def refusal(found: dict[str, Any]) -> float:
     """The reset a refused reply gives, if it is the 5h or weekly limit's."""
     limit = fields(fields(found.get("apiErrorParams")).get("rate_limit_info"))

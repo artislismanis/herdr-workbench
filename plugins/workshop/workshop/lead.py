@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from . import answers, leaks, learn
 from .engine import STOPS, Engine
 from .learn import add_decision
 from .pipeline import workflow_files, workflow_source
-from .engine_base import RETRY_AFTER
+from .engine_base import RETRY_AFTER, WAITING
 from .reason_codes import PERSON, UNKNOWN, at_round_cap, own_code, refused
 from .review import finding_blocks, findings
 from .said import PERSON as BY_PERSON
@@ -257,7 +258,7 @@ def write(files: Path, seen: dict[str, Any]) -> None:
     """The steps and reasons it has retried, the retries at the cap and the resets a resume ran for outlast each look."""
     earlier = seen_of(files)
     retried = earlier.get("retried", []) + seen.pop("also_retried", [])
-    write_json(files / LEAD, {key: earlier[key] for key in ("resumed", "capped") if key in earlier} | seen | {"retried": retried})
+    write_json(files / LEAD, {key: earlier[key] for key in ("resumed", "early", "capped") if key in earlier} | seen | {"retried": retried})
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
@@ -268,7 +269,7 @@ def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 
 def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, Any] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
-    if set_aside(engine, run):
+    if set_aside(engine, run) or engine._asks(run):  # `act` would drop a retry from this look
         return None
     if capped(engine, run):
         return consult_capped(engine, run, settings)
@@ -348,35 +349,62 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
 
 def resume_at(engine: Engine, run: Run) -> float:
     """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one where the transcript ends on the limit and the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset, or where a rule stopped the step."""
-    if "resume" not in engine.acts or not stopped(run) or run.current is None or run.current["kind"] != "agent" or not run.worktree or own_code(run) == "rule":
-        return 0.0
-    seen = seen_of(engine.store.files(run))
+    return _held_reset(engine, run).get("at", 0.0)
+
+
+def _stopped_at_menu(engine: Engine, run: Run) -> bool:
+    """A second cut-off at the limit menu stops as a prompt does, which `stopped` leaves to you."""
+    return run.stands == "stop" and WAITING in run.reason and not run.current.get("interactive") and engine._at_limit_menu(run, run.step_agent or run.agent)
+
+
+def _held_reset(engine: Engine, run: Run) -> dict[str, Any]:
+    """The reset a stop on the limit waits for, with the cut-off's window and figure. Empty where it waits for none."""
+    if "resume" not in engine.acts or run.current is None or run.current["kind"] != "agent" or not run.worktree or own_code(run) == "rule" or not (stopped(run) or _stopped_at_menu(engine, run)):
+        return {}
+    work, seen = Path(run.worktree), seen_of(engine.store.files(run))
     held = seen.get("resume", {})
-    if held.get("since") == run.started_at:
-        at = held["at"]
-    else:
-        work, (used, left) = Path(run.worktree), engine.throttle.pace()["7d"]
+    if held.get("since") != run.started_at:
+        used, left = engine.throttle.pace()["7d"]
         week = engine.clock() + left if used >= 100 and engine.tools.limited(work, run.started_at) else 0.0
-        reset = max(engine.tools.cut_off(work, run.started_at), week)
-        at = reset + RETRY_AFTER if reset else 0.0
-    return 0.0 if at in seen.get("resumed", []) else at
+        if not (reset := max(engine.tools.cut_off(work, run.started_at), week)):
+            return {}
+        window = "seven_day" if week else engine.tools.cut_window(work, run.started_at)
+        held = {"since": run.started_at, "at": reset + RETRY_AFTER, "cut": {"window": window, "used": engine.throttle.used_now(window), "at": engine.clock()}}
+    elif "cut" not in held:  # saved before workshop kept the figure, which counts as 100
+        held = held | {"cut": {"window": engine.tools.cut_window(work, run.started_at), "used": 100, "at": run.started_at}}
+    return {} if not held["at"] or held["at"] in seen.get("resumed", []) else held
+
+
+def act(engine: Engine, run: Run, marks: dict[str, Any], log: Callable[[], None], said: str, name: str, **how: Any) -> Run:
+    """The one way the Operator sets a stopped run going, called under the lock. A retry would answer an open question, so that run stays yours and nothing is marked as done."""
+    if engine._asks(run):
+        return run
+    write(engine.store.files(run), marks)
+    log()
+    try:
+        return engine.retry(run, said, person=False, **how)
+    except STOPS as failed:  # one run's retry never stops the tick for the rest
+        engine.store.event(run, "check_failed", reason=f"{name}: {failed}")
+        return engine.store.load(run.repo, run.key)
 
 
 def resume(engine: Engine, run: Run) -> Run:
-    """Runs the step again once its reset has passed and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
+    """Runs the step again once its reset has passed, or came early, and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed. A pane read with no answer leaves the stored record as it was."""
     if set_aside(engine, run) or not (at := resume_at(engine, run)):
         return run
     files = engine.store.files(run)
-    write(files, seen_of(files) | {"resume": {"since": run.started_at, "at": at}})
-    if engine.clock() < at or engine.throttle.hold_steps():
+    seen, held = seen_of(files), _held_reset(engine, run) | {"since": run.started_at, "at": at}
+    write(files, seen | ({"resume": held} if "cut" in held else {}))
+    early = engine.clock() < at
+    if early and (seen.get("early") == run.started_at or not engine.throttle.fallen(held.get("cut", {}))) or engine.throttle.hold_steps():
         return run
-    write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
-    engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
-    try:
-        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False, who="Workshop")
-    except STOPS as failed:  # one run's resume never stops the tick for the rest
-        engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
-        return engine.store.load(run.repo, run.key)
+    # An early start has a mark of its own, so it doesn't use up the planned reset.
+    marks = seen_of(files) | ({"early": run.started_at} if early else {"resumed": [*seen.get("resumed", []), at]})
+
+    def log() -> None:
+        engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
+
+    return act(engine, run, marks, log, "The usage limit has reset, so the step runs again.", "lead resume", attempt=False, who="Workshop")
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
@@ -393,18 +421,18 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
         engine.store.event(run, "lead_left", suggest=seen["suggest"])
         return run
     at_cap = "stop" in seen
-    write(files, seen | ({"capped": seen_of(files).get("capped", 0) + 1} if at_cap else {"also_retried": [f"{step}:{learn._kind(run.reason, own_code(run))}"]}))
-    engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
+
+    def log() -> None:
+        engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
+        if at_cap:
+            engine.store.event(run, "lead_acted", act="fix", step=step)
+
     if at_cap:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
-        engine.store.event(run, "lead_acted", act="fix", step=step)
-        said = f"The Operator: {note}"
+        marks, said = {"capped": seen_of(files).get("capped", 0) + 1}, f"The Operator: {note}"
     else:
+        marks = {"also_retried": [f"{step}:{learn._kind(run.reason, own_code(run))}"]}
         said = " ".join(part for part in (f"The Operator: {seen['suggest']}", note) if part)
-    try:
-        return engine.retry(run, said, person=False, posted=found.get("posted"), who="The Operator")
-    except STOPS as failed:  # one run's retry never stops the tick for the rest
-        engine.store.event(run, "check_failed", reason=f"Operator retry: {failed}")
-        return engine.store.load(run.repo, run.key)
+    return act(engine, run, seen | marks, log, said, "Operator retry", posted=found.get("posted"), who="The Operator")
 
 
 def look(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:

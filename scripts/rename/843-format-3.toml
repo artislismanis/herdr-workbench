@@ -1,0 +1,29 @@
+# Names of the step to format 3 that `ROWS` in saved_names.py can't hold. docs/reference/run-files.md, Moving saved runs to the new names.
+
+# Files in the folder of a run, each by its whole name.
+[saved.format_3_files]
+"ticket.json" = "work-item.json"
+
+# The value of a key in the config, as `key=old value`. A value can have another new name under another key.
+[saved.config_values]
+"prepare=prepare" = "large"
+"prepare=prepare-medium" = "medium"
+"pipeline=prepare" = "large"
+"pipeline=prepare-medium" = "medium"
+"prepare_pipeline=prepare" = "large"
+"prepare_pipeline=prepare-medium" = "medium"
+"medium_pipeline=prepare" = "large"
+"medium_pipeline=prepare-medium" = "medium"
+"review_pipeline=prepare" = "large"
+"review_pipeline=prepare-medium" = "medium"
+"reply_pipeline=prepare" = "large"
+"reply_pipeline=prepare-medium" = "medium"
+"ci_pipeline=prepare" = "large"
+"ci_pipeline=prepare-medium" = "medium"
+"conflict_pipeline=prepare" = "large"
+"conflict_pipeline=prepare-medium" = "medium"
+
+# Your own pipelines, by the name of the file.
+[saved.config_files]
+"prepare" = "large"
+"prepare-medium" = "medium"

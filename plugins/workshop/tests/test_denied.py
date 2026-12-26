@@ -213,6 +213,7 @@ class KeptIn(Logged):
         run = self.asks(self.start(), "Is it right?")
         run = lead.look(self.engine, run, {})
         self.assertIn("Never tell an agent to get round a denial", self.tools.asked[-1]["prompt"])
+        (self.engine.store.files(run) / "ask.md").unlink()
         run.stands, run.reason = "stop", "tasks failed: a test hung"
         lead.look_stopped(self.engine, run, {})
         self.assertIn("never tells the step to get round a denial", self.tools.asked[-1]["prompt"])

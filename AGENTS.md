@@ -20,7 +20,7 @@ uvx ruff@0.17.6 check --select F821 plugins/workshop
 ```
 
 - `./lint.sh` runs the docs lint too, so it needs `uv`. Given file names it checks only those shell scripts. The line after it runs the docs lint alone.
-- Bats tests use a throwaway `HOME` and temp git repos. A real install is tried on a throwaway distro, not the person's daily one (`README.md`, "Develop").
+- Bats tests use a throwaway `HOME` and temp git repos. A real install is tried on a throwaway distro, not the person's daily one (`CONTRIBUTING.md`, "Develop").
 - The replay is the free eval lane: the real engine, with stand-in agents and recorded `gh` answers. `--case pr-closed` runs one case.
 
 ## Paid evals

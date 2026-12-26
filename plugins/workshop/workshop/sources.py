@@ -369,7 +369,9 @@ class GitHubSource:
         # The claimed label is what stops the next tick picking it up again.
         claimed = f"{self.label}-claimed"
         run("gh", "label", "create", claimed, "--force", cwd=self.repo)
-        run("gh", "issue", "edit", key, "--add-label", claimed, "--remove-label", self.label, cwd=self.repo)
+        # gh refuses to take off a label the repo doesn't have, and a work item started by hand may never have had it.
+        removals = [arg for name in self.labels(key) if name.lower() == self.label.lower() for arg in ("--remove-label", name)]
+        run("gh", "issue", "edit", key, "--add-label", claimed, *removals, cwd=self.repo)
 
     def report(self, key: str, text: str) -> None:
         run("gh", "issue", "comment", key, "--body", text, cwd=self.repo)

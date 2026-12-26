@@ -46,7 +46,7 @@ An analysis run can hold `page/`, with an `index.html` and its files. It is the 
 
 ## The format number of a run
 
-The state of each run is in `~/.local/state/workshop/runs/<repo>--<key>.json`, beside its folder. `format` in that file says which shape it has. A file without it has format 1, with the old words. `scripts/move_state.py` moves such files to format 2.
+The state of each run is in `~/.local/state/workshop/runs/<repo>--<key>.json`, beside its folder. `format` in that file says which shape it has. A file without it has format 1, with the old words. Workshop reads format 2. `scripts/move_state.py` moves files in format 1 or 2 to format 3.
 
 Workshop refuses a file whose `format` it does not know. The error gives the path and says to run `workshop update`. `workshop board` keeps that error on screen until you press a key.
 
@@ -71,11 +71,17 @@ Each rename adds a row to `ROWS` in that file. A row holds the file, the saved n
 - `Row("workstreams/*/record.json", "tickets.*.ticket", "work_item")` is a key deep in a state file. The path has the saved names, and `*` stands for each item.
 - `read_only=True` marks an old name that workshop reads and never writes. Where two old names become one, give each a row and mark all but one.
 
+`scripts/move_state.py` reads the same rows to move the files to format 3. A row for a file that it doesn't move fails `test_move_state_format_3.py`. Add the file to `STATES` in the script.
+
 Workshop writes `audit.jsonl` by the rows for events. Code that opens a saved file without the `Store` calls `reader` or `writer` itself. `focus.py`, `catch_up.py`, `followups.py` and `otel.py` do. `old-faults.json` holds a list, and its row starts with `*`.
 
 ## Moving saved runs to the new names
 
-`scripts/move_state.py` moves saved runs and events to the names in `scripts/rename/`. With no flag it prints each change and writes nothing. `--apply` makes the move.
+`scripts/move_state.py` moves the saved files to format 3 in one run, from format 1 or 2. The names come from `scripts/rename/` and from `ROWS` in `saved_names.py`. With no flag it prints each change and writes nothing. `--apply` makes the move.
+
+`--apply` refuses until #1315 (Switch the saved files to the new names and drop the old) has merged. Both the `store.py` beside it and `origin/main`, as last fetched, must have `FORMAT = 3`. Where git gives no answer it refuses too. Run it with no flag to see if `--apply` would refuse.
+
+A machine with files in format 1 must keep its old code until #1315 has merged. The code until then reads format 2 alone. The script always moves files on to format 3, which that code refuses.
 
 An older workshop refuses the moved files, so the code with the new names has to be there first. `otel.json` says how far into `events.jsonl` the sends to your telemetry store have got. The move changes the size of lines in that log. It corrects `otel.json` to match, so each event goes out once.
 
@@ -86,19 +92,35 @@ Do this once on each machine, in the checkout that `workshop` is installed from:
 1. Settle the merge offer of each second AI review. The move changes the time on its report, so workshop would refuse the offer.
 2. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`.
 3. Run `systemctl --user is-active workshop-tick.service` until it says `inactive`. Close the board, the Principal and each agent, idle ones too.
-4. Get the new script without the new code: `git fetch origin main`, `mkdir -p ~/.cache/new-names` and `git archive origin/main scripts | tar -x -C ~/.cache/new-names`.
-5. Run `python3 ~/.cache/new-names/scripts/move_state.py | grep "^Change by hand"`. Make each change it lists.
+4. Get the new script and its table without the new code: `git fetch origin main`, `mkdir -p ~/.cache/new-names` and `git archive origin/main scripts plugins/workshop/workshop/saved_names.py | tar -x -C ~/.cache/new-names`.
+5. Run `python3 ~/.cache/new-names/scripts/move_state.py | grep "^Change by hand"`. Make each change it lists. It prints no other text from the file, as that can be a token.
 6. The script reads no plain text. Look for old step names in each `workflow.md` and prompt of your own.
 7. Run step 5 again. It prints nothing once the config is right.
 8. Run `workshop update`. If it says `Went back to`, the old code is still there. Fix what it names and run it again.
 9. Run `systemctl --user stop workshop-sample.timer` again, as the update starts that timer.
-10. Run `python3 scripts/move_state.py`. Go on only if it prints neither `Stop these` nor `Change by hand`.
+10. Run `python3 scripts/move_state.py`. Go on only if it says `the lock on --apply is off`, and prints neither `Stop these` nor `Change by hand`.
 11. Run `python3 scripts/move_state.py --apply`. After a cut-off, run it again.
 12. Run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
 
+## What stops a move
+
+The script names each of these and writes nothing:
+
+- A link, half a line in `events.jsonl`, or a run or state file that is empty or cut off. The script skips a missing file. It leaves a damaged `otel.json` or `wait-*.json` as it is.
+- A new name that another file has, such as `work-item.json` beside `ticket.json`.
+- Two keys in one place that would become one.
+- A format it doesn't know. Run files in both format 1 and 2 stop it too, where there is no `moved.json`.
+- Half a move to format 2. Run the `--undo` command that the script prints, then start again.
+
+## The format of the log in a move
+
+`events.jsonl` has no format number. With `moved.json` there, the log is format 2. With no `moved.json`, the run files decide. With no run file, a line from format 1 decides, such as `parked`. Any other log is format 2.
+
 ## Undoing a move
 
-`scripts/move_state.py --undo <backup>` puts the backup of the last move back. `<backup>` is the path that the move printed. With no `--apply` it prints each file and changes nothing.
+`scripts/move_state.py --undo <backup>` puts the backup of the last move back. `<backup>` is the path that the move printed. With no `--apply` it prints each file and changes nothing. An undo is never locked.
+
+An undo also puts back the `moved.json` from before that move. After it you can undo an earlier move to format 2.
 
 1. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`. Close the board, the Principal and each agent, idle ones too.
 2. Run the script with `--undo <backup>`. It lists what it would put back, save and remove.
@@ -115,14 +137,25 @@ The undo takes out what came after the move. It first saves these in `after-move
 - Each line that `events.jsonl` gained, in `new-events.jsonl`. If someone edited the lines from before, the undo saves the whole log.
 - Each moved file that has changed since.
 - Each file made since at the old path of a moved file.
-- Each run file made since, apart from those in format 1. The old workshop can read those, so they stay.
-- `otel.json`, where it has changed since. The file stays, corrected to match the old log.
+- Each run file made since, apart from those in the format from before the move. The old workshop can read those, so they stay.
+- Each `work-item.json` or other state file made since a move to format 3, such as `sizes.json`.
+- `otel.json` and each `wait-*.json` made or changed since. These stay, corrected to match the old log.
 
 Any other report made since stays. A deleted `otel.json` stays gone, as an old copy sends events twice.
 
 ## Names, paths and events in a move
 
-The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. Its event does too. The reason of a drop is what a person typed, so only the paths in it change. In `events.jsonl` each line keeps its place.
+The step to format 3 takes the names of fields and values from `ROWS`. It takes the names of files from `scripts/rename/`. It also merges [the two lines of a no](#two-lines-for-one-no-in-a-move). It moves these:
+
+- Each run file, `events.jsonl`, `otel.json` and each `wait-*.json`
+- `ticket.json` in the folder of a run, which becomes `work-item.json`. Each path to it in a report changes too
+- `sizes.json`, `follow-ups.json`, `leftovers.json` and `landed.json`
+- `old-faults.json` in the folder of a run
+- `record.json` and `reconcile.json` of the workstreams
+
+`audit.jsonl` and `audit.json` stay as they are. Each entry holds the hash of the one before. A change would look like tampering.
+
+Files in format 1 first go through the step to format 2. The rest of this section is about that step. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. Its event does too. The reason of a drop is what a person typed, so only the paths in it change. This step drops no line of `events.jsonl`.
 
 The events `parked` and `waiting` become `held`. A new field on each moved line, `held_as`, says what it was. The figures need it to count each kind apart.
 
@@ -134,7 +167,19 @@ The events `parked` and `waiting` become `held`. A new field on each moved line,
 
 The field `brief_changed` of a run becomes `work_item_changed`. In an event, `ticket` becomes `work_item` and `tickets` becomes `work_items`. The name of the pipeline `ticket` stays the same.
 
-A `rejected` event keeps its name. The script lists the other state files that hold an old name, and leaves them alone.
+The script lists the other state files that hold an old name, and leaves them alone.
+
+## Two lines for one no in a move
+
+A no at a gate can leave two lines in `events.jsonl`: a `rejected` and then a `sent_to`. The move makes such a pair one `sent_to` line. In a pair, the `sent_to` is the next line of the same run. Its verdict is `REJECTED`.
+
+The merged line goes in the place of the first. It has each field of the `sent_to`. It takes the `note` of the `rejected` where the `sent_to` has none. The `by` of the `rejected` becomes `who`, where `who` is empty. A `rejected` with no pair stays a line of its own.
+
+A place in `otel.json` says how far the sends have got. One between the two lines goes ahead of the merged line. That line then goes out. Lines of other runs can lie between the two as well. Where those have gone out, the merged line takes the place of the second. They would go out twice otherwise.
+
+The count `rejected` in `otel.json` is something else, and stays.
+
+`read` in each `wait-*.json` is the count of events that `workshop wait` has read. A merged pair makes one event of two. The move takes one off for each pair that the wait has read past. An undo puts it back. Without that, the Principal or a Lead would miss new events or hear old ones again.
 
 ## Send-backs in a move
 
@@ -150,9 +195,9 @@ An `unknown` line is your own no or a note that asked for new hidden tests. The 
 
 ## The backup of the move
 
-The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move. `kept` lists the reports that the move left alone.
+The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move. `kept` lists the reports that the move left alone, and each `work-item.json` from before it. `format` is the one it moves to, and `from` the one before. `merged` lists each pair by its line numbers. `others` lists the new names of files in the folder of a run, such as `work-item.json`. An undo looks for those names, as it reads no table.
 
-`moved.json` in the state folder says when the move ended. With that file there, `--apply` changes nothing.
+`moved.json` in the state folder says when the move ended and which `format` it reached. With format 3 there, `--apply` changes nothing. One with no format is from a move to format 2. A move to format 3 keeps a copy of it in its own backup, and an undo puts that back.
 
 `undo.json` marks an undo that has begun. The script makes no move until that undo has ended. The backup stays after an undo, with `undone.json` in it. A later move then makes its own backup.
 

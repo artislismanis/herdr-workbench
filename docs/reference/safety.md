@@ -289,4 +289,8 @@ An agent step the 5h or weekly limit cuts off before its report doesn't stop. Th
 - It is done once a later turn ends without a cut-off. The report can stay as it was, and a turn you start in its pane counts.
 - Where a read-only step changed files, workshop puts them back before the wait or the stop. It puts nothing back after a commit, or in the checkout of a PR. Nor does it after an edit to a file already changed. In all three cases the run stops at once and says the step changed files.
 
+An early reset ends the wait too. Only a reading the tick takes itself counts, never the saved figures. The window that cut the step off must read under 100%. It must also read lower than at the cut-off. A figure under 90% at the cut-off counts as 90%. It is old or from after a reset. A hold on new agent steps keeps the step waiting all the same.
+
+Claude Code can show a menu at the limit, and herdr calls that pane blocked. Where the transcript ends on the limit, workshop waits there too. `prompt_minutes` does not stop this first wait. Nor does a report the agent has begun. An open question from the agent does stop it. Only you can answer that question. Workshop sends the menu no key and no text. When the wait ends, it closes that session. It starts the step in a new one and tells the new agent why.
+
 Workshop also waits out [GitHub's hourly limit](../../plugins/workshop/workshop/features/github_limit.md) by itself.

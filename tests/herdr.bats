@@ -334,3 +334,41 @@ STUB
   install --check
   [ "$status" -ne 0 ]
 }
+
+@test "the install page has every path the install writes" {
+  page="$REPO_ROOT/docs/reference/install.md"
+  install --dry-run
+  [ "$status" -eq 0 ]
+  paths="$(sed -nE 's/\x1b\[[0-9;]*m//g; s/^  would (write|link|trust) (\/[^ ]+).*/\2/p' <<<"$output")"
+  [ "$(wc -l <<<"$paths")" -gt 30 ]
+  while read -r path; do
+    case "$path" in
+      "$HOME/.config/herdr/bin/"*) name="${path##*/}" ;;
+      "$HOME/.config/systemd/user/"*.timer) name="${path##*/}" ;;
+      *) name="~${path#"$HOME"}" ;;
+    esac
+    grep -qF "\`$name\`" "$page" || { echo "$name is not in $page"; return 1; }
+  done <<<"$paths"
+}
+
+@test "the install page has each step of the install that has no path of its own" {
+  page="$REPO_ROOT/docs/reference/install.md"
+  # shellcheck source=pins
+  source "$REPO_ROOT/pins"
+  install --dry-run
+  [ "$status" -eq 0 ]
+  steps="$(sed -nE 's/\x1b\[[0-9;]*m//g; /^  would (write|link|trust) \//d; s/^  would //p' <<<"$output")"
+  while IFS='|' read -r step row; do
+    grep -qF "$step" <<<"$steps" || { echo "the dry run lacks: $step"; return 1; }
+    grep -qF "$row" "$page" || { echo "$row is not in $page"; return 1; }
+    steps="$(grep -vF "$step" <<<"$steps" || true)"
+  done <<ROWS
+set diffSidebarOpen|\`diffSidebarOpen\`
+run herdr integration install claude|\`herdr integration install claude\`
+install $WORKTRUNK_PLUGIN at|(https://github.com/$WORKTRUNK_PLUGIN)
+install $HUNKDIFF_PLUGIN at|(https://github.com/$HUNKDIFF_PLUGIN)
+install $ANNOTATE_PLUGIN at|(https://github.com/$ANNOTATE_PLUGIN)
+link the workshop plugin|\`herdr plugin link\`
+ROWS
+  [ -z "$steps" ] || { echo "no row is checked for: $steps"; return 1; }
+}

@@ -512,14 +512,17 @@ class MissingTool(Bench):
 class DocsAskForTheMinimums(unittest.TestCase):
     """Done line 11, the parts a test can read. A person judges the wording."""
 
-    def test_readme_opening_asks_for_each_tool_at_its_minimum(self):
-        text = (ROOT / "README.md").read_text()
-        opening = next(block for block in text.split("\n\n") if block.strip() and not block.startswith("#"))
-        self.assertNotIn("as pinned binaries in `~/.local/bin`", opening)
-        for word in ("herdr", "hunk", "gh", "PATH"):
-            self.assertRegex(opening, rf"\b{word}\b")
-        self.assertRegex(opening, r"worktrunk|\bwt\b")
-        self.assertRegex(opening, re.compile(r"minimum|oldest|or newer|or later|or above", re.I))
+    def test_install_page_lists_each_tool_at_its_minimum(self):
+        text = (ROOT / "docs/reference/install.md").read_text()
+        tools = text.partition("\n## Tools\n")[2].partition("\n## ")[0]
+        self.assertNotIn("as pinned binaries in `~/.local/bin`", tools)
+        for word in ("herdr", "hunk", "gh", "PATH", "git", "jq", "Python 3.11"):
+            self.assertRegex(tools, rf"\b{word}\b")
+        self.assertRegex(tools, r"worktrunk|\bwt\b")
+        self.assertRegex(tools, re.compile(r"minimum|oldest|or newer|or later|or above", re.I))
+        rows = [line for line in tools.splitlines() if line.startswith("|")]
+        for tool, version in pinned().items():
+            self.assertTrue(any(re.search(NAMED[tool], row) and f"| {version} |" in row for row in rows), f"no row gives {tool} the minimum {version} from pins")
 
     def test_doctor_row_in_commands_names_the_version_check(self):
         row = next(line for line in (ROOT / "docs/reference/commands.md").read_text().splitlines() if line.startswith("`workshop doctor"))
