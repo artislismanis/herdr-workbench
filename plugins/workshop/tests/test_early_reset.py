@@ -113,6 +113,36 @@ class AWaitEndsEarly(EarlyReset):
         run = self.beat(0, five=10)
         self.assertEqual((run.wake_at, run.phase, self.sent()[sent:]), (0.0, "prompted", ["start_agent", "prompt"]))
 
+    def test_no_way_out_of_a_wait_of_days_counts_against_the_deadline(self):
+        for path in ("idle", "blocked", "gone", "typed"):
+            for planned in (False, True):
+                with self.subTest(path=path, planned=planned):
+                    self.setUp()
+                    self.start()
+                    self.tools.statuses[AGENT] = "working"
+                    self.beat(50)
+                    self.now += 25 * 60
+                    self.cut("blocked" if path == "blocked" else "idle", run=self.engine.store.find("DE-1"))  # 35 of the 90 minutes to its deadline are gone
+                    cut_at = self.now
+                    if path == "gone":
+                        self.tools.statuses[AGENT] = "gone"
+                        self.beat(100)
+                    self.beat(100, minutes=2880)
+                    if path == "typed":
+                        self.tools.statuses[AGENT] = "working"
+                    if planned:
+                        self.now = MONDAY + RETRY_AFTER
+                        self.throttle.limits["weekly_pace_stop"] = 1  # a hold after the reset is part of the wait
+                        self.beat(99, minutes=0)
+                        self.assertTrue(self.throttle.hold_steps())
+                        self.throttle.limits["weekly_pace_stop"] = 1000
+                    self.tools.lined = [(cut_at, self.now + 300)]  # a suite in line all through the wait, which must not come off twice
+                    run = self.beat(0)
+                    self.assertEqual((run.stands, run.phase, run.resumes_at, run.wake_at), ("working", "prompted", 0.0, 0.0), run.reason)
+                    self.tools.statuses[AGENT] = "unknown"
+                    self.assertEqual(self.beat(0, minutes=54).stands, "working", self.engine.store.find("DE-1").reason)
+                    self.assertIn("passed its deadline of 90 minutes", self.beat(0, minutes=2).reason)
+
     def test_99_that_stays_99_or_no_figure_for_the_window_waits_for_the_planned_reset(self):
         self.cut(week=99)
         self.usage(98, MONDAY)  # what only the status line wrote

@@ -439,7 +439,7 @@ class Steps:
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
-                run.started_at = self.clock()
+                self._wait_off_deadline(run)
             if now - run.started_at - self.tools.in_line(work, run.started_at, now) > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.", "broken")
             if said == "working":  # one waiting on its own background work holds still by design
@@ -570,9 +570,7 @@ class Steps:
                 run.limit_cut["replace"], run.phase = step["id"], ""
             elif status != "working":
                 self._new_turn(run, agent, CUT_OFF)
-            if run.deadline_from:
-                run.deadline_from += self.clock() - run.started_at  # set when the cut-off began
-            run.started_at = self.clock()
+            self._wait_off_deadline(run)
             return True
         if run.cut_step == step["id"] or not (resets := self.tools.cut_off(Path(run.worktree), run.started_at)):
             return False
@@ -628,6 +626,12 @@ class Steps:
         run.resumes_at = 0.0
         run.hold_back("")
         self.store.event(run, "limit", reason="", reason_code="")
+
+    def _wait_off_deadline(self, run: Run) -> None:
+        """Takes the time since the cut-off, which set `started_at`, off the step's deadline and its time limit."""
+        if run.deadline_from:
+            run.deadline_from += self.clock() - run.started_at
+        run.started_at = run.line_seen = self.clock()
 
     def _talk(self, run: Run, step: dict[str, Any], agent: str, status: str) -> None:
         """A conversation has no time limit, and an agent going quiet just means it's your turn. Only a report with its verdict ends it."""
@@ -1107,6 +1111,8 @@ class Steps:
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         run.limit_cut.pop("replace", None)
+        if run.limit_cut.pop("wake", None):  # a restart that waited on the limit
+            self._wait_off_deadline(run)
         step.pop("answered", None)  # only once sent, so a prompt that fails keeps your answer
         guidance.got(run, step, text)
         ladder.prompted(self, run, step)
