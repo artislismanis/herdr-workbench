@@ -4,13 +4,15 @@ import json
 import math
 import re
 import secrets
+import shutil
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterator
-from itertools import product
+from itertools import product, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import app_evidence, learn, workstreams
+from . import app_evidence, learn, spacing, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
 from .reason_codes import CHANGED, COMMITTED_SECRET, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, at_round_cap, checked  # noqa: F401  # imported from here elsewhere
@@ -861,6 +863,41 @@ def spoken(text: str) -> str:
     return f"{SAID[0]}{MARKS.sub('', text)}{SAID[1]}" if text else ""
 
 
+QUOTED = r"""'[^']*'|"(?:\\.|[^"\\`$]|\$(?![({\[]))*\""""  # with nothing in it that a shell runs
+ARGUMENT = re.compile(rf"""(?:[^'"\\`$<>()]|\$\w|\\.|{QUOTED})*+""", re.DOTALL)
+SEARCH = re.compile(r"(?:(?:sudo|\w+=[^ ]*) )*+(?:[ef]?grep|rg|git grep) ")
+# The commands of the shell itself, which are in no folder of `PATH`.
+BUILTINS = frozenset("alias bg bind builtin caller cd command compgen complete declare dirs disown enable eval exec exit export fc fg getopts hash help history jobs let local logout mapfile popd pushd read readarray readonly set shift shopt source suspend trap type typeset ulimit umask unalias unset wait".split())
+
+MOST_LOOKUPS = 500  # of names on the `PATH`, as thousands take seconds. With more, all stays hidden
+
+
+def _searched_words(command: str) -> set[str]:
+    """The parts of a command that are plain words in the quoted text of a search, and stand nowhere else in it. None where a shell can read it in another way: features/denied.md, "What leaves the machine"."""
+    from .tools import _parts
+
+    if not re.search(r"grep|\brg\b", command) or re.search("[\ue000-\ue07f]", command):  # those characters are the stand-ins of `spacing`
+        return set()
+    searched: Counter[str] = Counter()
+    read: Counter[str] = Counter()
+    try:
+        for part in spacing._parts(command, closed=True):
+            read.update(_parts(part.translate(spacing.SHOW)))
+            line = spacing.fold(part).strip(" \n;&|")
+            words = (word.translate(spacing.SHOW) for word in line[found.end():].split(" ")) if (found := SEARCH.match(line)) else ()
+            for word in takewhile(ARGUMENT.fullmatch, words):  # a redirect ends them, as it takes the word after it
+                searched.update(one for text in re.findall(QUOTED, word, re.DOTALL) for one in _parts(text)[1:-1])
+    except ValueError:  # it can't be read for sure, so all of it stays hidden
+        return set()
+    whole = Counter(_parts(command))  # with the comments and heredocs that `spacing` leaves out
+    plain = {one for one, count in searched.items() if count == read[one] == whole[one] and one and all(word.isalpha() and word[1:] == word[1:].lower() for word in one.split())}
+    firsts = {one.split()[0] for one in plain}
+    if len(firsts) > MOST_LOOKUPS:
+        return set()
+    programs = {first for first in firsts if first in BUILTINS or shutil.which(first)}
+    return {one for one in plain if one.split()[0] not in programs}
+
+
 def scrubbed(text: str, commands: dict[str, str]) -> str:
     """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. What `spoken` marked loses tokens alone, as all text does with no denied call."""
     from .features.hide_tokens import HIDDEN, hide  # here, as `workshop update` loads no feature file
@@ -869,8 +906,9 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
     spans: set[str] = set()
     for command in (MARKS.sub("", one) for one in commands.values()):  # stripped as the text is, so the two still match
         spans.add(command)
+        searched = _searched_words(command)
         for line in unbodied(command).split("\n"):
-            spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1)  # a lone word, such as `build` in a quoted pattern, would cut it from every event
+            spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1 and span.strip() not in searched)  # a lone word, such as `build` in a quoted pattern, would cut it from every event
         kept = hide(command).split(HIDDEN)  # what lies between these in the command is what the scanner took out
         at = len(kept[0])
         for piece in [*filter(None, kept[1:-1]), *kept[1:][-1:]]:  # an empty piece stands for the end only when it is last
