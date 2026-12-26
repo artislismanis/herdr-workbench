@@ -52,6 +52,7 @@ RULED = "the diff rules"
 CHANGED = "changed files, which would land in the PR"
 WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
 REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
+CONFLICT_CALLS = ("A conflict needs your call", "The branch couldn't move onto the PR below it")  # the stops of code `conflict` that leave a choice to you
 COMMITTED_SECRET = "committed what looks like a secret"
 MOVED = "someone else has pushed"  # the PR has a head workshop didn't put there, so only a person goes on
 PUSHED_OVER = "Someone else pushed to"  # the same for a branch, found before a push

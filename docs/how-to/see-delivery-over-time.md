@@ -38,7 +38,7 @@ The panels **Merges to herdr-workshop** and **New models** list the same marks.
 - Command steps such as `qa`, `proof` and `ci` log no rounds.
 - Neither chart counts your review.
 
-**Minutes held or stopped** adds up the waits, on the day each began. The run ends a stop when it next moves. An open wait runs to the last event in the range.
+**Minutes held or stopped** adds up the waits, on the day each began. A stop lasts until the run next moves or ends. An open wait runs to the last event in the range.
 
 - The chart misses a stop that began before the range.
 - It leaves out `files_held`, a wait on the files of another run. That event has no end.

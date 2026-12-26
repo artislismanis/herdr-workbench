@@ -4,13 +4,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import without_me as rules
+from .. import stops, without_me as rules
 from ..backlog import SNAPSHOT
 from ..boardview import name, rank
 from ..card import SETTLES, SETTLES_IF, STARTS, STARTS_IF, Card, joined, parse
 from ..engine import Engine
 from ..engine_base import STOPS, at_gate, counted, delivers, listed, sharing
 from ..pipeline import contract_text
+from ..reason_codes import CONFLICT_CALLS, kind_of, own_code, stopped_as
+from ..review import section
+from ..stopcards import stop_report
 from ..store import Run, read_state
 from ..workstreams import talked
 from . import asks, question_guard
@@ -53,16 +56,40 @@ def plan_of(engine: Engine, run: Run, gate: dict[str, Any]) -> str:
     return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
 
 
-def settled(engine: Engine, run: Run, words: str) -> str:
-    """What `answers.md` says of a pick that approves the gate, or nothing for an approve with no pick. Raises where the words aren't the options the plan is built on now."""
+def settled(engine: Engine, run: Run, words: str) -> list[tuple[str, str]]:
+    """The ask and the words of each pick that approves the gate, or nothing for an approve with no pick. Raises where the words aren't the options the plan is built on now."""
     if not words.strip() or not counts(run, run.current):
-        return ""
+        return []
     _, found, problems = parse(plan_of(engine, run, run.current))
     picks = [(card.ask, "approve", dict(card.options)[card.built_on]) for card in found] if not problems and effect(run, found) else []
     built = joined("", picks)[1] if len(picks) > 1 else "".join(said for _, _, said in picks)
     if not picks or question_guard.flat(words) != question_guard.flat(built):
         raise KeyError(f"The plan of {name(run)} isn't built on that answer, so nothing was approved. `workshop needs-you` has its card as it is now. To accept the plan as it is, run `workshop approve {name(run)}`")
-    return "\n\n".join(f"Q: {ask}\n\nA: {said}" for ask, _, said in picks)
+    return [(ask, said) for ask, _, said in picks]
+
+
+def ask_of(engine: Engine, run: Run, words: str) -> str:
+    """The ask of the plan's one card, where these words are an option of it, else nothing. The words of a set of picks hold each ask."""
+    if not at_gate(run) or not counts(run, run.current):
+        return ""
+    _, found, problems = parse(plan_of(engine, run, run.current))
+    return found[0].ask if not problems and len(found) == 1 and words.strip() in dict(found[0].options).values() else ""
+
+
+def asks_person(run: Run) -> bool:
+    """Whether the stop puts a question to the person, so words given there settle something: at the gate of a plan, or where an agent, a review or the work item asks."""
+    kind = stops.kind(run)
+    if kind in (stops.GATE, stops.OPEN_GATE):
+        return counts(run, run.current)
+    if kind == stops.FAILURE:
+        return stopped_as(run, "conflict") and run.reason.startswith(CONFLICT_CALLS)
+    return kind in (stops.QUESTION, stops.REVIEW_QUESTION) or kind == stops.STEP_QUESTION and kind_of(run.reason, own_code(run)) == "question"
+
+
+def question_of(engine: Engine, run: Run) -> str:
+    """What a stop that asks the person puts to them. A step that ended with a call has the same reason each time, so what its report asks stands in for it."""
+    said = stop_report(engine, run)[1] if run.stands == "stop" else ""
+    return "\n".join(section(said, "decision") or section(said, "needs you")) or run.reason
 
 
 def approve(engine: Engine, cfg: dict[str, Any], run: Run, words: str) -> Run:

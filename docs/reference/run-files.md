@@ -183,6 +183,8 @@ These have not ended, so the field is empty:
 
 `Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`.
 
+`workshop stats` and the dashboards count a merge from its `merged` event, never from `outcome`. Workshop logs that event when it first finds the PR merged. A delivery bound for prod has no `outcome` until it gets there.
+
 Workshop fills an empty or missing `outcome` of an ended run from its older fields. It does so as it loads or saves the run.
 
 ## The reason code of a stop
