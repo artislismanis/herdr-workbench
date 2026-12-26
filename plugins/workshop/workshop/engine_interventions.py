@@ -16,7 +16,8 @@ from .pipeline import blocks, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
 from .reason_codes import code_of, leaked, moved, stopped_as
 from .review import proposed_places, verdicts
-from .shell import Unanswered, limited_by
+from .said import PERSON, PRINCIPAL, marked
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, Unanswered, limited_by, on_screen
 from .store import Run, run_fields
 
 PASSABLE = ("agent", "command", "proof")  # the kinds of step a pass by hand can take
@@ -66,18 +67,20 @@ class Interventions:
             guidance = [c.text for c in comments if c.mine]
             if not guidance:
                 return run
-            if parsed := self._work_item_action(guidance[-1]):
-                try:
+            parsed = self._work_item_action(guidance[-1])
+            try:
+                if parsed:
                     if acted := self._act(run, *parsed):
                         return acted
                     guidance[-1] = parsed[1]  # an answer goes on as a plain comment does
-                except KeyError as refused:
-                    if parsed[0] != "send-to" and not isinstance(refused, stops.Refused):
-                        raise
-                    self._post(run, str(refused.args[0]))
-                    run.blocked_at = max(c.at for c in comments)  # or each tick answers it again
-                    self.save(run)
-                    return run
+                stops.reach(self, run)
+            except KeyError as refused:
+                if not isinstance(refused, stops.Refused) and not (parsed and parsed[0] == "send-to"):
+                    raise
+                self._post(run, str(refused.args[0]))
+                run.blocked_at = max(c.at for c in comments)  # or each tick answers it again
+                self.save(run)
+                return run
             self._intervened(run, "answer", said="\n\n".join(guidance), act="comment")
             if context := [f"{c.who}: {c.text}" for c in comments if not c.mine]:
                 # Other people's words inform the agent. They never steer it.
@@ -105,10 +108,11 @@ class Interventions:
         """What a comment asks for, or nothing where it answers a question."""
         step, words = [*note.split(None, 1), "", ""][:2]
         if word == "refused" or word == "send-to" and not step:
+            stops.check(self, run, "send-to", self.command)
             raise stops.Refused(f"Nothing was done. Write `{self.command} send-to <step> <note>` to move the run to a step.")
-        stops.check(run, word, self.command)
+        stops.check(self, run, word, self.command)
         if word in stops.TAKES and at_gate(run):
-            raise stops.Refused(f"A comment settles no gate, so nothing was done. Use {stops.ways(run)}.")
+            raise stops.Refused(f"A comment settles no gate, so nothing was done. Use {stops.ways(self, run)}.")
         if word in ("approve", "answer") and not stops.kind(run):
             raise stops.Refused(f"{run.key} isn't stopped, so nothing was done.")
         if word == "answer":
@@ -145,11 +149,38 @@ class Interventions:
             if run.landed == "dropped" and run.reason == WORK_ITEM_CLOSED and not (run.on_a_pr or run.preparing):  # those start by other commands
                 raise KeyError(f"{run.key} ended as its work item was closed. Open the work item again, then run `workshop start {run.repo} {run.key} --restart`")
             raise stops.Refused(f"{run.key} isn't stopped")
+        if word == "retry" and not self.can(run, word):
+            raise stops.Refused(f"{run.key} is at a gate: use {stops.ways(self, run)}")
+        if word == "override" and not self.can(run, word) and not (timed and _on_files(run)):
+            raise stops.Refused(f"{run.key} has no stopped step to pass. Use {stops.ways(self, run) or f'`workshop drop {run.repo}/{run.key}`'}")
+
+    def can(self, run: Run, command: str) -> bool:
+        """Whether this command can act at the run's stop, whatever its kind takes."""
         kind = run.current["kind"] if run.current else ""
-        if word == "retry" and kind in ("gate", "ci") and run.stands == "wait":
-            raise stops.Refused(f"{run.key} is at a gate: use {stops.ways(run)}")
-        if word == "override" and kind not in PASSABLE and not (timed and _on_files(run)) and not self._watching_stopped(run):
-            raise stops.Refused(f"{run.key} has no stopped step to pass. Use {stops.ways(run, but='override') or 'no command'}")
+        if command == "retry":
+            return not (kind in ("gate", "ci") and run.stands == "wait")
+        if command == "override":
+            return kind in PASSABLE or self._watching_stopped(run)
+        return command != "send-to" or bool(self.nameable(run))
+
+    def prompt_up(self, run: Run, retry: bool = False) -> bool:
+        """Whether the agent your words would go to sits at a prompt in its pane, where herdr refuses them. With `retry`, the agent the step would start again in."""
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
+        step, under_way = run.current, run.phase == "prompted" and not retry
+        if step is None or step["kind"] != "agent" or run.check_of or run.independent and run.offered or step.get("fresh") and not under_way:
+            return False
+        if retry and ladder.climbs(run, step, retry=True):
+            return False
+        agent, pane = (run.step_agent, run.step_pane or run.pane) if under_way and run.step_agent else (run.agent, run.pane)
+        if not agent:
+            return False
+        try:
+            if self.tools.agent_status(agent) != "blocked" or not under_way and self._replaces(run, step, "blocked"):
+                return False
+        except Unanswered:  # no answer isn't a prompt
+            return False
+        return on_screen(self.tools.screen_text(pane)) not in (AUTO_MODE, AUTO_MODE_OFFER)  # workshop closes these itself
 
     def _lose_go(self, run: Run, why: str) -> None:
         """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
@@ -160,10 +191,10 @@ class Interventions:
         """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
         return run.stands == "stop" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and moved(run))
 
-    def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "") -> None:
+    def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "", who: str = "") -> None:
         """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals."""
         if said is not None:
-            answers.record(self.store, run, act or what, said)
+            answers.record(self.store, run, act or what, said, who or self._by())
         self.store.event(run, "intervened", what=what, step=step if step is not None else run.current["id"] if run.current else "")
 
     def _fresh_rounds(self, run: Run) -> None:
@@ -172,10 +203,36 @@ class Interventions:
         run.cut_step, run.resumes_at = "", 0.0
         run.qa_failed_tree = ""
 
+    def _by(self) -> str:
+        """Who sent this command, for an entry that holds its words: said.py."""
+        return PRINCIPAL if self.principal else PERSON
+
+    def _take_back(self, run: Run, who: str, to: str = "", by: str = "", sender: str = "", verdict: str = "REJECTED") -> None:
+        """The one place that saves who sent the work back, so no old sender stays. `who` is empty for a check or workshop itself, and `to` for a no that only stops the run: features/note.md."""
+        run.sent_back_by = who
+        if to:
+            self.store.event(run, "sent_to", step=to, by=by, who=who, sender=sender, verdict=verdict)
+
+    def _said(self, text: str) -> str:
+        """The words of a command, with the line that says who sent them where no person did."""
+        return marked(text, self._by())
+
+    def _spoken(self, note: str) -> str:
+        """The words of a command for the log. Those of a person lose no denied command."""
+        return note if self.principal else spoken(note)
+
+    def _posted(self, note: str) -> str:
+        """The words of a command for the work item."""
+        return self._said(self._spoken(note))
+
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
         if note:
-            self._note(run, "answers.md", f"Q: {self._for_builder(run, run.reason)}\n\nA: {note}")
+            self._note(run, "answers.md", f"Q: {self._for_builder(run, run.reason)}\n\nA: {self._said(note)}")
+
+    def _keep_pass(self, run: Run, note: str) -> None:
+        """A pass with no note of the Principal is kept too, or the PR text can give it to the person."""
+        self._keep_guidance(run, note or ("It passed this stop, with no note." if self.principal else ""))
 
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
@@ -231,8 +288,8 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None, attempt: bool = True) -> Run:
-        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the Operator's and a work item comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the work item in place of the note."""
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None, attempt: bool = True, who: str = "A person") -> Run:
+        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the Operator's and a work item comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the work item in place of the note. `who` wrote the note, as for `answer`."""
         self._check(run, "retry")
         if run.check_of:
             return self._check_again(run, "retry" if person else "")
@@ -253,10 +310,10 @@ class Interventions:
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
-        theirs = spoken(note) if person else note
+        theirs = self._spoken(note) if person else note
         if not noted:
-            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {theirs if posted is None else posted}".strip())
-        self.store.event(run, "retried", note=theirs)
+            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {self._said(theirs) if posted is None else posted}".strip())
+        self.store.event(run, "retried", note=theirs, by=self._by() if person else "")
         self._fresh_rounds(run)
         if note and person:
             self._new_guidance(run)
@@ -281,8 +338,8 @@ class Interventions:
             self.store.event(run, "wait", reason=run.reason, reason_code=gate_code(step))  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
-        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step):
-            return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
+        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step) and not (step.get("fresh") and self.prompt_up(run)):  # a new agent takes the note, as one at a prompt can't
+            return self.answer(run, note, who, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
         if agreed:
             return self.resume(run)
         self._keep_guidance(run, note)
@@ -306,7 +363,7 @@ class Interventions:
         if step["kind"] == "proof":
             run.hidden_rewriting, run.hidden_owed = [], False  # a pass on past here leaves nothing to come back for
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
-            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": self._said(note), "by": self._by()} for red in run.hidden_red]
             run.hidden_red = []
             try:
                 self._take_out_hidden(run)
@@ -314,12 +371,13 @@ class Interventions:
                 self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
         for name, module in features.having("step_passed").items():
             self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
-        self.store.event(run, "overridden", step=step["id"], note=spoken(note))
+        self.store.event(run, "overridden", step=step["id"], note=self._spoken(note), by=self._by())
+        step.pop("answered", None)
         run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
                 self._restore_proof(run)  # a pass can land while a finding's test runs
-                self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
+                self._record_findings(run, step, "waved", self._said(note or "passed by hand"), theirs=note)
                 self._forget_tests(run, step)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
@@ -367,10 +425,10 @@ class Interventions:
         if to:
             open_ = [one["id"] for one in self._held_blocking(run, step["id"])]
             left = f"Sent on to {run.pipeline['steps'][to]['id']}, leaving out {', '.join(one['id'] for one in run.pipeline['steps'][run.step + 1 : to]) or 'no step'}. " + (f"Still open: {', '.join(open_)}. " if open_ else "")
-        self._post(run, f"Passed {step['id']} by hand. {left}{spoken(note)}".strip())
+        self._post(run, f"Passed {step['id']} by hand. {left}{self._posted(note)}".strip())
         for one in taken:
             self._pass_step(run, one, note)
-        self._keep_guidance(run, note)
+        self._keep_pass(run, note)
         self._let_go(run)
         run.stands, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "working", "", 0.0, "", 0.0, False
         if step["id"] != "restack":  # its saved prompt is for the step after it
@@ -424,9 +482,9 @@ class Interventions:
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
         """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
         self._rearm(run)
-        self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {spoken(note)}".strip())  # no phase: it has yet to start
-        self.store.event(run, "budget", step=step["id"], passed=True, note=spoken(note))
-        self._keep_guidance(run, note)
+        self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {self._posted(note)}".strip())  # no phase: it has yet to start
+        self.store.event(run, "budget", step=step["id"], passed=True, note=self._spoken(note), by=self._by())
+        self._keep_pass(run, note)
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
         self._move(run, "working")
         self.save(run)
@@ -523,6 +581,8 @@ class Interventions:
         self.store.event(run, "resumed")
         if blocked:  # stopping moved the work item to blocked, so it goes back as the work does
             self._move(run, "working")
+        if alive and run.current and "answered" in run.current:  # an answer that waited for the prompt in its pane
+            return self._send_answer(run)
         self.save(run)
         return self.advance(run)
 
@@ -613,7 +673,7 @@ class Interventions:
     def ahead(self, run: Run) -> list[str]:
         """The later steps `send-to` can move this stopped run to: up to its next gate, or the first step that a pass by hand can't take."""
         found: list[str] = []
-        if at_gate(run) or run.stands not in ("stop", "wait") or _on_files(run) or (run.current or {}).get("kind", "gate") == "gate" or run.merged_by or run.deployed:
+        if run.stands not in ("stop", "wait") or _on_files(run) or not self.can(run, "override") or run.merged_by or run.deployed:
             return found
         for step in run.pipeline["steps"][run.step + 1 : run.until or None]:
             if step["kind"] == "gate" or step["kind"] in ("ci", "copilot") and not run.pr:
@@ -622,6 +682,22 @@ class Interventions:
             if step["kind"] not in PASSABLE:
                 break
         return found
+
+    def nameable(self, run: Run) -> list[str]:
+        """The steps `send-to` can name at this stop. None for a check, or for a no to a proposal, which is your answer to it."""
+        if run.check_of or at_gate(run) and run.current.get("proposals"):
+            return []
+        if at_gate(run):
+            return list(dict.fromkeys(filter(None, [usual(run), *self.targets(run)])))
+        back = [one for one in self.targets(run) if not run.current or one != run.current["id"]]
+        on = [] if leaked(run) else self.ahead(run)
+        if on and not back and self._says_next(run, run.current):
+            return []
+        return back + on
+
+    def _says_next(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether what was agreed at this step says what comes next, so no send goes past it."""
+        return bool(self._talk_agreed(run, step) or step["id"] == OUTLINE and self._agreed(run, step))
 
     def _past(self, run: Run, to: int) -> list[dict[str, Any]]:
         """The steps a send on to this place passes, besides the one it leaves: each review before that one which would read again, then the steps between. Raises where one can't be passed, and changes nothing."""
@@ -632,7 +708,7 @@ class Interventions:
             before = [one for one in before if self._read_state(run, one, now, fork) != "current"]
         past, look = [*before, *steps[run.step + 1 : to]], copy.deepcopy(run)
         for one in [step, *past]:
-            if self._talk_agreed(run, one) or one["id"] == OUTLINE and self._agreed(run, one):
+            if self._says_next(run, one):
                 raise KeyError(f"{name} can't skip ahead from {one['id']}, as what was agreed there says what comes next. `workshop override {name}` takes it, once the run is there")
             try:
                 self._may_pass(look, one, quiet=True)
@@ -661,11 +737,15 @@ class Interventions:
         name, back, own = f"{run.repo}/{run.key}", self.targets(run), usual(run)
         gated = at_gate(run) or self.delivered(run)
         if run.check_of:
-            raise KeyError(f"{name} checks another run, so it takes no step. `workshop retry {name}` checks again")
+            found = stops.ways(self, run)
+            raise KeyError(f"{name} checks another run, so it takes no step." + (f" Use {found}" if found else ""))
         if not gated:
             self._check(run, "retry")
             if run.current and to == run.current["id"]:
-                raise KeyError(f"{name} is stopped at {to}. " + (f"`workshop retry {name}` runs it again" if stops.fits(run, "retry") else f"Use {stops.ways(run, but='send-to')}"))
+                if stops.fits(self, run, "retry") and not stops.prompted(self, run, retry=True):
+                    raise KeyError(f"{name} is stopped at {to}. `workshop retry {name}` runs it again")
+                use, but = stops.lead(self, run)
+                raise KeyError(f"{name} is stopped at {to}. {use} {stops.ways(self, run, but=('send-to', *but))}")
         valid = list(dict.fromkeys(filter(None, [own, *back, *self.ahead(run)])))
         if to not in valid:
             raise KeyError(self._no_way(run, to, valid))
@@ -676,7 +756,7 @@ class Interventions:
         if to in back:
             return self.retry(run, note, accept_hooks=accept_hooks, to=to)
         if leaked(run):
-            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out, then `workshop retry {name}`")
+            raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out{', answer the prompt in the pane of its agent' if stops.prompted(self, run, retry=True) else ''}, then `workshop retry {name}`")
         self._check(run, "override")
         at = next(at for at, step in enumerate(run.pipeline["steps"]) if at > run.step and step["id"] == to)
         past = self._past(run, at)
@@ -697,9 +777,10 @@ class Interventions:
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
-        self._post(run, f"Rejected. {spoken(note)}")
-        self._note(run, "feedback.md", note)
-        self.store.event(run, "rejected", note=spoken(note))
+        self._post(run, f"Rejected. {self._posted(note)}")
+        self._note(run, "feedback.md", self._said(note))
+        self._take_back(run, self._by())  # `_follow` logs the move, where there is one
+        self.store.event(run, "rejected", note=self._spoken(note), by=self._by())
         self._lose_go(run, "was rejected and is back at work")
         run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
@@ -709,14 +790,15 @@ class Interventions:
             if rule := no_rule(run, step):
                 self._follow(run, step, rule, "REJECTED", "See the work item.")
             else:
-                raise Park(f"Rejected at {step['id']}: {note}", "gate")
+                raise Park(f"Rejected at {step['id']}: {self._said(note)}", "gate")
         except Park as stop:
             self._park(run, str(stop), code_of(stop), yours=True)
         self.save(run)
         return self.advance(run)
 
-    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry", go: bool = True) -> Run:
-        """A rejection to a step you chose, at a gate or in your-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current."""
+    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry", go: bool = True, who: str = "") -> Run:
+        """A rejection to a step you chose, at a gate or in your-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current. `who` sent it, where that isn't whoever sent the command."""
+        who = who or self._by()
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
             raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no step. Say it with `workshop answer {run.repo}/{run.key}`")
@@ -742,11 +824,11 @@ class Interventions:
             if fixing:
                 self._keep_guidance(run, note)
             self._let_go(run)
-            self._intervened(run, what, said=note or what)
+            self._intervened(run, what, said=note or what, who=who)
             if accept_hooks and run.hooks_pending:
                 self._accept_hooks(run)
-            self._post(run, f"Sent back to {to}. {spoken(note)}".strip())
-            self.store.event(run, "retried", note=spoken(note))
+            self._post(run, f"Sent back to {to}. {self._posted(note)}".strip())
+            self.store.event(run, "retried", note=self._spoken(note), by=who)
             self._lose_go(run, f"was sent back to {to}")
             self._rearm(run)
             self._fresh_rounds(run)
@@ -754,20 +836,20 @@ class Interventions:
             run.work_item_changed = not afresh
         elif gate:
             self._intervened(run, "reject", said=note)
-            self._post(run, f"Rejected. {spoken(note)}")
-            self.store.event(run, "rejected", note=spoken(note))
+            self._post(run, f"Rejected. {self._posted(note)}")
+            self.store.event(run, "rejected", note=self._spoken(note), by=self._by())
             self._lose_go(run, f"was rejected back to {to}")
             run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:
-            self._take_back(run, f"Sent back to {to}. {spoken(note)}")
+            self._undeliver(run, f"Sent back to {to}. {self._posted(note)}")
         if run.current and run.current.get("rules"):  # whichever command sends it back
             from .features import diff_rules  # here, as `workshop update` loads no feature file
 
             diff_rules.release(run)
         if note:
-            self._note(run, "feedback.md", note)
+            self._note(run, "feedback.md", self._said(note))
         later = [] if found else run.pipeline["steps"][at:]
         if any(s["id"] == hidden.STEP for s in later):  # the new tests may go to other paths, and the old copies would run in the next proof
             self._take_out_hidden(run)
@@ -790,6 +872,8 @@ class Interventions:
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
         run.hidden_rewriting, run.hidden_owed = [], False
+        for one in run.pipeline["steps"] if afresh else [run.current or {}]:
+            one.pop("answered", None)
         if hidden.in_pipeline(run.pipeline) and at <= run.index_of(hidden.STEP):
             run.hidden_failed_before = []  # its tests are written again at your word, so a red after this is the first
         if found:
@@ -811,7 +895,7 @@ class Interventions:
         from .features import ladder  # here, as `workshop update` loads no feature file
 
         ladder.back(run, at, by)
-        self.store.event(run, "sent_to", step=to, by=self.answered_by() if go else "note", sender=by, verdict="REJECTED")
+        self._take_back(run, who, to, self.answered_by() if go else "note", by)
         if not go:  # features/note.md, "A note cut short can leave the run stopped"
             return run
         self.save(run)
@@ -855,12 +939,20 @@ class Interventions:
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if run.check_of:
             return self._check_again(run, "answer" if person else "")
+        if run.stands == "stop":
+            self._lose_go(run, "was answered and is back at work")
+        run.passed.pop(step["id"], None)  # or a step that starts again could pass unread
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = self._for_builder(run, run.reason)
+        by = self._by() if who == "A person" else ""  # any other `who` is workshop's own words
+        if by and run.plan_clash.get("asked") and run.plan_clash.get("by") != PERSON:  # one answer of the person holds, whichever came last
+            run.plan_clash["by"] = by
+        if by == PRINCIPAL:
+            who, text = "The Principal, an agent,", self._said(text)
         if left := self._leave_edit(run):
             text = f"{text}\n\n{left}"
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
@@ -871,7 +963,7 @@ class Interventions:
         if run.current:
             run.loops.pop(f"{run.current['id']}!!", None)  # the next ask in the step is checked too
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
-        self.store.event(run, "answered")
+        self.store.event(run, "answered", by=by)
         prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
         if self.full() and not self._open_to_a_note(run, step):  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
             run.queued_at, run.queued_prompt = self.clock(), prompt
@@ -901,22 +993,29 @@ class Interventions:
             return run
         return self._send_answer(run, prompt)
 
-    def _send_answer(self, run: Run, prompt: str) -> Run:
+    def _send_answer(self, run: Run, prompt: str = "") -> Run:
+        """The step itself keeps your answer until its agent has it, as another step can run first."""
         step = run.current
-        self._move(run, "working")
+        step["answered"] = "\n\n".join(filter(None, [step.get("answered"), prompt]))
         agent = run.step_agent or run.agent
+        if run.phase == "prompted" and self.prompt_up(run):  # `answered_prompt` carries on from this stop
+            self._park(run, f"Agent {agent} {WAITING}. The answer it was due goes to it once you have answered there.", "question")
+            self.save(run)
+            return run
+        self._move(run, "working")
         try:
             if run.phase != "prompted" or self.tools.agent_status(agent) == "gone":
-                run.phase = ""  # the step starts again, and its prompt points at the answers
+                run.phase = ""  # the step starts again, with the answer in its prompt
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
                 if run.talk_pane:  # the talk wrote its token over the agent's own settings
                     self.tools.close_pane(run.talk_pane)
                     run.talk_pane = ""
                     self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
-                self._new_turn(run, agent, prompt)
+                self._new_turn(run, agent, step["answered"])
+                step.pop("answered")
                 run.started_at = self.clock()
-        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
+        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, with the answer in its prompt
             run.phase = ""
         except STOPS as stop:
             self._park(run, self._prompt_failed(run, step, stop), code_of(stop))
@@ -930,7 +1029,7 @@ class Interventions:
         self._keep_guidance(run, text)
         self._fresh_rounds(run)
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
-        self.store.event(run, "answered")
+        self.store.event(run, "retried", note=self._spoken(text), by=self._by())
         self._move(run, "working")
         try:
             self._look_alikes(run)
@@ -1055,7 +1154,8 @@ class Interventions:
         if self.delivered(run):
             return "With reviewers. Ask for review if nobody's assigned. It lands when the PR merges, and its worktree goes then"
         options, typed, _ = self.choices(run)
-        return "a on the board to answer: " + ", ".join([*(label for label, _, _ in options), typed]) + ". d drops it"
+        said = ", ".join(filter(None, [*(label for label, _, _ in options), typed]))
+        return f"a on the board to answer: {said}. d drops it" if said else "d on the board drops it"
 
     def facts(self, run: Run) -> dict[str, Any]:
         """Everything `explain` says about a run, as data. `explain` writes its text from this, so the two can't drift."""
@@ -1065,7 +1165,7 @@ class Interventions:
         steps = run.pipeline["steps"]
         at_gate = stopped and run.current and run.current["kind"] == "gate"
         return run_fields(run) | {
-            "files": {"folder": str(files), "brief": str(files / "work-item.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command", "proof") and (path := self._report(run, s)).exists()}},
+            "files": {"folder": str(files), "work_item": str(files / "work-item.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command", "proof") and (path := self._report(run, s)).exists()}},
             "why": run.reason if stopped else "",
             "next": self.next_action(run) if stopped else "",
             "report": str(self._report(run, steps[run.index_of(run.current["report"])])) if at_gate else "",
@@ -1094,7 +1194,7 @@ class Interventions:
             name, _, step = command.partition(" ")
             return {"command": name} | ({"step": step} if step else {})
 
-        return {"options": [{"label": label, **named(cmd), "words": words} for label, cmd, words in options], "typed": {"label": typed, **named(command)}}
+        return {"options": [{"label": label, **named(cmd), "words": words} for label, cmd, words in options], "typed": {"label": typed, **named(command)} if command else {}}
 
     def explain(self, run: Run) -> str:
         facts = self.facts(run)

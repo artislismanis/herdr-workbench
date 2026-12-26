@@ -305,6 +305,15 @@ class Unasked(Reply):
         self.change(cell="S-low")
         self.assert_waits(self.report(run), "you sent a plan of this run back")
 
+    def test_the_plan_after_a_no_of_the_principal_waits_and_says_whose_it_was(self):
+        self.change(cell="S-high")
+        run = self.planned()
+        self.engine.principal = True
+        run = self.engine.reject(run, "Keep the old name.")
+        self.engine.principal = False
+        self.change(cell="S-low")
+        self.assert_waits(self.report(run), "the Principal, an agent, sent a plan of this run back")
+
     def test_a_tick_killed_after_the_count_spends_one_round(self):
         run = self.start()
         event = self.engine.store.event

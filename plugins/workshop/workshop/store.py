@@ -82,12 +82,13 @@ class Run:
     rules_hit: dict[str, bool] = field(default_factory=dict)  # what a diff rule matched, and whether you accepted it
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer stop it
     next_prompt: str = ""
-    work_item_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
+    work_item_changed: bool = False  # `work-item.md` changed, by a sibling's merge or a move onto its base, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     together: bool = False  # `security` reads before `ai-review` sends anything back. False for a run begun before that
     reads: dict[str, list[str]] = field(default_factory=dict)  # by reviewer's step id, the [tree, verdict] of its last read, until the findings go back
     senders: list[str] = field(default_factory=list)  # the steps the last send-back came from, the one in `sent_back` first
     heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
+    sent_back_by: str = ""  # who sent the work back last, set in `_take_back` alone: features/note.md
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
     model_refused: dict[str, str] = field(default_factory=dict)  # by step id, Claude Code's words where it can't use the trial model
@@ -160,6 +161,7 @@ class Run:
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
     pushed: str = ""  # the head workshop last pushed, so it only ever replaces its own push
     origin_held: str = ""  # the last commit on origin it saw the checkout hold, which a push may replace too
+    held_theirs: bool = False  # a check before a force push saw a commit made elsewhere on its branch. Each run on that branch goes by it. Never cleared, as git's log forgets: docs/reference/safety.md
     start: str = ""  # the commit its checkout held when it began, which a go on its PR must have seen
     self_reviewed: bool = False  # your look at this handover is counted
     handed_at: float = 0.0  # when a draft came to you: your talk with its agent runs outside any step, so it's costed when the draft leaves you
@@ -224,6 +226,7 @@ class Run:
     restarted: list[str] = field(default_factory=list)  # the [step, rule, stop] of a rule's restart, until its step has started again
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
+    stale_head: str = ""  # the commit pushed, while GitHub still gives an older head of the PR
     scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
     reran: dict[str, list[str]] = field(default_factory=dict)  # by head, the checks workshop's rules have rerun on it
@@ -254,7 +257,7 @@ class Run:
     flagged_tests: list[str] = field(default_factory=list)  # the last proof's weakened test lines, as `path: line`
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
     hidden_red: list[dict[str, str]] = field(default_factory=list)  # the done lines, not passed yet, whose hidden test failed in the last proof
-    passed_lines: list[dict[str, str]] = field(default_factory=list)  # those you passed, with your note, so their hidden test's failure sends nothing back
+    passed_lines: list[dict[str, str]] = field(default_factory=list)  # those passed by hand, with the note and who `by`, so their hidden test's failure sends nothing back
     hidden_failed_before: list[str] = field(default_factory=list)  # the done lines red in the last proof that ran hidden tests: features/hidden_check.md
     hidden_rewrites: list[str] = field(default_factory=list)  # the done lines whose test workshop has had written again, once each
     hidden_rewriting: list[str] = field(default_factory=list)  # those the writer has yet to hand back
@@ -624,7 +627,7 @@ class Store:
         return self.root / "runs" / f"{run.repo}--{run.key}"
 
     def files(self, run: Run) -> Path:
-        """Briefs, reports and notes: the plugin's, so they outlive the worktree."""
+        """The work item, reports and notes: the plugin's, so they outlive the worktree."""
         path = self.folder(run)
         path.mkdir(exist_ok=True)
         return path

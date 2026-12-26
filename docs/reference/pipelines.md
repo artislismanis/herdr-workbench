@@ -32,7 +32,9 @@ steps = ["tasks", "build", "qa", "proof", "ai-review", "open-pr", "ci", "copilot
 | `prepare-staged` | `outline`, then a `light-<n>` draft or an `explore-<n>` talk for each sub-topic not settled, then `join`, in place of `large` where a repo names it |
 | `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A work item with the `analysis` label runs it, and gets no PR. See [Analysis work items](#analysis-work-items) |
 
-`prepare` is the older name of `large`, and `prepare-medium` of `medium`. Both load, for saved runs and for configs that name them. Your own file under an older name runs where you have none under the new one.
+`prepare-draft` and `prepare-staged` are other ways to prepare, for a repo to pick.
+
+`prepare` and `prepare-medium` are old names for `large` and `medium`. A config that names one gets the new pipeline. Your own file under an old name wins where the config names it. It also runs where you have no file under the new name. `workshop doctor` warns of each old name and gives the new one.
 
 Your own `small.toml`, `medium.toml` or `large.toml` must have `queue` as its last step. Without it, `workshop prepare` refuses the work item before any label changes. `workshop doctor` fails on such a file where the size and risk of a work item can pick it.
 

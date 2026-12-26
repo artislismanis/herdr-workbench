@@ -164,7 +164,7 @@ def grade(engine: Engine, cfg: dict[str, Any], scorer: Scorer, delivery: Deliver
         labels="\n".join(f"- {label}" for label in scorer.labels),
         rubric=_cut(rubric, RUBRIC_ROOM),
         folder=files,
-        ticket=_cut((files / "work-item.md").read_text(encoding="utf-8", errors="replace"), WORK_ITEM_ROOM),
+        work_item=_cut((files / "work-item.md").read_text(encoding="utf-8", errors="replace"), WORK_ITEM_ROOM),
         reports=_reports(engine, run, scorer.target, delivery) or "None.",
         diff=_cut(engine.tools.patch(checkout, finished["fork"], finished["head"]), DIFF_ROOM),
     )

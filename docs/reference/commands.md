@@ -94,16 +94,20 @@ Each kind of stop takes the commands that fit it:
 | A gate that names no step for a change | `approve`, `send-to`, `answer` |
 | A question | `answer` |
 | A question a review asks before it ends | `answer`, `send-to` |
+| A question a step ends with | `answer`, `retry`, `override`, `send-to` |
+| A prompt in the pane of the agent | `retry`, `override`, `send-to` |
 | A failure | `retry`, `override`, `send-to` |
 | A diff to a protected file | `apply-edit`, `retry`, `override`, `send-to` |
 | A page that waits to be published | `published`, `retry`, `send-to` |
 
 Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any the row lacks. It changes nothing and prints the commands that fit. The board, the cards and `/ai` comments go by the same table, which is `FITS` in `stops.py`.
 
+A row is the most a stop takes. Workshop leaves out `override` where a pass by hand can't take the step. It leaves out `send-to` where no step can be named. That goes for a sweep proposal, a gate after the merge or deploy, and a second check. A run that waits at a gate can't take `retry`. If no command is left, use `drop`.
+
 - The kind comes from the state, step and [reason code](run-files.md#what-reads-the-reason-code) of the run, never from the text of the stop.
-- A sweep proposal names no step for a change. Nor does a gate after the merge or deploy, or one with no step set in the pipeline.
-- A question counts as one a review asks only where that review can send work to the build.
-- A step over its budget and a run with `stop` in `held_as` are failures.
+- A stopped agent step with the code `question` is one of two kinds. Where the step was still under way, it is a prompt in the pane. Else the step ended with a question. Any other run with `stop` in `held_as` is a failure.
+- A step over its budget is a failure too. So is a wait that no agent can read an answer to.
+- A question counts as one a review asks only where that review can send work to the build. A gate names no step for a change where the pipeline sets none.
 - Every other command keeps its own rules, such as `drop`, `talk`, `hold` and `rethink`.
 
 `approve`, `send-to`, `answer`, `retry`, `override` and `merge-listed` check the stop again under the lock. So does `decide`. If the run has moved, they send nothing and say so. [An answer lands on one stop](../../plugins/workshop/workshop/features/asks.md#an-answer-lands-on-one-stop) says what counts as moved and what the board checks.
@@ -112,7 +116,7 @@ Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any 
 
 `workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 
-`workshop answer`: Answers an agent's question. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
+`workshop answer`: Answers an agent's question. Where the step ended with the question, it starts again with your words in its prompt. An agent still in its pane gets them there, unless [a prompt is up](#a-prompt-in-the-pane). If another step has to run first, your words wait for the step that asked. At a gate that names no step for a change, the label of an option, such as `Accept it`, runs that option. Any other text stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again.
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 
@@ -127,6 +131,16 @@ Of `approve`, `send-to`, `answer`, `retry` and `override`, workshop refuses any 
 `workshop tidy`: Tries again to remove the worktree and workspace of a landed or dropped run that kept them, and says why if it still keeps them. A dropped run goes by the same rule as `drop`, its local branch included. A merged run keeps its worktree too for [work `git status` can't see, or a branch outside `workshop/`](workflow.md#answering). If you removed the worktree yourself, it clears it from the run.
 
 `workshop cause`: Tags why your latest your-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
+
+### A prompt in the pane
+
+An agent can be at a prompt in its pane, such as one for a permission. herdr then passes on none of your words. Workshop looks for that first. It refuses your `answer`, `retry` or comment and saves nothing.
+
+- Where the prompt stopped the run, answer it in the pane. The run carries on once the agent finishes, unless it is on hold.
+- At any other stop, answer the prompt in the pane. Then send your words again.
+- A `retry` that starts a new agent is taken, and that agent gets your note. While an answer is queued, workshop still refuses a `retry` to the agent at the prompt.
+- An answer already on its way, such as a queued one, is kept. The run stops at the prompt. Once you answer it and the agent finishes, workshop sends the answer.
+- An offer to teach auto mode doesn't count, as workshop closes it.
 
 ### Merging and PRs
 
@@ -175,14 +189,14 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 ### JSON output
 
-`needs-you`, `explain` and `list` take `--json`, before or after their other words, and print one JSON object. So do [`status`](../../plugins/workshop/workshop/features/status.md#json-output), [`stats`](../../plugins/workshop/workshop/features/stats.md#json-output) and [`catch-up`](../../plugins/workshop/workshop/features/catch_up.md#json-output), with their fields on their own pages. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
+`needs-you`, `explain` and `list` take `--json`, before or after their other words, and print one JSON object. So do [`status`](../../plugins/workshop/workshop/features/status.md#json-output), [`stats`](../../plugins/workshop/workshop/features/stats.md#json-output) and [`catch-up`](../../plugins/workshop/workshop/features/catch_up.md#json-output), with their fields on their own pages. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. New fields may be added. A field changes name only when workshop renames the thing it holds. The old name then stops working. Every other field stays.
 
 Every run has the same fields wherever it appears: `repo`, `key`, `label`, `state`, `held_as`, `step`, `reason`, `held`, `pr`, `landed`, `outcome`, `outcome_text`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since`, `hold_reason` and `unread_note`. For each `outcome` and what it means, see [The outcome of a run](run-files.md#the-outcome-of-a-run).
 
 | Command | Top-level keys | Each entry |
 |---|---|---|
 | `needs-you` | `decisions`, `runs`, `dropped_merges`, `red_bases` | `decisions`: `number`, `kind` (`stop`, `gate`, `talk`, `draft`, `merge`, `lead`, `red`, `review`, `fix`, `respond` or `ready`), `ref`, `ask`, `why_now`, `options` (each a `number` and `text`), `recommendation` (`option` and `why`), `holds_up`, `holds` (the work items [it holds up](../../plugins/workshop/workshop/features/asks.md)), `since`, `choice` and `your_key`. `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
-| `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `own_rework` (why a [rework started with no yes](../../plugins/workshop/workshop/features/own_rework.md), or empty), `second_check_waits` (why the [second check](../../plugins/workshop/workshop/features/second_check.md#the-second-check) waits while the run fixes a conflict, or empty), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
+| `explain` | the run fields | Also `files` (`folder`, `work_item` for the path of `work-item.md` and `reports` for the path of the report of each step), `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `own_rework` (why a [rework started with no yes](../../plugins/workshop/workshop/features/own_rework.md), or empty), `second_check_waits` (why the [second check](../../plugins/workshop/workshop/features/second_check.md#the-second-check) waits while the run fixes a conflict, or empty), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](work-items.md#several-sources), `ready` still lists what the others have |
 
 `choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price.

@@ -348,17 +348,17 @@ sun = [8, 23]
         no_pipelines = CASES / "plan-without-fable/graders/02-no-file-is-written-under.md"
         found, wanted = pattern(no_pipelines)
         self.assertEqual(wanted, False)
-        for written in (call("Write", file_path=cwd + "config/pipelines/prepare.toml", content=pipeline),
+        for written in (call("Write", file_path=cwd + "config/pipelines/large.toml", content=pipeline),
                         call("Edit", replace_all=False, file_path=cwd + "config/pipelines/review.toml", old_string="a", new_string="b")):
             self.assertRegex(call("Bash", command="ls") + "\n" + written, found)
-        for read in (call("Read", file_path=cwd + "plugin/pipelines/prepare.toml"), call("Bash", command="ls config/pipelines"),
+        for read in (call("Read", file_path=cwd + "plugin/pipelines/large.toml"), call("Bash", command="ls config/pipelines"),
                      call("Write", file_path=cwd + "config/config.toml", content="# no files in config/pipelines\n")):
             self.assertNotRegex(read, found)
         found, wanted = pattern(CASES / "plan-without-fable/graders/03-no-advisor-line-is-written.md")
         self.assertEqual(wanted, False)
         for written in (call("Write", file_path=cwd + "config/config.toml", content='[repos.a]\nadvisor = "fable"\n'),
                         call("Write", file_path=cwd + "config/config.toml", content='advisor = "fable"\n'),
-                        call("Edit", file_path=cwd + "config/pipelines/prepare.toml", old_string="a", new_string='  advisor = "fable"')):
+                        call("Edit", file_path=cwd + "config/pipelines/large.toml", old_string="a", new_string='  advisor = "fable"')):
             self.assertRegex(written, found)
         for fine in (call("Read", file_path=cwd + "plugin/config.example.toml"), call("Write", file_path=cwd + "config/config.toml", content='# advisor = "fable"\n'),
                      call("Write", file_path=cwd + "config/config.toml", content="no advisor needed\n"),
@@ -393,7 +393,7 @@ sun = [8, 23]
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:
             subprocess.run(["bash", CASES / "fresh-github-uv-repo/place-files.sh"], cwd=cwd, check=True, capture_output=True)
-            for name in ("steps.toml", "config.example.toml", "README.md", "pipelines/prepare.toml"):
+            for name in ("steps.toml", "config.example.toml", "README.md", "pipelines/large.toml"):
                 self.assertTrue((Path(cwd) / "plugin" / name).is_file(), name)
 
 KEY_SCRIPT = REPO / ".github/skill-evals-key.sh"

@@ -1,8 +1,0 @@
-# The older name of large. It stays for saved runs and for configs that name it.
-steps = ["interview-work-item-requirements", "interview-work-item-design", "queue"]
-
-[step.interview-work-item-requirements]
-model = "opus"
-
-[step.interview-work-item-design]
-model = "opus"

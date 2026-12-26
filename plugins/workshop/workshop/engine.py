@@ -31,12 +31,13 @@ from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
 from .reason_codes import PUSHED_OVER, checked, code_of, is_cap
 from .review import decisions, proposed_places
+from .scanners import safe_name
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
 from .stops import mark
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
-from .tools import CommitRefused, Shadowed, Tools, slug
+from .tools import CommitRefused, Shadowed, Tools, slug, tracking_ref
 
 
 REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
@@ -73,6 +74,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.via = ""  # `board` where a key there gave this command, set by the command line
+        self.principal = False  # the words of this command are the Principal's own, set by the command line
+        self.deciding = False  # `decide` runs another command, which holds what the person said
         self.expected: str | None = None  # the stop the board drew its card from, set by the command line
         self.comment = False  # the answer being acted on came as a work item comment
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
@@ -120,11 +123,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
+            run.held_theirs = old.held_theirs
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
                 run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
                 run.replan = True
-            run.work_item_changed = old.work_item_changed  # work sent back reads the brief again
+            run.work_item_changed = old.work_item_changed  # work sent back reads the work item again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
             if run.analysing:  # its cell has no risk, and its PR can still be open: features/second_check.md
@@ -158,7 +162,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if old and not (carried and old.pr == run.pr):
             self._lose_go(old, "was restarted")
         if below:
-            workstreams.stacked(self.store, run)  # before its first brief
+            workstreams.stacked(self.store, run)  # before its first `work-item.md`
         self._close_findings(run, "the run was restarted")
         self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
         self._keep_earlier(self.store.files(run) / OLD_FAULTS)
@@ -169,7 +173,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.replying:
                 self._keep_earlier(self.store.files(run) / "work-item.md")  # what people said last time, for the learn sweep
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
-            if run.worktree:  # a new checkout gets its brief when it's made
+            if run.worktree:  # a new checkout gets its `work-item.md` when it's made
                 self._write_work_item(run)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version, parts=parts)
         if override:
@@ -439,7 +443,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for name, module in features.having("sent_back").items():
                 self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
-            self.store.event(run, "sent_to", step=rule["goto"], by=self.answered_by() if verdict == "REJECTED" else "check", sender=step["id"], verdict=verdict)
+            no = verdict == "REJECTED"  # a person's or the Principal's, and no check's
+            self._take_back(run, self._by() if no else "", rule["goto"], self.answered_by() if no else "check", step["id"], verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
             elif step["id"] == "ai-review":
@@ -515,14 +520,36 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
         self._park_look_alikes(run)
-        if (on := self.tools.current_branch(work)) and on != run.branch:
-            raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.", "changed")
+        self._park_off_branch(run, work)
         tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
         if self._overwrites(run, work, tip):
+            self._park_lost(run, work, tip)
             self.tools.force_push(work, run.branch, tip)
         else:
             self.tools.push(work, run.branch)
         run.pushed = self.tools.head(work)
+
+    def _park_off_branch(self, run: Run, work: Path) -> None:
+        if (on := self.tools.current_branch(work)) and on != run.branch:
+            raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.", "changed")
+
+    def _park_lost(self, run: Run, work: Path, tip: str) -> None:
+        """The last look before each force push over `tip`: it stops where the branch lacks a change of someone else."""
+        known = [run.below_head, *(tracking_ref(base) for base in (run.base, self._root_base(run)))]
+        if not tip:
+            return
+        # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
+        on_branch = [r for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch)]
+        sat = [*known, *(r.below_head for r in on_branch), *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
+        if not run.held_theirs:
+            if not any(r.held_theirs for r in on_branch) and not self.tools.made_elsewhere(work, run.branch, tip, sat):
+                return
+            run.held_theirs = True
+            self.save(run)
+        if self.tools.lost_work(work, run.branch, tip, known) and (lost := self.tools.lost_work(work, run.branch, tip, sat)):
+            named = ", ".join(f"{one.commit} by `{safe_name(one.author)[:40]}`" for one in lost)
+            back = " && ".join(one.back for one in lost)
+            raise Park(f"{PUSHED_OVER} {run.branch}, and a push from here would drop work that isn't clearly this run's: {named}. Nothing was pushed. Run {back} in {work}, then retry. A run that hasn't stopped tries again by itself. To leave that work out, push the branch by hand.", "changed")
 
     def _overwrites(self, run: Run, work: Path, tip: str) -> bool:
         """Whether a push from here drops `tip`, the commit on origin. It stops where someone else pushed that."""

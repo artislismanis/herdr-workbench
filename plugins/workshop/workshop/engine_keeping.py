@@ -29,8 +29,11 @@ class Keeping:
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
-            if run.stands != "stop":
-                self._park(run, f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.", "changed")
+            gone = f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand."
+            if run.stands == "wait":
+                self._tell_once(run, gone)
+            elif run.stands != "stop":
+                self._park(run, gone, "changed")
                 self.save(run)
             return run
         merged = bool(below.merged_by)
@@ -45,6 +48,7 @@ class Keeping:
             if (tip == run.below_head and not merged) or self.tools.tracked_changes(work):
                 return run
             self.tools.look_alikes(Path(run.repo_path), run.base, self._root_base(run), run.branch, onto)
+            self._park_off_branch(run, work)
             there = self.tools.remote_tip(work, run.branch) if run.pr else ""
             self._overwrites(run, work, there)  # before the move, so your merge of their commits moves with it
             self.save(run)
@@ -52,6 +56,7 @@ class Keeping:
                 self.tools.move_onto(work, onto, run.below_head)
             head = self.tools.head(work)
             if run.pr:
+                self._park_lost(run, work, there)
                 self._hold_approvals(run.repo, run.key, run.pr)
                 self.tools.force_push(work, run.branch, there)
                 run.pushed = head
@@ -65,12 +70,8 @@ class Keeping:
             self._resolve(run, onto, (layer, was, tip, merged))
             return run
         except (Shadowed, Park) as found:
-            if run.stands == "finished":  # held, a retry would hand it over again, so it moves at a later tick
-                since = self.store.events(run)
-                since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]
-                if not any(e["type"] == "check_failed" and e["reason"] == str(found) for e in since):
-                    self.store.event(run, "check_failed", reason=str(found))
-                    self._notify(run, "needs you", str(found))
+            if run.stands in ("finished", "wait"):  # held, a retry would hand it over again, and a wait would lose its card, so it moves at a later tick
+                self._tell_once(run, str(found))
             elif run.stands != "stop":  # told once, not at each tick
                 self._park(run, str(found), found.reason_code)
                 self.save(run)
@@ -91,8 +92,16 @@ class Keeping:
             self._new_start(run)
         return run
 
+    def _tell_once(self, run: Run, reason: str) -> None:
+        """What stops a move, told without a stop, once until the branch next moves."""
+        since = self.store.events(run)
+        since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]
+        if not any(e["type"] == "check_failed" and e["reason"] == reason for e in since):
+            self.store.event(run, "check_failed", reason=reason)
+            self._notify(run, "needs you", reason)
+
     def _new_start(self, run: Run) -> None:
-        """The brief said the branch starts from the one below, which has merged. Only where it starts changes, so it needs no apply."""
+        """The work item said the branch starts from the one below, which has merged. Only where it starts changes, so it needs no apply."""
         try:
             self._write_work_item(run)
         except STOPS as failed:  # the move stands
@@ -164,7 +173,11 @@ class Keeping:
     def _resolve(self, run: Run, onto: str, moved: tuple[str, str, str, bool]) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
         if sum(s["id"] == "restack" for s in run.pipeline["steps"]) >= RESTACKS:
-            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head} in {run.worktree}.", "conflict")
+            again = f"Moving onto {onto} hit a conflict again. Run git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head} in {run.worktree}."
+            if run.stands == "wait":
+                self._tell_once(run, again)
+                return
+            self._park(run, again, "conflict")
             self.save(run)
             return
         (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin {shlex.quote(tracking_refspec(onto))} && git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head}\n", encoding="utf-8")
@@ -302,15 +315,25 @@ class Keeping:
             return
         if self.clock() - run.started_at < CI_SETTLE:
             return
-        health = self.tools.health(run.pr)
+        health, ours = self.tools.health(run.pr), self.tools.head(work)
+        if health["head"] != ours:
+            health = self.tools.health(run.pr, fresh=True)  # the tick can have read it before the push
         head, checks = health["head"], health["checks"]
-        self._note_checks(run, checks)
-        if head != (ours := self.tools.head(work)):
-            if not self._workshops_update(run, head, lambda sha: sha == ours):
-                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.", "changed")
-            self._move_to(run, work, head)
-            return
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
+        if head != ours:
+            if self._workshops_update(run, head, lambda sha: sha == ours):
+                self._move_to(run, work, head)
+                return
+            if not (self.tools.contains(work, head) and self.tools.remote_tip(work, run.branch) == ours):
+                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.", "changed")
+            if self.clock() > deadline:
+                raise Park(f"GitHub still has the old head of the PR, {head[:7]}, {int(deadline - run.started_at) // 60} minutes after workshop pushed {ours[:7]}. That push is on origin. Retry to wait again.", "broken")
+            run.stale_head = ours
+            return
+        self._note_checks(run, checks)
+        if run.stale_head == ours:  # the time GitHub took isn't time its checks had to start
+            run.stale_head, run.started_at = "", self.clock()
+            return
         if health["mergeable"] == "CONFLICTING" and self._clashes(run, work, deadline):
             return
         state = ci_state(checks)

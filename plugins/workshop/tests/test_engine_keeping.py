@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import answers, lead, merging, profiles, rules, tick, transcripts, workstreams  # noqa: E402
-from workshop.tools import Uncompared  # noqa: E402
+from workshop.tools import Lost, Uncompared  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -278,7 +278,7 @@ class FixingCi(OnAPr):
 
     def test_someone_elses_push_stops_it_rather_than_go_on(self):
         run = self.agent_says(self.start(), "FIXED")
-        self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
+        self.tools.ci, self.tools.ci_head, self.tools.absent = self.GREEN, "theirs1", frozenset({"theirs1"})
         run = self.later(run)
         self.assertEqual(run.stands, "stop")
         self.assertIn("someone else has pushed", run.reason)
@@ -337,13 +337,14 @@ class FixingCi(OnAPr):
     def test_a_push_beside_workshops_update_still_stops_it(self):
         run = self.pushed()
         self.update(parents=[self.tools.ci_head, "theirs1"])
+        self.tools.absent = frozenset({"merged1"})
         run = self.later(run)
         self.assertEqual(run.stands, "stop")
         self.assertIn("someone else has pushed", run.reason)
 
     def stopped(self):
         run = self.pushed()
-        self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
+        self.tools.ci, self.tools.ci_head, self.tools.absent = self.GREEN, "theirs1", frozenset({"theirs1"})
         return self.later(run)
 
     def test_retry_goes_on_from_the_prs_head(self):
@@ -2362,10 +2363,52 @@ class Stacked(Case):
         self.engine.restack(run)
         self.assertEqual((self.tools.forced, self.tools.leases), ([run.branch], ["beside"]))
 
-    def test_a_push_by_someone_else_stops_a_waiting_layer(self):
-        run = self.engine.restack(self.pushed_below_and_beside(stands="wait"))
-        self.assertEqual((run.stands, run.reason_code, hasattr(self.tools, "moved"), hasattr(self.tools, "forced")), ("stop", "changed", False, False))
-        self.assertIn(f"Someone else pushed to {run.branch}", run.reason)
+    def assert_card_kept(self, run, said):
+        """A run that waits keeps its card through two ticks, and you get one notice."""
+        card = run.stands, run.reason, run.reason_code, run.step
+        self.assertEqual(card[0], "wait")
+        for _ in range(2):
+            run = self.engine.restack(run)
+            self.assertEqual((run.stands, run.reason, run.reason_code, run.step), card)
+        self.assertEqual(len([b for b in self.tools.bodies if said in b]), 1)
+        self.assertEqual(len([e for e in self.engine.store.events(run) if e["type"] == "check_failed" and said in e["reason"]]), 1)
+        self.assertFalse(hasattr(self.tools, "forced"))
+
+    WAITS = ({"reason": "handover needs your approval.", "reason_code": "gate"}, {"reason": "Ask: Which name?", "reason_code": "question"})
+
+    def test_a_push_by_someone_else_leaves_the_card_of_a_waiting_layer(self):
+        for wait in self.WAITS:
+            with self.subTest(wait["reason_code"]):
+                self.setUp()
+                run = self.pushed_below_and_beside(stands="wait", **wait)
+                self.assert_card_kept(run, f"Someone else pushed to {run.branch}")
+                self.assertFalse(hasattr(self.tools, "moved"))
+
+    def test_work_of_theirs_a_push_would_lose_leaves_the_card_until_you_answer(self):
+        for wait in self.WAITS:
+            with self.subTest(wait["reason_code"]):
+                self.setUp()
+                run = self.pushed_below_and_beside(stands="wait", **wait)
+                self.tools.made, self.tools.at_risk = ["beside"], [Lost("abc1234", "Ann", "git cherry-pick abc1234")]
+                self.assert_card_kept(run, "would drop work that isn't clearly this run's: abc1234 by `Ann`")
+                run.stands = "working"
+                run = self.engine.restack(run)
+                self.assertEqual((run.stands, run.reason_code, hasattr(self.tools, "forced")), ("stop", "changed", False))
+
+    def test_a_closed_pr_below_and_a_third_conflict_leave_the_card_of_a_waiting_layer(self):
+        for wait in self.WAITS:
+            with self.subTest("closed", wait=wait["reason_code"]):
+                self.setUp()
+                run = self.stacked(stands="wait", **wait)
+                self.below(landed="closed")
+                self.assert_card_kept(run, "nothing to sit on")
+            with self.subTest("conflict", wait=wait["reason_code"]):
+                self.setUp()
+                run = self.stacked(stands="wait", **wait)
+                run.pipeline["steps"] += [dict(RESTACK_STEP)] * RESTACKS
+                self.tools.tips = {"workshop/de-0": "new"}
+                self.tools.ancestor, self.tools.conflict = False, True
+                self.assert_card_kept(run, "conflict again")
 
     def test_a_push_by_someone_else_is_told_once_on_a_finished_layer(self):
         run = self.pushed_below_and_beside()
@@ -2388,11 +2431,10 @@ class Stacked(Case):
         run = self.engine.restack(self.refused_after_your_merge())
         self.assertEqual((run.stands, self.tools.leases), ("finished", ["theirs"]))
 
-    def test_a_commit_pushed_after_your_merge_still_stops_the_move(self):
-        run = self.refused_after_your_merge(stands="wait")
+    def test_a_commit_pushed_after_your_merge_still_holds_the_move(self):
+        run = self.refused_after_your_merge(stands="wait", **self.WAITS[0])
         self.tools.tips[run.branch] = "newer"
-        run = self.engine.restack(run)
-        self.assertEqual((run.stands, hasattr(self.tools, "forced")), ("stop", False))
+        self.assert_card_kept(run, f"Someone else pushed to {run.branch}")
 
     def test_nothing_moves_while_the_pr_below_stays_put(self):
         run = self.stacked()

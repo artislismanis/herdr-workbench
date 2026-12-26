@@ -51,6 +51,11 @@ def in_lead_tab(root: Path) -> bool:
     return any(Path(cwd or os.getcwd()).resolve() == home or session and (root / "agent-settings" / "sessions" / f"{session}.gh-check").exists() for session, cwd in sessions())
 
 
+def sent_by_principal(root: Path) -> bool:
+    """Whether the words of a command that no key or terminal gave are the Principal's. A session with no folder to read counts as its."""
+    return in_lead_tab(root) or any(not cwd for _, cwd in sessions())
+
+
 def sessions() -> list[tuple[str, str]]:
     """The id and folder of each Claude session this process runs under: every parent Claude Code holds a session file for, and the one the environment names. Either alone can be shaken off."""
     usual = Path.home() / ".claude" / "sessions"  # looked in too, so a CLAUDE_CONFIG_DIR set on the command hides no parent

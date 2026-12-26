@@ -160,26 +160,26 @@ class InTheEngine(unittest.TestCase):
         return self.tools.prompts[-1][1]
 
     def test_each_design_talk_is_asked_for_proposals_only_when_the_repo_opts_in(self):
-        for name, at in (("prepare", 1), ("prepare-medium", 0), ("prepare-draft", 0)):
+        for name, at in (("large", 1), ("medium", 0), ("prepare-draft", 0)):
             with self.subTest(name):
                 off, on = (self.said(self.engine(flag), lambda e: self.prompted(e, lambda e: self.talk(e, name, at))) for flag in (False, True))
                 self.assertNotIn("GLOSSARY", off)
                 self.assertEqual(on.rstrip(), off.rstrip() + adr.TALK)
 
     def test_the_requirements_talk_is_not_asked(self):
-        self.talk(self.engine(), "prepare", 0)
+        self.talk(self.engine(), "large", 0)
         self.assertNotIn("GLOSSARY", self.tools.prompts[-1][1])
 
     def test_the_agreed_text_reaches_the_work_item_and_is_kept_for_the_delivery(self):
         engine = self.engine()
-        self.agree(engine, self.talk(engine, "prepare", 1), report())
+        self.agree(engine, self.talk(engine, "large", 1), report())
         for text in (TERM, ADR.strip(), "<details>"):
             self.assertIn(text, self.work_item.text)
         self.assertEqual(engine.store.read(adr.AGREED)["r/7"]["adrs"], {"one-widget-file": ADR})
 
     def test_a_bad_block_stops_before_anything_is_written_and_a_retry_takes_the_fix(self):
         engine = self.engine()
-        run = self.agree(engine, self.talk(engine, "prepare", 1), report(body="# T\n"))
+        run = self.agree(engine, self.talk(engine, "large", 1), report(body="# T\n"))
         self.assertEqual((run.stands, self.work_item.text, self.work_item.reports), ("stop", "Body", []))
         self.assertIn("one-widget-file", run.reason)
         (engine.store.files(run) / "design.md").write_text(report())
@@ -189,12 +189,12 @@ class InTheEngine(unittest.TestCase):
     def test_a_later_talk_that_proposes_nothing_drops_the_earlier_record(self):
         engine = self.engine()
         engine.store.write(adr.AGREED, {"r/7": {"old": 1}, "r/8": {"kept": 1}})
-        self.agree(engine, self.talk(engine, "prepare", 1), "### How\n\nSo.\n\nQUEUE: hold\nVERDICT: READY\n")
+        self.agree(engine, self.talk(engine, "large", 1), "### How\n\nSo.\n\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual(engine.store.read(adr.AGREED), {"r/8": {"kept": 1}})
 
     def test_with_it_off_a_report_with_blocks_is_left_alone(self):
         engine = self.engine(False)
-        self.agree(engine, self.talk(engine, "prepare", 1), report(body="# T\n"))
+        self.agree(engine, self.talk(engine, "large", 1), report(body="# T\n"))
         self.assertIn("```adr", self.work_item.text)
         self.assertEqual(engine.store.read(adr.AGREED), {})
 

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_asks  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from test_lead_tickets import opened  # noqa: E402
+from test_lead_work_items import opened  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 from test_without_me import WorkItems  # noqa: E402
 from workshop import acting  # noqa: E402
