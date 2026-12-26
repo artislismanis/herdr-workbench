@@ -1,12 +1,47 @@
 ---
 type: Reference
 title: "Install"
-description: "What `./install.sh` writes, its flags, the versions it accepts and the keys it sets."
+description: "The tools workshop needs, help with a failed step, and the flags, files and keys of `./install.sh`."
 tags: ["install", "config", "keys"]
 status: draft
-generated: { by: claude-code/opus-5.6, at: "2026-12-25T19:15:01Z" }
+generated: { by: claude-code/opus-5.6, at: "2026-12-26T00:16:18Z" }
 ---
-`./install.sh` puts the workbench and the workshop plugin into `$HOME`. It runs as your own user. You can run it again at any time. It leaves a file that already matches alone.
+`./install.sh` puts the workshop plugin into `$HOME`. It adds the workbench too, which is the config for herdr, worktrunk and hunk. Run it as your own user, as often as you like. It skips a file that already matches.
+
+## Tools
+
+You need Linux or Windows Subsystem for Linux (WSL), and these tools on your `PATH`. Log in to Claude Code and `gh` before you start.
+
+| Tool | Minimum version | What it does here |
+|---|---|---|
+| [herdr](https://github.com/herdrdev/herdr/releases) | 0.9.5 | Runs the agents and the board |
+| [worktrunk](https://github.com/max-sixty/worktrunk/releases) (`wt`) | 0.85.1 | Makes a worktree for each work item |
+| [hunk](https://github.com/modem-dev/hunk/releases) | 0.26.0 | Opens the diff for your review |
+| [`gh`](https://github.com/cli/cli/releases) | 2.48.0 | Reads issues and opens PRs |
+| Python 3.11 or newer | 3.11, at `/usr/bin/python3` | Runs the `workshop` command |
+| Claude Code | None set | Runs each step that needs an agent |
+| `git` | None set | Holds the branch of each work item |
+| `jq` | None set | Reads JSON in the scripts for herdr and hunk |
+
+The first four minimums come from [`pins`](../../pins). A work item is one ticket, such as a GitHub issue. On a new WSL distro, start with [wsl-starter-script](https://github.com/artislismanis/wsl-starter-script). It installs the tools, then runs this installer at a pinned commit.
+
+The install checks the first four tools:
+
+- When one is too old, the install stops before it writes anything. It says which tool to upgrade.
+- When herdr or hunk is missing, the install warns and goes on. Without herdr, it skips each part marked "needs herdr" below. Without hunk, it skips the `hunk-review` skill.
+- When `wt` or `gh` is missing, the install goes on without a warning.
+- When it can't read a version, it warns and goes on.
+
+## If a step fails
+
+`workshop doctor` checks the whole setup. It starts a real agent, which costs a little.
+
+- **A tool is missing:** `./install.sh --check` lists herdr, `wt`, hunk and `gh`. It says which are missing. `workshop doctor` fails without `git`, Claude Code, herdr, `wt` or `gh`. Check for `jq` yourself, as neither command does. Add the tool, then run `./install.sh` again.
+- **The install says `would be invalid with our block`:** check that the `python3` on your `PATH` is 3.11 or newer. Then fix your own settings in the file it names. A table can't appear there twice.
+- **The shell can't find `workshop`:** put `~/.local/bin` on your `PATH`. Without herdr, the install skips the `workshop` command and the plugins.
+- **A GitHub issue has no size or risk label:** by default, workshop won't start it. In your repo, run `gh issue edit <issue number> --add-label size-s,risk-low`. A new repo has neither label. Create them once with `gh label create size-s` and `gh label create risk-low`.
+- **Someone else was the last to edit or comment on the issue:** workshop won't start it. The text of an issue steers the agent. Read it, then run `workshop start <repo> <issue number> --over-cap`.
+- **The key for the board does nothing:** herdr still has its old keys. That happens when it was open during the install. Run `herdr server reload-config`, then press `prefix+shift+b`.
 
 ## Flags
 
@@ -17,18 +52,7 @@ generated: { by: claude-code/opus-5.6, at: "2026-12-25T19:15:01Z" }
 ./install.sh --rollback # print an undo recipe; runs nothing
 ```
 
-## Versions
-
-The install needs herdr, `wt`, hunk and `gh` on your `PATH`. The minimum of each is in the file `pins`.
-
-- When a tool is too old, the install stops before it writes anything. It says which tool to upgrade.
-- When herdr or hunk is missing, the install warns and goes on. Without `herdr`, it skips each part marked "needs herdr" below. Without hunk, it skips the `hunk-review` skill.
-- When `wt` or `gh` is missing, the install goes on without a warning. `./install.sh --check` lists them, and `workshop doctor` fails on them.
-- When it can't read a version, it warns and goes on.
-
-Workshop also needs `git`, `jq` and Python 3.11 or newer at `/usr/bin/python3`. The install doesn't check for them. With an older `python3` on your `PATH`, the install stops with `would be invalid with our block`.
-
-[wsl-starter-script](https://github.com/artislismanis/wsl-starter-script) installs the tools. It then runs this installer at a pinned commit.
+`--check` also gives the path, version and minimum of herdr, `wt`, hunk and `gh`. A missing one gets a line, but doesn't change the exit code.
 
 ## What it writes
 

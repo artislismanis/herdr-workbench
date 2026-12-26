@@ -36,7 +36,7 @@ license: MIT
 * [Feature pages](../plugins/workshop/workshop/features/) - One page beside each feature's file.
 * [Field stats](reference/field-stats.md) - `workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials cite them.
 * [Glossary and ADRs](reference/glossary-and-adrs.md) - A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`.
-* [Install](reference/install.md) - What `./install.sh` writes, its flags, the versions it accepts and the keys it sets.
+* [Install](reference/install.md) - The tools workshop needs, help with a failed step, and the flags, files and keys of `./install.sh`.
 * [The Operator](reference/lead-agent.md) - The Operator, what it keeps and proposes, reconcile on merge, follow-up work items, and talking to it.
 * [Pipelines](reference/pipelines.md) - The pipelines, their steps and what each step hands on.
 * [Run files](reference/run-files.md) - The `work-item.md`, reports and notes of each run live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree.

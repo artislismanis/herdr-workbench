@@ -1,96 +1,75 @@
-# herdr-workshop
+# Workshop
 
-Workshop turns your work items into draft pull requests. Agents build, test and review each one. You make the decisions. It is a plugin for herdr, a terminal that runs coding agents side by side. It needs herdr, worktrunk (`wt`), hunk and `gh` on your `PATH`. Each must be at the minimum version in [`pins`](pins) or newer. It also needs `git`, `jq` and Python 3.11 or newer.
+**Hand over a ticket. Get back a pull request that has passed your tests and a tough review.**
 
-It is for developers who use Claude Code and have more work items than time. You keep a backlog in GitHub issues, Jira or Markdown files. Workshop takes each work item through a plan, a build and a review. It stops and asks when a choice is yours.
+You decide what gets built and what gets merged. Workshop has Claude Code do the rest, on your own machine.
 
-It runs on Linux and on Windows Subsystem for Linux (WSL). Log in to Claude Code and `gh` first. On a new WSL distro, start with [wsl-starter-script](https://github.com/artislismanis/wsl-starter-script). It installs the tools, then runs the installer of this repo at a pinned commit.
+## The problem
 
-## Quick start
+Coding agents are fast. You are the slow part.
 
-This takes you from a clone to your first run, on one GitHub issue. Run every step in a [herdr](https://github.com/herdrdev/herdr) pane.
+Start one, and it's magic. Start five, and you have a new job: chasing each one and reading code that nobody has tested. The agents write more, but you don't finish more.
 
-1. Clone this repo and go into it.
+Writing the code was never the whole job. Someone has to plan it, test it, doubt it and send it back. **Workshop gives that job to agents too.**
 
-   ```bash
-   git clone https://github.com/artislismanis/herdr-workshop.git && cd herdr-workshop
-   ```
+## How it works
 
-2. Install the config, the skills and the `workshop` command.
+1. **You pick a ticket** from GitHub, Jira or a Markdown file.
+2. **One agent plans it. A fresh one builds it,** in its own copy of your repo.
+3. **Your tests run. Then an agent that didn't write the code reviews it.** If it finds a fault, the work goes back to be fixed.
+4. **You get a draft pull request,** with the review notes beside the diff.
+5. **You merge it, or say what to change.**
 
-   ```bash
-   ./install.sh
-   ```
+Tickets move side by side, and one board says which of them need you.
 
-3. Set up your config. The `workshop-config` skill asks you questions, then writes the file. Then type `/exit`.
+## What makes it different
 
-   ```bash
-   claude "/workshop-config"
-   ```
+Plenty of tools help you run more agents. Workshop helps you **finish more work**.
 
-4. Tell Claude Code to trust the folder of your own repo. Say yes when it asks, then type `/exit`.
+- **It doesn't take the agent's word for it.** "Done" has to be proved, line by line, against what the ticket asked for. On bigger, riskier work, a second agent writes tests that the builder never sees.
+- **Care matches risk.** A typo gets a quick, cheap run. A big change to your login gets a stronger model, more reviewers and your yes on the plan.
+- **It knows when to stop.** Each run has a budget and a limit on retries. When it's stuck, it asks you one clear question.
+- **There's nothing new to sign up to.** It uses the Claude plan and the tools you have.
 
-   ```bash
-   cd <path of your repo> && claude
-   ```
+**The proof is this repo.** Workshop built [more than 400 of the pull requests merged here](https://github.com/artislismanis/herdr-workshop/pulls?q=is%3Apr+is%3Amerged+head%3Aworkshop%2F).
 
-5. Check the setup. This starts a real agent, which costs a little.
+## Get your first pull request
 
-   ```bash
-   workshop doctor
-   ```
+You need Linux or WSL, a Claude plan, a GitHub login and [a few tools](docs/reference/install.md). Pick a small ticket you've been putting off.
 
-6. Give one issue a size and a risk. `<key>` is the issue number.
+**1. Install it.** Open herdr, then run this in a pane.
 
-   ```bash
-   gh issue edit <key> --add-label size-s,risk-low
-   ```
+```bash
+git clone https://github.com/artislismanis/herdr-workshop.git && cd herdr-workshop && ./install.sh
+```
 
-7. Start a run on that issue. `<repo>` is the name of the repo in your config.
+**2. Point it at your repo.** Claude asks a few questions and writes the config. Type `/exit` when it's done. Then open Claude once in your own repo, so it trusts the folder.
 
-   ```bash
-   workshop start <repo> <key>
-   ```
+```bash
+claude "/workshop-config"
+cd <your repo> && claude
+```
 
-8. Open the board and watch the run.
+**3. Hand over the ticket, and watch.** On GitHub, first give it a size label and a risk label, such as `size-s` and `risk-low`.
 
-   ```bash
-   workshop open-board
-   ```
+```bash
+workshop start <repo> <issue number>
+workshop open-board
+```
 
-The run ends in a draft PR for you to review. The board says when it needs you.
+Go and do something else until your pull request is ready. If a step fails, [start here](docs/reference/install.md).
 
-### If a step fails
+## Is it for you?
 
-- **A tool is missing:** `./install.sh --check` lists it. Add it, then run `./install.sh` again. Without herdr, the install skips the plugins and the `workshop` command.
-- **The shell can't find `workshop`:** put `~/.local/bin` on your `PATH`.
-- **GitHub says a label is missing:** a new repo has neither. Create them once with `gh label create size-s` and `gh label create risk-low`.
-- **Someone else changed the issue last:** workshop won't start it. The text of an issue steers the agent. Read it, then add `--over-cap` to the start command.
-- **The key for the board does nothing:** herdr still has its old keys. That happens when it was open during the install. Run `herdr server reload-config`, then press `prefix+shift+b`.
+**Yes,** if you use Claude Code, live in the terminal and have more tickets than time.
 
-## What you get
+**Not yet,** if you want a web app, a hosted service or an agent other than Claude Code.
 
-- **A worktree for each work item.** Agents work side by side and leave your own checkout alone.
-- **Checks before you look.** The tests of your repo run, then a fresh agent reviews the change.
-- **One board.** It lists what waits for you, what agents are working on and what is next.
-- **Reviews in hunk.** You read the diff next to the notes from the AI review. Then you send your comments back.
-- **You stay in charge.** By default, you start each run and merge each PR.
+## Go further
 
-The install also sets up your workbench. That is the config for herdr, [worktrunk](https://github.com/max-sixty/worktrunk) and [hunk](https://github.com/modem-dev/hunk).
+- [Follow a ticket from idea to merge](docs/reference/workflow.md)
+- [See what an agent can't do](docs/reference/safety.md)
+- [Start tickets on a timer](docs/how-to/run-on-a-schedule.md)
+- [Browse all the docs](docs/index.md)
 
-## Where to go next
-
-| You want to | Read |
-|---|---|
-| Follow a work item from idea to merge | [Workflow](docs/reference/workflow.md) |
-| Look up a command, a setting or a feature | [Workshop README](plugins/workshop/README.md) |
-| See what the install writes, its flags and its keys | [Install](docs/reference/install.md) |
-| Get links and toasts on Windows, or keep WSL running | [Windows and WSL](docs/how-to/windows-and-wsl.md) |
-| Start work items on a timer | [Run on a schedule](docs/how-to/run-on-a-schedule.md) |
-| Know what an agent can't do | [Safety](docs/reference/safety.md) |
-| Change this repo | [Contributing](CONTRIBUTING.md) |
-| Browse every page | [Docs](docs/index.md) |
-
-## Licence
-
-MIT
+Workshop is a plugin for [herdr](https://github.com/herdrdev/herdr), a terminal for coding agents. MIT licence.

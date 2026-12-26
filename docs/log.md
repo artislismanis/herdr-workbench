@@ -2,7 +2,7 @@
 
 ## 2026-12-25
 
-Moved the reference parts of the root README into two pages. [Install](reference/install.md) holds what the install writes, its flags and its keys. [Set up Windows for herdr](how-to/windows-and-wsl.md) holds links and toasts. It also says how to keep Linux running and fix the active tab.
+Moved the reference parts of the root README into two pages. [Install](reference/install.md) holds the list of tools and what the install writes. It also says what to do if a step fails. [Set up Windows for herdr](how-to/windows-and-wsl.md) holds links and toasts. It also says how to keep Linux running and fix the active tab.
 
 ## 2026-12-19
 
