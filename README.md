@@ -43,14 +43,14 @@ You need Linux or WSL, a Claude plan, a GitHub login and [a few tools](docs/refe
 git clone https://github.com/artislismanis/herdr-workshop.git && cd herdr-workshop && ./install.sh
 ```
 
-**2. Point it at your repo.** Claude asks a few questions and writes the config. Type `/exit` when it's done. Then open Claude once in your own repo, so it trusts the folder.
+**2. Point it at your repo.** Claude asks a few questions and writes the config. Type `/exit` when it's done. Then open Claude once in your own repo, so it trusts the folder. Type `/exit` there too.
 
 ```bash
 claude "/workshop-config"
 cd <your repo> && claude
 ```
 
-**3. Hand over the ticket, and watch.** On GitHub, first give it a size label and a risk label, such as `size-s` and `risk-low`.
+**3. Hand over the ticket, and watch.** On GitHub, first give it a size label and a risk label, such as `size-s` and `risk-low`. `<repo>` is the name of your repo in the config.
 
 ```bash
 workshop start <repo> <issue number>
@@ -70,6 +70,7 @@ Go and do something else until your pull request is ready. If a step fails, [sta
 - [Follow a ticket from idea to merge](docs/reference/workflow.md)
 - [See what an agent can't do](docs/reference/safety.md)
 - [Start tickets on a timer](docs/how-to/run-on-a-schedule.md)
+- [Open links and see toasts on Windows](docs/how-to/windows-and-wsl.md)
 - [Browse all the docs](docs/index.md)
 
-Workshop is a plugin for [herdr](https://github.com/herdrdev/herdr), a terminal for coding agents. MIT licence.
+Workshop is a plugin for [herdr](https://github.com/herdrdev/herdr), a terminal for coding agents. [Help build workshop](CONTRIBUTING.md). MIT licence.
